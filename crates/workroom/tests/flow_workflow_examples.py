@@ -1,7 +1,7 @@
 """The flow check's `workflow_examples` part, in a Workroom of its own: `flow.py WORKROOM --only workflow_examples` runs it alone.
 What the parts share is in flowlib.py."""
 import json
-from flowlib import check, Workroom
+from flowlib import check, new_repo, rested, Workroom
 
 
 def workflow_examples(base, others):
@@ -64,6 +64,39 @@ def workflow_examples(base, others):
               and names.get("first") == "Ship #2" and names.get("second") == "Fix: crash",
               "an example makes its files where there are none, a second copy uses them, and each keeps the name given",
               json.dumps([made["agents"], made["prompts"], again["agents"], names])[:600])
+
+        # A check command given with the example: a step of its own runs it after each build, and the reviewer, which
+        # runs nothing itself, is shown what it printed. One that is not one line is refused before anything is written.
+        listed = {x["id"]: x for x in h.ok("GET", "/api/workflow-examples")["examples"]}
+        before = files()
+        s_bad, bad = h.call("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": "bad-check", "name": "Bad check", "check": "make test\nrm -rf ."})
+        check(listed["build-and-review"]["takes_check"] is True and s_bad == 400 and "one line" in bad.get("error", "") and files() == before,
+              "the example says it takes a check command, and one of more than one line is refused before anything is written", f"{s_bad} {bad}")
+        h.ok("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": "checked", "name": "Checked", "check": "test -f work.txt && echo tests-passed"})
+        got = h.ok("GET", "/api/orgs/default/workflows/checked")
+        steps = {x["id"]: x for x in got["workflow"]["steps"]}
+        order = [x["id"] for x in got["workflow"]["steps"]]
+        check(got.get("warnings", []) == []
+              and order.index("build") < order.index("check") < order.index("review")
+              and steps["build"]["outcomes"]["done"] == "check" and steps["check"]["outcomes"] == {"ok": "review", "failed": "build"}
+              and steps["check"]["on"]["enter"][0] == {"run_command": {"run": ["sh", "-c", "test -f work.txt && echo tests-passed"], "timeout": 600}}
+              and "command_output" in steps["build"]["show"],
+              "with a check command the example gets a Checking step between the build and the review, which runs it", json.dumps(steps.get("check"))[:500])
+        (root / "prompts" / "build.md").write_text("writenow work.txt built\nmd I built work.txt.\noutcome done\n")
+        (root / "prompts" / "review.md").write_text("say the reviewer read the test output\noutcome approve\n")
+        pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-we"))})["id"]
+        t = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Checked work", "prompt": "Add the file.", "workflow": "checked"})["id"]
+        h.ok("POST", f"/api/tasks/{t}/move", {"step": "build"})
+        v = h.wait(t, lambda v: v["task"]["step"] == "approval" and rested(v), secs=120)
+        prompts = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
+        ran = v["workflow"]["command"]
+        moves = [(e["detail"]["from"], e["detail"]["to"]) for e in h.entries("task.move", task=t)]
+        check(moves == [("todo", "build"), ("build", "check"), ("check", "review"), ("review", "approval")]
+              and len(prompts) == 2 and "tests-passed" in prompts[1] and ": ok" in prompts[1]
+              and ran["step"] == "check" and ran["result"] == "ok" and ran["run"] == ["sh", "-c", "test -f work.txt && echo tests-passed"]
+              and "tests-passed" in ran["output"] and ran["head"] == v["turns"][0]["commit_sha"] and "told" not in ran,
+              "the built work is checked by the command, the reviewer is told its output and result, and the item's view keeps the last command for Review & finish",
+              json.dumps({"moves": moves, "ran": ran, "review": prompts[-1][-600:] if prompts else ""})[:1200])
         check(h.ok("GET", "/api/record/verify")["ok"], "the record still checks")
     except Exception as e:
         import traceback

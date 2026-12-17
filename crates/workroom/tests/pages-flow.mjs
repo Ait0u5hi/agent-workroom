@@ -98,6 +98,46 @@ try {
   ok(await b.evaluate(`(() => { const d = ${group}; return d.classList.contains('bad') && d.querySelector('.setup-sum').innerText.startsWith('The workflow stopped'); })()`),
     "the workflow's stop stays the marked line of its group after the person writes", await b.evaluate(`${group}?.outerHTML.slice(0, 600)`));
 
+  // A command a step of the workflow ran is how the work was tested: Review & finish says it, its result and its output,
+  // and not that nothing tested it, though the project has no check command of its own.
+  await post("/api/orgs/default/workflows", { text: `schema: 1
+id: make-and-test
+name: Make and test
+start: make
+steps:
+  - id: make
+    name: Making
+    category: active
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      done: test
+  - id: test
+    name: Testing
+    category: active
+    manual: false
+    on:
+      enter:
+        - run_command: { run: ["sh", "-c", "echo tests-ran; exit 3"] }
+        - use_outcome
+    outcomes:
+      ok: finished
+  - id: finished
+    name: Finished
+    category: done
+` });
+  const tested = (await post("/api/tasks", { project_id: pid, title: "Tested one", prompt: "writenow made.txt hi\noutcome done", workflow: "make-and-test" })).id;
+  await waitFor(async () => (await flowOf(tested)).command?.result === "failed", "the workflow's command to fail", 60000);
+  await b.goto(`${w.url}#task-${tested}`);
+  await b.wait(`#t-key[data-id="${tested}"]`, 20000);
+  await b.evaluate("document.querySelector('[data-tab=changes]').click()");
+  await b.wait("#rv-workflow-command", 20000);
+  const testedText = await b.text("#rv-tested");
+  ok(/The step Testing ran a command: failed/.test(testedText) && /echo tests-ran; exit 3/.test(testedText) && /tests-ran/.test(await b.text("#rv-workflow-command pre"))
+    && !/No command tested this work/.test(testedText),
+    "Review & finish says the command the workflow ran on the work, its result and the end of its output", testedText);
+
   // A task on the built-in workflow has no bar.
   const plain = (await post("/api/tasks", { project_id: pid, title: "Plain one", prompt: "say hi", workflow: "simple" })).id;
   await b.goto(`${w.url}#task-${plain}`);

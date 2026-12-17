@@ -159,9 +159,13 @@ What the example's review step is, and is not:
   item's last commit and worktree.
 - **It runs nothing, so test results are shown to it.** A step that only reads refuses every command that does
   more than read, the tests included, and the example's prompt tells the reviewer not to try. `command_output`
-  gives it the end of the output of the last `run_command` on the item, with its result. The example has no
-  such command, because which one it is depends on your project: put a step with a `run_command` between
-  `build` and `review`, as in the workflow above, and its output reaches the reviewer.
+  gives it the end of the output of the last `run_command` on the item, with its result. The example's
+  file has no such command, because which one it is depends on your project. New workflow on the page asks for
+  it ("Command that tests the work"; `"check": "make test"` in `POST /api/orgs/ORG/workflow-examples/ID`): given
+  one, the workflow it writes has a step `check` ("Checking") between `build` and `review` that runs it with
+  `sh -c`, goes on to the review when it passes and back to the builder, who is then shown its output, when it
+  fails. Without one, put such a step in yourself, as in the workflow above. Review & finish shows the last
+  command a step ran on the item under "How it was tested", beside the project's own check.
 - **Its findings are its reply.** The builder's step says `show: [last_message]`, so when the reviewer ends with
   `changes` the builder is given what the reviewer wrote. No file in the work carries the findings, and none is
   left there.

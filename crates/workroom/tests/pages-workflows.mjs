@@ -323,5 +323,25 @@ try {
   ok(true, "on a phone a step opens in a sheet");
   ok(await b.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), "the editor on a phone has no sideways scroll");
   await b.viewport();
+
+  // The example asks for the command that tests the work: empty, it says the reviewer then sees no test results; given,
+  // the workflow gets a step that runs it between the build and the review.
+  await w.open("workflows");
+  await b.click("#wf-new");
+  await b.wait("#wf-new-name");
+  await b.type("#wf-new-name", "Checked fix");
+  await b.click("[aria-label='Start from']");
+  await choose("Example: Build and review");
+  await b.wait("#wf-new-check");
+  ok(/shown no test results/.test(await b.text("#wf-new-form")), "with no check command the dialog says the reviewer is shown no test results", await b.text("#wf-new-form"));
+  await b.type("#wf-new-check", "make test");
+  await b.until("/A step of its own runs it/.test(document.querySelector('#wf-new-form')?.innerText ?? '')", "the hint for a check command");
+  ok(true, "with one, the dialog says a step runs it and what the reviewer is shown");
+  await b.click("#wf-new-make");
+  await b.wait(node("check"), 10000);
+  const checked = await view("checked-fix");
+  const run = checked.workflow?.steps?.find((s) => s.id === "check")?.on?.enter?.[0]?.run_command?.run;
+  ok(JSON.stringify(run) === JSON.stringify(["sh", "-c", "make test"]) && checked.workflow.steps.find((s) => s.id === "build").outcomes.done === "check",
+    "the example made with a check command runs it in a step between the build and the review", JSON.stringify(checked.workflow?.steps?.map((s) => s.id)));
 } catch (e) { await w.done(e); }
 await w.done();

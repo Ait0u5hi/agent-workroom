@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-17-schedules-on-the-page",
+    "date": "2026-12-17",
+    "title": "Schedules, budgets and checks say what they will do",
+    "body": "A schedule whose project word nobody carries offers to give it to a project, and says whether its items start at once or wait in their first step. A budget in dollars for a model server of your own is refused, since it has no price. Example: Build and review asks for the command that tests the work, so its reviewer sees the results.",
+    "open": "triggers",
+    "moved": []
+  },
+  {
     "id": "2026-12-17-setup-accounts",
     "date": "2026-12-17",
     "title": "Setup asks what your agents run as",

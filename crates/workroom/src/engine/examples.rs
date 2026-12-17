@@ -19,6 +19,8 @@ struct Example {
     workflow: &'static str,
     prompts: &'static [(&'static str, &'static str)],
     agents: &'static [(&'static str, &'static str)],
+    /// Whether the dialog offers a check command for it (`with_check`).
+    takes_check: bool,
 }
 
 const EXAMPLES: &[Example] = &[Example {
@@ -46,6 +48,7 @@ const EXAMPLES: &[Example] = &[Example {
             include_str!("../../../../docs/examples/workflows/agents/reviewer.md"),
         ),
     ],
+    takes_check: true,
 }];
 
 fn example_of(id: &str) -> R<&'static Example> {
@@ -79,6 +82,48 @@ fn name_ok(name: &str) -> R<()> {
     Ok(())
 }
 
+/// The longest check command the dialog takes: as long as a project's check command may be.
+const MAX_CHECK: usize = 2000;
+
+/// The Build and review example with a step of its own that runs the person's check command between the build and
+/// the review: a finished build goes to it, a command that ends with 0 goes on to the review, any other result goes
+/// back to the builder, who is then shown what the command printed. So the reviewer, which runs nothing itself, is
+/// given that output (its step shows `command_output`). The command is one line for `sh -c`, as a project's check
+/// command is. Refused with a 400 when it is not one line; the example's text is this program's own, so a text
+/// these lines are not found in is a mistake here, not the person's.
+fn with_check(text: &str, command: &str) -> R<String> {
+    if command.len() > MAX_CHECK || command.chars().any(char::is_control) {
+        return Err(no(
+            400,
+            format!("a check command is one line of at most {MAX_CHECK} bytes"),
+        ));
+    }
+    let step = format!(
+        "  - id: check\n    name: Checking\n    category: active\n    manual: false                  \
+         # only a finished build leads here\n    on:\n      enter:\n        - run_command: {{ run: [\"sh\", \"-c\", {}], \
+         timeout: 600 }}\n        - use_outcome\n    outcomes:\n      ok:     review\n      failed: build                \
+         # back to the builder, who is shown the output; build's max_visits bounds the loop\n\n",
+        quoted(command)
+    );
+    let swaps = [
+        ("      done:    review\n", "      done:    check\n".to_string()),
+        (
+            "    show: [last_message]           # when the change comes back: what the reviewer wrote\n",
+            "    show: [last_message, command_output]   # when the change comes back: what the reviewer wrote, or what the check printed\n"
+                .to_string(),
+        ),
+        ("  - id: review\n", format!("{step}  - id: review\n")),
+    ];
+    let mut out = text.to_string();
+    for (from, to) in swaps {
+        if out.matches(from).count() != 1 {
+            return Err(no(500, format!("the example's text has no one line {from:?}")));
+        }
+        out = out.replacen(from, &to, 1);
+    }
+    Ok(out)
+}
+
 /// The example's text with another id and name, for a second copy in one organization.
 fn renamed(text: &str, from: &Example, id: &str, name: &str) -> String {
     text.lines()
@@ -106,7 +151,7 @@ impl Engine {
                     .map(|p| p.workflow.steps.len())
                     .unwrap_or(0);
                 json!({
-                    "id": e.id, "name": e.name, "about": e.about, "steps": steps,
+                    "id": e.id, "name": e.name, "about": e.about, "steps": steps, "takes_check": e.takes_check,
                     "prompts": e.prompts.iter().map(|(p, _)| *p).collect::<Vec<_>>(),
                     "agents": e.agents.iter().map(|(id, t)| json!({"id": id, "name": agent_of(id, t).name})).collect::<Vec<_>>(),
                 })
@@ -154,7 +199,16 @@ impl Engine {
             None => None,
             Some(word) => Some(self.login_for_agents(word)?),
         };
-        let text = renamed(e.workflow, e, id, name);
+        let mut text = renamed(e.workflow, e, id, name);
+        // The person's check command, when one is given: a step that runs it before the review, so the reviewer
+        // is shown its result. Only an example that has a build and a review step takes one.
+        let check = body["check"].as_str().map(str::trim).unwrap_or("");
+        if !check.is_empty() {
+            if !e.takes_check {
+                return Err(no(400, format!("the example {:?} takes no check command", e.id)));
+            }
+            text = with_check(&text, check)?;
+        }
         // Read the workflow before anything is written: an example that would be refused here adds nothing.
         workflows::parse(id, &text).map_err(|w| no(400, workflows::first(&w)))?;
 
@@ -363,6 +417,48 @@ mod tests {
             let p = workflows::parse("copy", &t).unwrap_or_else(|w| panic!("{name:?}: {w:?}"));
             assert_eq!(p.workflow.name, name, "{t}");
         }
+    }
+
+    #[test]
+    fn a_check_command_becomes_a_step_between_build_and_review() {
+        let e = &EXAMPLES[0];
+        let t = with_check(e.workflow, r#"python3 -m unittest -k "a \\ b""#).unwrap();
+        let p = workflows::parse(e.id, &t).unwrap_or_else(|w| panic!("{w:?}\n{t}"));
+        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+        let ids: Vec<&str> = p.workflow.steps.iter().map(|s| s.id.as_str()).collect();
+        let at = |id: &str| ids.iter().position(|s| *s == id).unwrap();
+        assert!(at("build") < at("check") && at("check") < at("review"), "{ids:?}");
+        let v = p.workflow.json();
+        let step = |id: &str| v["steps"].as_array().unwrap().iter().find(|s| s["id"] == id).unwrap().clone();
+        assert_eq!(step("build")["outcomes"]["done"], "check");
+        assert_eq!(step("check")["outcomes"]["ok"], "review");
+        assert_eq!(step("check")["outcomes"]["failed"], "build");
+        let enter = &step("check")["on"]["enter"];
+        assert_eq!(
+            enter[0]["run_command"]["run"],
+            json!(["sh", "-c", r#"python3 -m unittest -k "a \\ b""#]),
+            "{enter}"
+        );
+        assert_eq!(enter[1], "use_outcome");
+        // The builder sent back by a failed check is shown what it printed; the reviewer was shown it already.
+        assert!(words(&step("build")["show"]).contains(&"command_output".to_string()));
+        assert!(words(&step("review")["show"]).contains(&"command_output".to_string()));
+        // A copy keeps it.
+        let r = renamed(&t, e, "copy", "Copy");
+        assert!(workflows::parse("copy", &r).is_ok());
+    }
+
+    fn words(v: &Value) -> Vec<String> {
+        v.as_array().unwrap().iter().map(|w| w.as_str().unwrap().to_string()).collect()
+    }
+
+    #[test]
+    fn a_check_command_is_one_line() {
+        let e = &EXAMPLES[0];
+        for bad in ["make test\nrm -rf x", "a\rb", "\u{1b}[31m"] {
+            assert_eq!(with_check(e.workflow, bad).unwrap_err().status, 400, "{bad:?}");
+        }
+        assert_eq!(with_check(e.workflow, &"x".repeat(MAX_CHECK + 1)).unwrap_err().status, 400);
     }
 
     #[test]
