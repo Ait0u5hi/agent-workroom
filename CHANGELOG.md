@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `workroom doctor` reads at most 64 KiB of what each program it asks prints, as the Agents page does; and neither
+  leaves a program that prints more waiting until its time runs out.
 - Contributors: hashes and random marks are written in hexadecimal by `ledger::hex` (`hex`, `sha256_hex`) and
   `password::random_hex`, in place of a dozen hand-written loops.
 - Contributors: `workroom config account ID key` and the Accounts page set and remove a key through the same two

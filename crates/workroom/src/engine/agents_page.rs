@@ -8,9 +8,7 @@
 //! described by whether its sign-in file is there, which is a look at the folder, not at the file. Signing in stays
 //! the program's own: the page shows the command to run in a terminal on this machine.
 
-use std::io::Read;
-use std::process::{Command, ExitStatus, Stdio};
-use std::time::Instant;
+use std::process::ExitStatus;
 
 use super::org_files::{cannot_remove, inside, FileEntry};
 use super::*;
@@ -18,76 +16,31 @@ use crate::agent_files;
 
 /// How long a program is given to say its version or whether it is signed in.
 const ASK_TIME: Duration = Duration::from_secs(15);
-/// The most of a program's answer that is read.
-const MAX_ANSWER: u64 = 64 << 10;
-
 /// What a program printed and how it ended.
 pub(super) struct Answer {
     pub(super) status: ExitStatus,
     pub(super) out: String,
 }
 
-/// Run a program with no input, in the system's temporary folder, and read what it prints, waiting at most `wait`.
-/// `env` is set for this one run, on top of what Workroom itself runs with: the variable that points the program at
-/// an account's own folder (`agent::accounts`).
+/// Run a program with no input, in the system's temporary folder, and read what it prints (its output, or its errors
+/// when it printed nothing else), waiting at most `wait`. `env` is set for this one run, on top of what Workroom itself
+/// runs with: the variable that points the program at an account's own folder (`agent::accounts`).
 pub(super) fn ask(
     program: &Path,
     args: &[&str],
     wait: Duration,
     env: &[(&str, String)],
 ) -> Result<Answer, String> {
-    let mut child = Command::new(program)
-        .args(args)
-        .envs(env.iter().map(|(k, v)| (*k, v.as_str())))
-        .current_dir(std::env::temp_dir())
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    // Read while it runs: a program that prints more than a pipe holds would otherwise wait for a reader.
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut text = String::new();
-            if let Some(p) = pipe {
-                let _ = p.take(MAX_ANSWER).read_to_string(&mut text);
-            }
-            text
-        })
+    let p = crate::ask::ask(program, args, wait, env, Some(&std::env::temp_dir()))?;
+    let out = if p.stdout.trim().is_empty() {
+        p.stderr
+    } else {
+        p.stdout
     };
-    let out = read(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let err = read(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let started = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
-            break s;
-        }
-        if started.elapsed() > wait {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(format!(
-                "it did not answer within {} seconds",
-                wait.as_secs()
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    let mut text = out.join().unwrap_or_default();
-    let stderr = err.join().unwrap_or_default();
-    if text.trim().is_empty() {
-        text = stderr;
-    }
-    Ok(Answer { status, out: text })
+    Ok(Answer {
+        status: p.status,
+        out,
+    })
 }
 
 fn first_line(text: &str) -> String {
@@ -538,7 +491,7 @@ mod tests {
     #[test]
     fn a_program_that_hangs_is_given_up_on() {
         let p = script("slow", "sleep 30");
-        let started = Instant::now();
+        let started = std::time::Instant::now();
         assert!(ask(&p, &[], Duration::from_millis(300), &[]).is_err());
         assert!(started.elapsed() < Duration::from_secs(5));
     }
