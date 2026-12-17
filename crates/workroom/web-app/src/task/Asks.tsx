@@ -6,6 +6,7 @@ import { act, api } from "../lib/api";
 import { getAppState } from "../lib/appState";
 import { ago, agentName, capital, local, ordinal } from "../lib/words";
 import { toast } from "../shell/toast";
+import { useNow } from "../lib/time";
 
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 export const COMMAND_TOOLS = ["Bash", "acp:execute"];
@@ -35,6 +36,7 @@ function askTitle(p: any): [string, string] {
   const name = String(p.tool).replace(/^acp:/, "");
   return [`wants to use ${name}`, `use ${name}`];
 }
+const diffLines = (mark: "-" | "+", text: string) => text.split("\n").map((l) => `${mark} ${l}`);
 const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).join(", ");
 
 // A command that writes files asks every time; one the agent's file tool makes shows as a diff and follows the rule
@@ -67,6 +69,8 @@ export function PermissionCard({ p, projectName, speaker }: { p: any; projectNam
   const [open, setOpen] = useState<"" | "always" | "deny">("");
   const [note, setNote] = useState("");
   const [busy, ans] = useAnswer(p.id);
+  // How long it has waited counts on while the card is up: nothing else redraws it while the turn waits on the person.
+  useNow(1000);
   const noteRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (open === "deny") noteRef.current?.focus(); }, [open]);
   const i = p.input ?? {};
@@ -76,7 +80,8 @@ export function PermissionCard({ p, projectName, speaker }: { p: any; projectNam
   else if (i.file_path) {
     lines.push(local(i.file_path));
     if (typeof i.content === "string") lines.push("", i.content);
-    if (typeof i.old_string === "string") lines.push("", "- " + i.old_string, "+ " + (i.new_string ?? ""));
+    // Every line of the old text and of the new one is marked, as a diff marks them, not only each one's first.
+    if (typeof i.old_string === "string") lines.push("", ...diffLines("-", i.old_string), ...diffLines("+", String(i.new_string ?? "")));
   } else lines.push(JSON.stringify(i, null, 2));
   const [title] = askTitle(p);
   const why = command && i.description ? capital(i.description) : p.description && p.description !== p.tool ? p.description : "";

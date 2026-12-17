@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A permission card counts how long it has waited while it is shown, and marks every line of an edit's old and new
+  text.
 - An item its workflow stopped on says why it waits in its step and to run the step again or move it, not "Move it to
   a step".
 - A note at the bottom of the page goes after 4 seconds, a refusal after 15, and both go when you move to another
