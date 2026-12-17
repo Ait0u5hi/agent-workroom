@@ -21,7 +21,7 @@ export const editsOptions = (rule: string): Option[] => (rule === "allow" ? [["a
 // before it has said which it offers.
 const MODEL_OPTIONS: Option[] = [["", "Agent's default", "Whatever the agent program is set to use"], ["haiku", "Haiku", "Fastest and cheapest"], ["sonnet", "Sonnet", "Balanced, for everyday work"], ["opus", "Opus", "Most capable, slowest"]];
 // The rule on edits for a task of this project: its own, when it has one, else the one every project has.
-const editsRuleOf = (st: any, projectId: string) => st?.projects?.find((p: any) => String(p.id) === projectId)?.agent?.rules?.edits ?? st?.agent?.rules?.edits ?? "ask";
+export const editsRuleOf = (st: any, projectId: string) => st?.projects?.find((p: any) => String(p.id) === projectId)?.agent?.rules?.edits ?? st?.agent?.rules?.edits ?? "ask";
 // The agents a task on this project can run: what it runs when nobody chooses first (agent.default, else the project's
 // own), then the others agent.kinds adds. An agent's id is its kind's word or an account's id.
 function kindsOf(st: any, projectId: string): { word: string; name: string; default?: boolean; own?: boolean; server?: boolean; way?: string; model?: string | null }[] {
@@ -81,6 +81,17 @@ export function agentModelBody(st: any, projectId: string, kind: string, model: 
   return { kind: k === kinds[0]?.word ? "" : k, model: models.some(([v]) => v === model) ? model : "" };
 }
 
+// The project menu's choices: each project by its name, with its folder.
+export const projectOptions = (projects: any[]): Option[] => projects.map((p): Option => [String(p.id), p.name, p.path]);
+// The file-edits choice a form sends: the one picked when the rules leave it, else the first the rules leave.
+export const modeOf = (edits: Option[], mode: string) => (edits.some(([v]) => v === mode) ? mode : edits[0][0]);
+// What a form sends to make a task on a project (POST /api/tasks): a title from the prompt's first line when none is
+// given, the agent and model as the project offers them, and the file-edits choice its rules leave.
+export function taskBody(st: any, projectId: string, f: { prompt: string; title?: string; kind: string; model: string; mode: string }) {
+  return { project_id: Number(projectId), title: f.title?.trim() || f.prompt.trim().split("\n")[0].slice(0, 80), prompt: f.prompt,
+    ...agentModelBody(st, projectId, f.kind, f.model), mode: modeOf(editsOptions(editsRuleOf(st, projectId)), f.mode) };
+}
+
 // The named agents a task can be started as: those of the project's organization whose files can be used. None for
 // a quick chat.
 export function useNamedAgents(projectId: string): any[] {
@@ -127,7 +138,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [named, setNamed] = useState("");
   const [carry, setCarry] = useState<Carry | null>(null);
   const projects: any[] = st?.projects ?? [];
-  const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projects.map((p): Option => [String(p.id), p.name, p.path])];
+  const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projectOptions(projects)];
   const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
   const chat = chosen === CHAT;
   // Another project may be in another organization, with other named agents.
@@ -165,11 +176,10 @@ export function NewTask({ el }: { el: HTMLElement }) {
     askFns.add(take);
     return () => { askFns.delete(take); };
   }, []);
-  const modeNow = edits.some(([v]) => v === mode) ? mode : edits[0][0];
+  const modeNow = modeOf(edits, mode);
   const create = async () => {
-    const am = agentModelBody(st, chosen, kind, model);
-    const body = chat ? { title: title.trim(), prompt, ...am, mode: modeNow }
-      : { project_id: Number(chosen), title: title.trim() || prompt.trim().split("\n")[0].slice(0, 80), prompt, ...am, mode: modeNow, from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}) };
+    const body = chat ? { title: title.trim(), prompt, ...agentModelBody(st, chosen, kind, model), mode: modeNow }
+      : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}) };
     const t = await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", body), null);
     if (!t) return;
     setTitle(""); setPrompt(""); setCarry(null); hide("task-dialog");
