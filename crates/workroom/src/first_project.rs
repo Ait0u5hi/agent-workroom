@@ -190,6 +190,18 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         .iter()
         .flat_map(|k| k.output.iter().map(move |o| (k.name, *o)))
         .collect();
+    // Each kind's output folders the ignore rules miss, but for the ones committed already, whose lines come with
+    // taking them out.
+    let missing: Vec<&str> = wanted
+        .iter()
+        .filter(|(_, o)| !worktree::ignores(dir, &format!("{o}x")))
+        .filter(|(_, o)| {
+            !tracked
+                .iter()
+                .any(|(f, _)| f.rsplit('/').next() == Some(o.trim_end_matches('/')))
+        })
+        .map(|(_, o)| *o)
+        .collect();
     if !tracked.is_empty() {
         let folders: Vec<String> = tracked.iter().map(|(f, _)| format!("{f}/")).collect();
         let files: usize = tracked.iter().map(|(_, n)| n).sum();
@@ -206,6 +218,8 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
                     && worktree::ignores(dir, &format!("{f}/x"))
             })
         });
+        // Another kind's output that is not committed, and that nothing leaves out either, is told with it.
+        lines.extend(missing.iter().map(|o| o.to_string()));
         let mut fix =
             vec!["Take them out of git, keeping the files on disk, in this folder:".to_string()];
         fix.extend(
@@ -223,20 +237,20 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
             "build output",
             Status::Warn,
             format!(
-                "{} {} committed already ({files} {}). A task commits its changes to {} like any other file's, so they come with its Finish, and a Finish is refused while your own runs have changed the same files here",
+                "{} {} committed already ({files} {}). A task commits its changes to {} like any other file's, so they come with its Finish, and a Finish is refused while your own runs have changed the same files here{}",
                 list(&folders),
                 if folders.len() == 1 { "is" } else { "are" },
                 if files == 1 { "file" } else { "files" },
                 if files == 1 { "it" } else { "them" },
+                if missing.is_empty() {
+                    String::new()
+                } else {
+                    format!(". The ignore rules do not leave out {} either", list(&missing))
+                },
             ),
             fix,
         ));
     } else if !wanted.is_empty() {
-        let missing: Vec<&str> = wanted
-            .iter()
-            .filter(|(_, o)| !worktree::ignores(dir, &format!("{o}x")))
-            .map(|(_, o)| *o)
-            .collect();
         let shown = |v: &[&str]| list(v);
         out.push(if missing.is_empty() {
             let all: Vec<&str> = wanted.iter().map(|(_, o)| *o).collect();
@@ -457,6 +471,51 @@ mod tests {
         git(t.path(), &["commit", "-q", "-m", "no pyc"]);
         let checks = super::checks(t.path(), &Ok(()));
         assert_eq!(find(&checks, "build output").unwrap().status, Status::Pass);
+    }
+
+    #[test]
+    fn committed_build_output_does_not_hide_another_kind_s_output_the_ignore_rules_miss() {
+        let t = repo(
+            "py-and-node",
+            &[("app.py", "print(1)\n"), ("package.json", "{}\n")],
+        );
+        std::fs::create_dir_all(t.join("__pycache__")).unwrap();
+        std::fs::write(t.join("__pycache__/app.cpython-312.pyc"), "x").unwrap();
+        git(t.path(), &["add", "-A"]);
+        git(t.path(), &["commit", "-q", "-m", "with pyc"]);
+        let checks = checks(t.path(), &Ok(()));
+        let out = find(&checks, "build output").unwrap();
+        assert_eq!(out.status, Status::Warn);
+        assert!(
+            out.words.starts_with("__pycache__/ is committed already"),
+            "{}",
+            out.words
+        );
+        // node_modules/ is not committed, but nothing leaves it out either: that is said with it.
+        assert!(
+            out.words
+                .ends_with("The ignore rules do not leave out node_modules/ either"),
+            "{}",
+            out.words
+        );
+        assert_eq!(
+            out.fix[out.fix.len() - 3..],
+            [
+                "Add these lines to .gitignore, then commit both:",
+                "__pycache__/",
+                "node_modules/"
+            ]
+        );
+        // With node_modules/ ignored, only the committed output is left to tell.
+        std::fs::write(t.join(".gitignore"), "node_modules/\n").unwrap();
+        let checks = super::checks(t.path(), &Ok(()));
+        let out = find(&checks, "build output").unwrap();
+        assert!(!out.words.contains("node_modules"), "{}", out.words);
+        assert_eq!(out.fix.last().unwrap(), "__pycache__/");
+        assert_eq!(
+            checks.iter().filter(|c| c.name == "build output").count(),
+            1
+        );
     }
 
     #[test]
