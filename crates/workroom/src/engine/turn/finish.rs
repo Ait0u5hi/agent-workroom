@@ -486,6 +486,15 @@ impl Engine {
                 "note",
                 json!({"text": "Nothing changed in this turn, so the task stays finished. Ask for a change and it reopens again."}),
             );
+            // On a workflow of the person's own, the item goes back to the final step its message took it from.
+            if let Err(e) = self.back_to_final(task_id) {
+                self.emit(
+                    task_id,
+                    sid,
+                    "note",
+                    json!({"text": format!("It stays in its step: {}", e.text), "error": true}),
+                );
+            }
             self.set_task(task_id, TaskState::Merged, "merged");
             self.drop_live(sid, true);
             self.drop_task_copies(task_id);
