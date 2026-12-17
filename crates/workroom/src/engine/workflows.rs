@@ -666,12 +666,22 @@ impl Engine {
             l.usable()
                 .map_err(|why| no(409, format!("the workflow {id:?} cannot be used: {why}")))?;
         }
-        let _one = settings_page::SAVING
+        // The organization's files first, then the settings file, as every change that needs both takes them: the
+        // workflow is not removed, nor the project moved to another organization, between the look and the save.
+        // Looked at again under them.
+        let files = SAVING.lock().unwrap_or_else(|e| e.into_inner());
+        let one = settings_page::SAVING
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         let before = crate::settings::Settings::load().map_err(settings_page::unusable)?;
+        let org = before.project_org(&dir);
+        if let Some(id) = new {
+            usable(&org)?;
+            workflows::named_usable(&root()?, &org, id).map_err(|why| no(409, why))?;
+        }
         let was = before.project_workflow(&dir);
         if was.as_deref() == new {
+            drop((one, files));
             return self.project_settings_view(project_id);
         }
         let mut after = before.clone();
@@ -696,6 +706,7 @@ impl Engine {
                 ),
             ));
         }
+        drop((one, files));
         self.emit(0, 0, "state", json!({"project": project_id}));
         let mut view = self.project_settings_view(project_id)?;
         view["said"] = json!(format!(
