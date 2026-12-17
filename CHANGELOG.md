@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An account that reaches its usage limit rests until the limit resets, instead of failing turn after turn. The turn
+  Claude Code's limit cut says so and when the limit resets; the account shows until when it rests; another turn on
+  it is refused with that time; and the cut turn starts again by itself after the reset, in the same conversation.
 - An account added on the Accounts page is offered for new tasks at once, as most tools list a login once it is added;
   "Offer it for new tasks" in the Add dialog turns that off, and each row has an "Offered for new tasks" switch (both
   write `agent.kinds`, and "Before you start" asks again when it widens what runs). A model server you add is no

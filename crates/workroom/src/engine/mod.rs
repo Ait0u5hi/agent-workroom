@@ -53,6 +53,7 @@ mod orgs;
 mod probe;
 mod prompts;
 mod recover;
+mod rest;
 mod restart;
 mod session;
 mod settings_page;
@@ -516,6 +517,8 @@ struct TurnEnd {
     acp_cost: Option<(f64, String)>,
     /// Where an ACP agent's turn stands.
     acp: acp::AcpTurn,
+    /// The program said its account's usage limit refused it (`rest.rs`).
+    limit: Option<rest::Limit>,
 }
 
 pub struct Engine {

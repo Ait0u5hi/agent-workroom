@@ -176,6 +176,13 @@ export function RowMenu({ label, actions }: { label: string; actions: MenuAction
   );
 }
 
+/** When a rest ends: the time, and the date too when it is not today. */
+export function restEnds(ts: number) {
+  const d = new Date(ts * 1000);
+  const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" })} ${time}`;
+}
+
 /** A short pill that names a state in words, with its icon; the tone is a status role, never a colour of its own. */
 export function Pill({ tone = "muted", icon: Icon, children, title }: {
   tone?: "green" | "amber" | "red" | "muted" | "primary"; icon?: React.ComponentType<{ className?: string }>; children: ReactNode; title?: string;
