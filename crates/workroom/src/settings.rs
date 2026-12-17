@@ -5544,6 +5544,52 @@ mod tests {
         }
     }
 
+    /// The README's table of settings, made from [`SETTINGS`].
+    fn readme_table() -> String {
+        let mut out = String::from(
+            "| Setting | Variable | What it is | A project may set it |\n|---|---|---|---|\n",
+        );
+        for s in &SETTINGS {
+            let mut what = s.what.chars();
+            let first = what.next().map(|c| c.to_uppercase().to_string());
+            out.push_str(&format!(
+                "| `{}` | `{}` | {}{} |{}|\n",
+                s.key,
+                s.var,
+                first.unwrap_or_default(),
+                what.as_str(),
+                if s.project { " yes " } else { " " }
+            ));
+        }
+        out
+    }
+
+    /// The README's table of settings is the one [`SETTINGS`] makes. `WORKROOM_WRITE_README=1 cargo test -p workroom
+    /// readme_says` writes it there.
+    #[test]
+    fn readme_says_every_setting_as_the_table_does() {
+        const START: &str = "<!-- settings: made from SETTINGS in crates/workroom/src/settings.rs; WORKROOM_WRITE_README=1 cargo test -p workroom readme_says writes it -->\n";
+        const END: &str = "<!-- end of settings -->";
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../README.md");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let (Some(a), Some(b)) = (text.find(START), text.find(END)) else {
+            panic!("README.md has no settings table between {START:?} and {END:?}");
+        };
+        // Blank lines around it, so the comments are blocks of their own beside the table.
+        let made = format!("\n{}\n", readme_table());
+        let now = &text[a + START.len()..b];
+        if now != made && std::env::var_os("WORKROOM_WRITE_README").is_some() {
+            let new = format!("{}{START}{made}{}", &text[..a], &text[b..]);
+            std::fs::write(&path, new).unwrap();
+            return;
+        }
+        assert_eq!(
+            now, made,
+            "README.md's settings table is not the one SETTINGS makes: WORKROOM_WRITE_README=1 cargo test -p workroom \
+             readme_says writes it"
+        );
+    }
+
     /// A settings file of its own that `check_all` passes wherever the tests run: an ACP agent whose program is this
     /// test binary, a data folder of its own, and one local-model account. Both stay until [`AccountCli`] is dropped.
     struct AccountCli {

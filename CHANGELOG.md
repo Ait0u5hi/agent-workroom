@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The README's table of settings has all 22 and says which a project may set (`agent.kind` too); it is made from the
+  program's own table, and a test fails when the two differ. docs/first-run.md points to it.
 - Settings reads each setting's section, label, help and choices from the server instead of a copy of its own, so
   `agent.quiet_minutes` has a label and help of its own ("Quiet turns end after"), and the kinds of agent are named as
   everywhere else (Antigravity CLI, GitHub Copilot CLI).

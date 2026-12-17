@@ -134,8 +134,8 @@ Start `claude` now to sign in? [y/N]
 ```
 
 - The file is `$WORKROOM_CONFIG`, else `$XDG_CONFIG_HOME/workroom/config.toml`, else `~/.config/workroom/config.toml`. Its keys match the
-  environment variables, under plain names: `home`, `port`, `agent.program`, `agent.login_file`,
-  `agent.egress`, `agent.tools`, `agent.extra_ro`.
+  environment variables, under plain names: the [README's table](../README.md#settings) has every one, with its
+  variable and default.
 - Order of precedence: a flag, then an environment variable, then the file, then the default. The environment variables keep
   working.
 - `workroom config path | list | get KEY | set KEY VALUE | unset KEY`. `set` checks the value the same way `start`
