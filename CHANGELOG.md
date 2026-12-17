@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A finished item on a workflow of your own that you message, whose turn then changes nothing, stays finished and
+  goes back to its final step; before, it stayed in the step where work is done, and that step's next actions
+  could run on it.
+- The first-project check tells you about build output your ignore rules miss even when other build output is
+  committed already (a committed `__pycache__/` no longer hides an unignored `node_modules/`).
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
   whether there is work to finish.
 - `cargo test` leaves no folders behind in the temp folder.
