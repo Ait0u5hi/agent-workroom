@@ -70,7 +70,8 @@ function Rules({ v, setV }: StepProps) {
     // The default chosen again takes the rule out of the file, as it was.
     const body = value === def && r.file_value === null ? null : value === def ? { key: r.key, unset: true } : { key: r.key, value };
     if (!body) return;
-    try { setV(await api("POST", "/api/settings", body)); void loadState().catch(() => {}); } catch (e) { toast((e as Error).message, true); }
+    const next = await act(() => api("POST", "/api/settings", body));
+    if (next) setV(next);
   };
   return (
     <div id="su-rules" className="box su-rules">
@@ -101,9 +102,11 @@ function Network({ v, setV }: StepProps) {
   // Nothing set: the agent kind's own list, which is the one in force.
   const list: string[] = (r.file_value ?? r.value ?? (st?.agent?.network ?? []).join(",")).split(",").map((x: string) => x.trim()).filter(Boolean);
   const save = async (next: string[]) => {
-    try { setV(await api("POST", "/api/settings", { key: "agent.egress", value: next.join(",") })); void loadState().catch(() => {}); } catch (e) { toast((e as Error).message, true); }
+    const saved = await act(() => api("POST", "/api/settings", { key: "agent.egress", value: next.join(",") }));
+    if (saved) setV(saved);
   };
-  const add = () => { const x = text.trim(); if (!x) return; setText(""); void save([...list, /:\d+$/.test(x) ? x : `${x}:443`]); };
+  // As Settings' list does: a port is :443 unless one is given, and a place already on the list is not added again.
+  const add = () => { const x = text.trim(); if (!x) return; setText(""); const h = /:\d+$/.test(x) ? x : `${x}:443`; if (!list.includes(h)) void save([...list, h]); };
   const now: string[] = st?.agent?.network ?? [];
   return (
     <div id="su-network" className="box stack">

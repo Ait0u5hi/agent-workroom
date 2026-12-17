@@ -4,6 +4,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The setup steps no longer add a network place that is already on the list, as Settings already did not.
 - The Overview, Tasks and Projects views say they are empty with the same card as the other pages: an icon, "No tasks
   yet" or "No project yet", a line of what one is, and the one button.
 - "Before you start" asking again reads the same on Settings, a project's settings, Accounts and Tools: "What agents
