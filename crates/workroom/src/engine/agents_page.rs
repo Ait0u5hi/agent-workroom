@@ -162,11 +162,7 @@ impl Engine {
         let reports = self.reports_by_agent();
         // The agents as the settings file says now.
         let now = self.agents();
-        let user_home = now
-            .every
-            .user_home
-            .clone()
-            .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
+        let user_home = now.every.user_home.clone().or_else(crate::paths::user_home);
         let mut rows = Vec::new();
         std::thread::scope(|scope| {
             let mut asked = Vec::new();

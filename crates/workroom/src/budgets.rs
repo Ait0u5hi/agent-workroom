@@ -995,7 +995,7 @@ pub fn main(args: &[String]) -> std::process::ExitCode {
     }
     let run = || -> Result<String, String> {
         let home = crate::home_folder(home)?;
-        let file = home.join("workroom.db");
+        let file = crate::paths::db_file(&home);
         if !file.exists() {
             return Err(format!(
                 "there is no Workroom data in {}: nothing has run yet",

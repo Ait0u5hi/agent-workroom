@@ -193,9 +193,7 @@ impl Engine {
         changed: Option<&str>,
     ) -> R<PathBuf> {
         // With this Workroom's own data folder, which a flag may have named: a program is not shown from inside it.
-        let user_home = std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(PathBuf::from);
+        let user_home = crate::paths::user_home();
         settings::accounts_of(after, user_home.as_deref(), &self.home, &[])
             .and_then(|accounts| {
                 let kept = settings::kept_places(&accounts, &|name| after.var(name));

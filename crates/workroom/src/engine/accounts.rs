@@ -81,11 +81,7 @@ struct Row {
     server: Option<agent::server::ModelServer>,
 }
 
-fn user_home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
-}
+use crate::paths::user_home;
 
 /// "yes", "no" or "unknown" from what the program said of its sign-in.
 fn signed_in(status: &Value) -> &'static str {

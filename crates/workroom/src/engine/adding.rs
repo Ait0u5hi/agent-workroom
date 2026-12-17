@@ -15,9 +15,7 @@ const CLONE_TIME: Duration = Duration::from_secs(600);
 
 /// The person's home folder, by its real path.
 fn user_home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .and_then(|h| std::fs::canonicalize(h).ok())
+    crate::paths::user_home().and_then(|h| std::fs::canonicalize(h).ok())
 }
 
 /// An absolute folder a request names under `key`, by its real path; the home folder when it names none.

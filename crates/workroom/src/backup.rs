@@ -128,11 +128,11 @@ pub fn make(
     private_dir(&partial)?;
     let made = (|| -> Result<u64, String> {
         let record = home.join("record");
-        let db = home.join("workroom.db");
-        let into = partial.join("workroom.db");
+        let db = crate::paths::db_file(home);
+        let into = crate::paths::db_file(&partial);
         let mut bytes = {
             // No entry is appended meanwhile, so the record and its anchor copy are of one moment.
-            let _held = ledger::record::read_lock(&record.join("ledger.ndjson"));
+            let _held = ledger::record::read_lock(&crate::paths::record_file(home));
             let conn = rusqlite::Connection::open_with_flags(
                 &db,
                 rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY

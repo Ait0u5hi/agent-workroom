@@ -647,7 +647,7 @@ impl Engine {
             }
         }
         write_wall(&home)?;
-        let conn = db::open(&home.join("workroom.db"))?;
+        let conn = db::open(&crate::paths::db_file(&home))?;
         // The projects of the database, besides the file's own: no account's login folder is in one, or the start is
         // refused, as it is for a project of the file.
         let projects: Vec<PathBuf> = db::rows(&conn, "SELECT path FROM projects", [])?
@@ -655,8 +655,8 @@ impl Engine {
             .filter_map(|r| r["path"].as_str().map(PathBuf::from))
             .collect();
         crate::settings::logins_outside(&cfg.agents.accounts, &projects)?;
-        let store = Store::open(&home.join("workroom.db"))?;
-        let record = Record::new(home.join("record").join("ledger.ndjson"));
+        let store = Store::open(&crate::paths::db_file(&home))?;
+        let record = Record::new(crate::paths::record_file(&home));
         let agents = (
             Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
             Arc::new(cfg.agents.clone()),
@@ -866,9 +866,7 @@ impl Engine {
         if now.0 == seen {
             return now.1.clone();
         }
-        let user_home = std::env::var_os("HOME")
-            .filter(|h| !h.is_empty())
-            .map(PathBuf::from);
+        let user_home = crate::paths::user_home();
         let read = crate::settings::Settings::load().and_then(|s| {
             crate::settings::check_all(&s, None)?;
             let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
@@ -1497,7 +1495,7 @@ impl Engine {
     }
 
     pub fn record_entries(&self, task_id: Option<i64>, limit: usize) -> R<Value> {
-        let path = self.home.join("record").join("ledger.ndjson");
+        let path = crate::paths::record_file(&self.home);
         let _lock = ledger::record::read_lock(&path);
         let text = match std::fs::read_to_string(&path) {
             Ok(t) => t,
@@ -1533,7 +1531,7 @@ impl Engine {
     /// The record's last word about consent. The record is read again only when it changed since the last reading:
     /// it is asked before every start of an agent, and it can be changed from a terminal while this program runs.
     fn consent_word(&self) -> Result<Option<crate::consent::Last>, String> {
-        let file = self.record_file();
+        let file = crate::paths::record_file(&self.home);
         let mut cached = lock(&self.consent_word);
         let seen = Seen::of(std::slice::from_ref(&file));
         if let Some((was, last)) = cached.as_ref() {
@@ -1580,18 +1578,7 @@ impl Engine {
     }
 
     fn facts(&self) -> crate::consent::Facts {
-        let agents = self.agents();
-        crate::consent::Facts::of(&agents.every, &self.home)
-            .with_sign_in_none(agents.sign_in_none)
-            .with_projects(&agents.projects, &agents.own)
-            .with_choices(&agents.choices)
-            .with_intake(agents.schedules_on, agents.hooks_run)
-            .with_messages(agents.messages_reach)
-            .with_mcp(&agents.mcp)
-    }
-
-    fn record_file(&self) -> PathBuf {
-        self.home.join("record").join("ledger.ndjson")
+        crate::consent::Facts::of_agents(&self.agents(), &self.home)
     }
 
     /// The same check as `workroom record verify`: the chain against itself and against the anchor copy. The page
@@ -1601,8 +1588,8 @@ impl Engine {
     /// entries added since are worked out (`whole` is false), and the answer is the one a check of everything gives.
     /// `fresh` checks every entry again, whatever.
     pub fn verify(&self, fresh: bool) -> R<Value> {
-        let file = self.record_file();
-        let db = self.home.join("workroom.db");
+        let file = crate::paths::record_file(&self.home);
+        let db = crate::paths::db_file(&self.home);
         let _lock = ledger::record::read_lock(&file);
         let seen = (
             Seen::of(std::slice::from_ref(&file)),

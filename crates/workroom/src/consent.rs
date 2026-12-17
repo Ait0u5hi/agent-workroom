@@ -17,11 +17,8 @@ use std::process::ExitCode;
 use agent::entry::AgentEntry;
 use agent::kinds::AgentKind;
 use agent::rules::{Kind, Rules};
-use ledger::json::{Map as LMap, Value as LValue};
-use ledger::{NewEntry, Record};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use store::Store;
 
 use crate::settings::{self, Settings};
 
@@ -85,6 +82,17 @@ pub fn messages_line(reach: &str) -> Option<&'static str> {
 pub const HOOKS_RUN: &str = "Items made by webhooks run by themselves (intake.hooks_start): a request signed with a     hook's key makes an item and runs its first step, agents included, and the item holds text that was written     outside this machine";
 
 impl Facts {
+    /// The facts of the settings' agents, as both `start` and `workroom setup` find them.
+    pub fn of_agents(agents: &crate::settings::Agents, data: &Path) -> Facts {
+        Facts::of(&agents.every, data)
+            .with_sign_in_none(agents.sign_in_none)
+            .with_projects(&agents.projects, &agents.own)
+            .with_choices(&agents.choices)
+            .with_intake(agents.schedules_on, agents.hooks_run)
+            .with_messages(agents.messages_reach)
+            .with_mcp(&agents.mcp)
+    }
+
     pub fn of(agent: &AgentEntry, data: &Path) -> Facts {
         Facts {
             kind: agent.kind,
@@ -1120,51 +1128,17 @@ pub const REFUSAL: &str =
 
 /// Append one entry, as the program does when it runs: under the record's lock, with its anchor copy.
 fn append(home: &Path, action: &str, detail: Value) -> Result<(), String> {
-    for sub in ["", "record"] {
-        crate::fsutil::private_dir(&home.join(sub))?;
-    }
-    let detail: LMap = match crate::engine::to_ledger(&detail) {
-        LValue::Object(m) => m,
-        _ => LMap::new(),
-    };
-    let mut store = Store::open(&home.join("workroom.db"))?;
-    Record::new(home.join("record").join("ledger.ndjson"))
-        .append(
-            NewEntry {
-                org: "local",
-                actor: "person",
-                action,
-                subject: SUBJECT,
-                detail,
-            },
-            &mut store,
-        )
-        .map(|_| ())
+    crate::paths::append_as_person(home, action, SUBJECT, detail)
 }
 
 /// The facts for this machine, from the settings, as `start` would find them.
 pub fn facts_here(home: Option<String>) -> Result<(PathBuf, Facts), String> {
     let settings = Settings::load()?;
-    let home = settings::home_folder(home, &settings).ok_or(
-        "no data folder: give --home DIR, set WORKROOM_HOME, or set home in the settings file",
-    )?;
-    std::fs::create_dir_all(&home).map_err(|e| format!("cannot make {}: {e}", home.display()))?;
-    let home =
-        std::fs::canonicalize(&home).map_err(|e| format!("cannot use {}: {e}", home.display()))?;
-    let user_home = std::env::var_os("HOME").map(PathBuf::from);
-    let agents = settings::Agents::of(&settings, user_home.as_deref(), &home)?;
-    let facts = Facts::of(&agents.every, &home)
-        .with_sign_in_none(agents.sign_in_none)
-        .with_projects(&agents.projects, &agents.own)
-        .with_choices(&agents.choices)
-        .with_intake(agents.schedules_on, agents.hooks_run)
-        .with_messages(agents.messages_reach)
-        .with_mcp(&agents.mcp);
+    let home = crate::paths::data_folder(home, &settings)?;
+    // The person's home folder as the server reads it: an empty HOME is none, in both.
+    let agents = settings::Agents::of(&settings, crate::paths::user_home().as_deref(), &home)?;
+    let facts = Facts::of_agents(&agents, &home);
     Ok((home, facts))
-}
-
-pub fn record_file(home: &Path) -> PathBuf {
-    home.join("record").join("ledger.ndjson")
 }
 
 /// Accept from a terminal or a script: only the version that is current, so nobody accepts a text they were not
@@ -1200,7 +1174,7 @@ pub fn main(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let file = record_file(&home);
+    let file = crate::paths::record_file(&home);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
     let result = match words.as_slice() {
         ["show"] => status(&file, &facts).map(|s| {
@@ -2150,7 +2124,7 @@ mod tests {
     fn accepting_withdrawing_and_a_change_are_read_back_from_the_record() {
         let home = scratch("record");
         let f = facts();
-        let file = record_file(&home);
+        let file = crate::paths::record_file(&home);
         assert!(
             !is_accepted(&file, &f).unwrap(),
             "nothing accepted on a new record"
@@ -2173,7 +2147,7 @@ mod tests {
         assert!(!is_accepted(&file, &f).unwrap(), "withdrawn");
         assert_eq!(status(&file, &f).unwrap()["withdrawn"], true);
         // The record still checks out after both, and holds both.
-        let anchors = Store::open_read_only(&home.join("workroom.db"))
+        let anchors = store::Store::open_read_only(&crate::paths::db_file(&home))
             .unwrap()
             .anchors()
             .unwrap();

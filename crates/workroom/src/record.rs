@@ -173,7 +173,7 @@ fn verify_chain(a: &Args) -> Out {
     let path = match &a.ledger {
         Some(p) => PathBuf::from(p),
         None => match home(a) {
-            Ok(h) => h.join("record").join("ledger.ndjson"),
+            Ok(h) => crate::paths::record_file(&h),
             Err(e) => return fail(2, format!("workroom record verify-chain: {e}")),
         },
     };
@@ -201,8 +201,8 @@ fn verify(a: &Args) -> Out {
         Ok(h) => h,
         Err(e) => return fail(2, format!("workroom record verify: {e}")),
     };
-    let file = home.join("record").join("ledger.ndjson");
-    let db = home.join("workroom.db");
+    let file = crate::paths::record_file(&home);
+    let db = crate::paths::db_file(&home);
     // The anchor copy is read when the database is there; without it the report checks the chain alone.
     // Held until the report is made: an append in progress finishes (line and anchor row) before this reads.
     let _lock = ledger::record::read_lock(&file);
@@ -320,14 +320,14 @@ fn decide(a: &Args) -> Out {
         Ok(h) => h,
         Err(e) => return fail(2, format!("workroom record decide: {e}")),
     };
-    let file = home.join("record").join("ledger.ndjson");
+    let file = crate::paths::record_file(&home);
     // The reversal check reads the record as it stands; an entry written between that read and the append can only
     // add to it, never remove the entry a reversal names.
     let detail = match read_record(&file).and_then(|t| decision::detail(&d, &t)) {
         Ok(m) => m,
         Err(e) => return fail(1, format!("workroom record decide: {e}")),
     };
-    let mut store = match Store::open(&home.join("workroom.db")) {
+    let mut store = match Store::open(&crate::paths::db_file(&home)) {
         Ok(s) => s,
         Err(e) => return fail(1, format!("workroom record decide: {e}")),
     };
@@ -357,7 +357,7 @@ fn decisions(a: &Args) -> Out {
         Ok(h) => h,
         Err(e) => return fail(2, format!("workroom record decisions: {e}")),
     };
-    let file = home.join("record").join("ledger.ndjson");
+    let file = crate::paths::record_file(&home);
     let _lock = ledger::record::read_lock(&file);
     let text = match read_record(&file) {
         Ok(t) => t,

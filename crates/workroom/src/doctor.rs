@@ -477,7 +477,7 @@ fn sign_in_check(login_file: Option<&Path>, set: Option<&str>) -> Check {
 /// The checks that depend on the settings: the agent program, its sign-in, the data folder and the port.
 pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -> Vec<Check> {
     let mut out = Vec::new();
-    let user_home = std::env::var_os("HOME").map(PathBuf::from);
+    let user_home = crate::paths::user_home();
     let shown_home = home
         .map(Path::to_path_buf)
         .or_else(|| settings::home_folder(None, settings));
@@ -485,7 +485,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
         None => out.push(check(
             "data folder",
             Level::Fail,
-            "no data folder: set HOME, WORKROOM_HOME, or home in the settings file",
+            crate::paths::NO_DATA_FOLDER,
             vec![],
         )),
         Some(dir) => {

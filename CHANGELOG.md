@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `workroom setup` and `workroom consent` take an empty `HOME` for no home folder, as `workroom start` does, so they
+  work out the same "Before you start" as the page. Until now they could accept a text the page then refused.
+  Every command now gives the same words when no data folder can be found.
 - The sandbox's settings file (`wall/managed-settings.json`) is made readable by its owner alone from the moment it is
   written, not after; every file Workroom writes whole now goes through one function, and every private folder through
   another.

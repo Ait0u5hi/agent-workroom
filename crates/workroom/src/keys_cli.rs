@@ -11,10 +11,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use ledger::json::{Map as LMap, Value as LValue};
-use ledger::{NewEntry, Record};
 use serde_json::{json, Value};
-use store::Store;
 
 use crate::keys::{self, Bound};
 use crate::settings::{self, Settings};
@@ -24,26 +21,7 @@ pub const SUBJECT: &str = "settings";
 
 /// Write that a key was set or removed to the record of the data folder, as the person.
 fn append(home: &Path, action: &str, detail: Value) -> Result<(), String> {
-    for sub in ["", "record"] {
-        crate::fsutil::private_dir(&home.join(sub))?;
-    }
-    let detail: LMap = match crate::engine::to_ledger(&detail) {
-        LValue::Object(m) => m,
-        _ => LMap::new(),
-    };
-    let mut store = Store::open(&home.join("workroom.db"))?;
-    Record::new(crate::consent::record_file(home))
-        .append(
-            NewEntry {
-                org: "local",
-                actor: "person",
-                action,
-                subject: SUBJECT,
-                detail,
-            },
-            &mut store,
-        )
-        .map(|_| ())
+    crate::paths::append_as_person(home, action, SUBJECT, detail)
 }
 
 /// The data folder, and the place and header the account's key is for. An account that is not a key account has
@@ -53,12 +31,8 @@ fn place_of(
     home: Option<String>,
     id: &str,
 ) -> Result<(PathBuf, Bound), String> {
-    let data = settings::home_folder(home, settings).ok_or(
-        "no data folder: give --home DIR, set WORKROOM_HOME, or set home in the settings file",
-    )?;
-    let user_home = std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from);
+    let data = settings::home_folder(home, settings).ok_or(crate::paths::NO_DATA_FOLDER)?;
+    let user_home = crate::paths::user_home();
     let accounts = settings::accounts_of(settings, user_home.as_deref(), &data, &[])?;
     let account = accounts
         .iter()

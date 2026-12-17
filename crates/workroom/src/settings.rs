@@ -1738,7 +1738,7 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
             home.display()
         ));
     }
-    let user_home = env("HOME").filter(|s| !s.is_empty()).map(PathBuf::from);
+    let user_home = crate::paths::user_home();
     let global = |name: &str| match key_of_env(name) {
         Some(key) => pick(key),
         None => env(name),
@@ -3020,7 +3020,7 @@ fn orgs_main(settings: &Settings) -> ExitCode {
         eprintln!("workroom config: no place for organizations: set HOME or WORKROOM_CONFIG");
         return ExitCode::FAILURE;
     };
-    let user_home = env("HOME").filter(|s| !s.is_empty()).map(PathBuf::from);
+    let user_home = crate::paths::user_home();
     let accounts = home_folder(None, settings)
         .ok_or_else(|| "no data folder: set home".to_string())
         .and_then(|data| {
