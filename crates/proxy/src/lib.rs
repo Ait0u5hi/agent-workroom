@@ -456,10 +456,15 @@ pub fn is_this_machine(ip: IpAddr) -> bool {
     std::net::UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok()
 }
 
-/// Whether a listed host says by itself that it is this machine: an address, or `localhost` and its subdomains. Only
-/// such a host is reached on an [`is_inner`] address; a person who lists one chose it.
-fn names_itself(host: &str) -> bool {
-    host.parse::<IpAddr>().is_ok() || host == "localhost" || host.ends_with(".localhost")
+/// Whether a listed host says by itself that `ip`, one of its addresses, is meant: an address written out, or a
+/// loopback address of `localhost` and its subdomains. Only so is a host reached on an [`is_inner`] address; a person
+/// who lists one chose it. A `localhost` name says "loopback" and nothing more: a resolver that answers one with a
+/// link-local or a network address of this machine is not followed.
+fn names_itself(host: &str, ip: IpAddr) -> bool {
+    if host.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    (host == "localhost" || host.ends_with(".localhost")) && ip.to_canonical().is_loopback()
 }
 
 /// Why a listed place is not reached, or the connection to it: like [`reach`], but a name that does not say it is this
@@ -477,14 +482,15 @@ fn reach_listed(host: &str, port: u16) -> Result<TcpStream, String> {
         .ok_or(format!("{place} could not be reached"))
 }
 
-/// The addresses of a listed `host` that [`reach_listed`] may join: all of them for a host that names itself, else
+/// The addresses of a listed `host` that [`reach_listed`] may join: those it names itself ([`names_itself`]), and
 /// those that are not [`is_inner`]. Refused when the name has addresses and every one is inner.
 fn usable(host: &str, port: u16, addrs: &[SocketAddr]) -> Result<Vec<SocketAddr>, String> {
-    let open = names_itself(host);
     let kept: Vec<SocketAddr> = addrs
         .iter()
         .copied()
-        .filter(|a| open || !(is_inner(a.ip()) || is_this_machine(a.ip())))
+        .filter(|a| {
+            names_itself(host, a.ip()) || !(is_inner(a.ip()) || is_this_machine(a.ip()))
+        })
         .collect();
     match addrs.first() {
         Some(first) if kept.is_empty() => Err(format!(
@@ -1566,6 +1572,20 @@ mod tests {
             assert_eq!(
                 usable(own, 443, &[at("127.0.0.1")]).unwrap(),
                 vec![at("127.0.0.1")]
+            );
+        }
+        // `localhost` names this machine's loopback, and nothing else: a name under it that a resolver answers with
+        // another inner address (a metadata service, this machine's address on its network) is refused like any name.
+        for name in ["localhost", "models.localhost"] {
+            for inner in ["169.254.169.254", "0.0.0.0", "[fe80::1]", "[fd00:ec2::254]"] {
+                assert!(
+                    usable(name, 443, &[at(inner)]).is_err(),
+                    "{name} -> {inner}"
+                );
+            }
+            assert_eq!(
+                usable(name, 443, &[at("[::1]"), at("169.254.169.254")]).unwrap(),
+                vec![at("[::1]")]
             );
         }
         // A name that resolves to nothing is left to the connection to fail.

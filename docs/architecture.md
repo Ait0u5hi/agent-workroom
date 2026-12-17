@@ -26,8 +26,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one
    (where a cloud answers metadata requests) or a multicast one, whatever DNS says the name is: only an address
-   written in the list, or `localhost`, reaches those. A list that names this page's own port is refused when the
-   session would start (409), as a model server on it is (below). Both have a test (`crates/proxy`, `crates/workroom/tests/flow_local_models.py`).
+   written in the list reaches those, and `localhost` (or a name under it) reaches loopback alone. A list that names
+   this page's own port is refused when the session would start (409), as a model server on it is (below). Both have a test (`crates/proxy`, `crates/workroom/tests/flow_local_models.py`).
    A task chosen to run as an account, a second login of the same program
    ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
    local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
