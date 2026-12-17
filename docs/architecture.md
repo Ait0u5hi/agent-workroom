@@ -16,6 +16,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    sign-in and keeps them from writing its own settings folder, so an agent cannot change its own rules. The one file
    they may write there is plan mode's plan: `plans/NAME.md` in the session's folder, a plain file with one name, from
    which the program reads nothing but the plan it shows the person.
+   The agent's own folder (its home folder, or Claude Code's `CLAUDE_CONFIG_DIR`) is a folder of the session's that
+   the sandbox shows writable. What Workroom does there between turns (removing settings files the agent wrote for
+   itself, putting back the link to its sign-in, making Hermes' state folder) is done by handle, one name at a time:
+   a link the agent left in place of a folder is removed, never followed (`engine/session.rs`, `login_folder`), so
+   nothing outside that folder is removed or changed by it. A test in `crates/workroom/tests/flow_hermes_flow.py`
+   holds it.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
    the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one

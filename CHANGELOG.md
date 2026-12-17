@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Security: a link an agent leaves in its own folder (its home folder in the sandbox) is removed before the next
+  turn, never followed. Before, Workroom's cleaning there between turns followed such a link and could remove or
+  change files of yours where it led (an ACP or Hermes agent could point `.hermes` or `.copilot` at your own).
 - A schedule can be finished on the page: a schedule whose word no project of its organization carries offers to
   give the word to one of its projects (Schedules page), and a project's settings show and change its word under
   Schedules. Each schedule's row says where its items are made and whether that step starts on them, waits for you,
