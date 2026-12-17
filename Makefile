@@ -81,10 +81,12 @@ test-fence:
 	$(PYTHON) crates/fence/tests/live.py target/debug/workroom-fence
 
 # What a person does with a task, from the start to the merge, with a stand-in for the agent program. Needs bubblewrap and
-# socat.
+# socat. Its later parts run FLOW_JOBS - 1 at a time beside the first walk, each with a Workroom of its own; most of
+# their time is spent waiting, not computing. FLOW_JOBS=1 runs everything one after another, in one process.
+FLOW_JOBS ?= 4
 test-flow:
 	cargo build --locked --workspace
-	$(PYTHON) crates/workroom/tests/flow.py target/debug/workroom
+	$(PYTHON) crates/workroom/tests/flow.py target/debug/workroom --jobs $(FLOW_JOBS)
 
 # The page in a real browser, with the same stand-in, then each kit page's own checks (tests/pages-*.mjs). Needs
 # Node.js 22 and Chromium or Chrome; without a browser it says so and passes, but not in CI.
