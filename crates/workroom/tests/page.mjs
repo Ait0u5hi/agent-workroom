@@ -293,17 +293,25 @@ try {
   await b.click("#act-merge"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
   ok(!fs.existsSync(`${repo}/a.txt`), "a merge is refused when the change moved on after the person looked at it");
 
+  // The base branch moves on in the project folder too: Review & finish says where a finish puts the work now.
+  const baseWas = git(repo, "rev-parse", "HEAD").trim();
+  fs.writeFileSync(`${repo}/other.txt`, "other\n");
+  git(repo, "add", "other.txt"); git(repo, "commit", "-q", "-m", "other work on main");
+  const baseNow = git(repo, "rev-parse", "HEAD").trim();
+
   // The next turn of the agent brings the page up to where the branch is.
   await b.evaluate("document.querySelector('[data-tab=session]').click()");
   await b.write(ED, "say nothing more to change"); await b.click("#followup-send"); await b.until("/nothing more to change/.test(document.querySelector('#stream').textContent)", "the follow-up's answer", 40000); await ready();
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/later.txt/.test(document.querySelector('#diff').textContent)", "the new diff");
   await b.until("/^Finish [0-9a-f]{7}$/.test(document.querySelector('#fin-merge').textContent)", "the Finish of the commit that is read now");
   ok(true, "read again, Finish names the commit that was read");
+  ok((await b.text("#diff-head")).includes(`→ main @ ${baseNow.slice(0, 7)}, where it is now (the task started from ${baseWas.slice(0, 7)})`),
+    "Review & finish shows the base branch where it is now, and the commit the task started from", await b.text("#diff-head"));
   await b.evaluate("document.querySelector('#rv-files [data-file=\"later.txt\"]').click()");
   ok(/later/.test(await b.text("#diff")) && !/hello/.test(await b.text("#diff")), "one file's diff is shown on its own", await b.text("#diff"));
   await shot("review.png");
   await b.click("#fin-merge"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
-  ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`), "looked at again, it is merged");
+  ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`) && fs.existsSync(`${repo}/other.txt`), "looked at again, it is merged, onto the base branch as it is now");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");
   await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').dataset.id === '2' && !document.querySelector('#task').hidden", "the task to open again");

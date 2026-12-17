@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Review & finish shows the base branch where it is now, which is where a finish merges the work, and the commit the
+  task started from when the branch has moved on since (`→ main @ 6f50652, where it is now (the task started from
+  2af0499)`). It showed only the commit the task started from. `GET /api/tasks/N/diff` has `base_tip` for an open
+  task.
 - A merged task's worktree is removed even when a test run left build output in it (`__pycache__`, `.pytest_cache`,
   `node_modules` and the other folders a task's commits leave out). Until now such a folder kept the worktree, with
   "files in it are not committed". Anything else not committed still keeps it, and the task says why.
