@@ -1,7 +1,8 @@
 // The conversation as the person reads it: the blocks buildConversation makes, drawn with the page's own classes.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState } from "react";
-import { agentName, hm } from "../lib/words";
+import { hm } from "../lib/time";
+import { agentName } from "../lib/words";
 import { stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
 import { Markdown } from "../lib/Markdown";
 

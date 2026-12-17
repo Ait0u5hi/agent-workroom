@@ -16,7 +16,7 @@ import { queryClient } from "../lib/query";
 import { Choose, type Option } from "../lib/Choose";
 import { CHOICE_WORDS, choiceLabel, RULE_WORDS } from "../lib/settingWords";
 import { setTheme, themeChoice, type Theme } from "../lib/theme";
-import { ago } from "../lib/words";
+import { ago } from "../lib/time";
 import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
 import { toast } from "../shell/toast";
 

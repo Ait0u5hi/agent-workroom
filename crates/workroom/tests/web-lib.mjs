@@ -1,16 +1,17 @@
 // The page's helpers that need no browser, judged here in Node: each file of web-app/src/lib named below is made
-// JavaScript with the TypeScript the page is built with, then imported. A file named here imports nothing.
+// JavaScript with the TypeScript the page is built with, then imported. A file named here imports packages only (from
+// web-app/node_modules, where the JavaScript is written), not other files of the page.
 //   node web-lib.mjs                       (after `npm ci` in crates/workroom/web-app)
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const app = fileURLToPath(new URL("../web-app/", import.meta.url));
 const ts = createRequire(join(app, "package.json"))("typescript");
-const out = mkdtempSync(join(tmpdir(), "workroom-web-lib-"));
+mkdirSync(join(app, "node_modules/.cache"), { recursive: true });
+const out = mkdtempSync(join(app, "node_modules/.cache/web-lib-"));
 async function load(name) {
   const source = readFileSync(join(app, "src/lib", `${name}.ts`), "utf8");
   const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
@@ -59,6 +60,21 @@ try {
   check("a workflow is never given the id default, nor a free word past 40 characters", () => {
     assert.equal(wf.workflowId("Default", []), "default-2");
     assert.ok(wf.freeWord(["x".repeat(40)], "x".repeat(40)).length <= wf.MAX_WORD);
+  });
+  const time = await load("time");
+  const now = 1_800_000_000;
+  check("a short age is said in the fewest letters, and a missing time says nothing", () => {
+    assert.deepEqual([0, 59, 60, 3599, 3600, 86399, 86400 * 3].map((d) => time.ago(now - d, now)), ["0s", "59s", "1m", "59m", "1h", "23h", "3d"]);
+    assert.equal(time.ago(now + 30, now), "0s", "a time still to come");
+    assert.equal(time.ago(undefined, now), "");
+    assert.equal(time.ago(0, now), "");
+  });
+  check("how far a time is, in words, either way", () => {
+    assert.equal(time.rel(now - 30, now), "just now");
+    assert.equal(time.rel(now + 30, now), "in under a minute");
+    assert.equal(time.rel(now - 300, now), "5 min ago");
+    assert.equal(time.rel(now + 3 * 3600 + 20 * 60, now), "in 3 h 20 min");
+    assert.equal(time.rel(now - 3 * 86400, now), "3 days ago");
   });
 } finally {
   rmSync(out, { recursive: true, force: true });
