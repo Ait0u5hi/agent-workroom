@@ -5,7 +5,7 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { api } from "./api";
 import { queryClient } from "./query";
-import type { Accounts } from "./accounts";
+import type { Accounts, KindFacts } from "./accounts";
 
 type Eager = { enabled?: boolean; refetchOnMount?: boolean | "always"; staleTime?: number };
 const enc = encodeURIComponent;
@@ -59,7 +59,7 @@ export const useAccounts = (eager: Eager = {}) =>
 /** An agent program of this machine, as GET /api/agent-programs reports it. */
 export type Program = { kind: string; name: string; found: boolean; version: string | null; default?: boolean; [more: string]: any };
 export const useAgentPrograms = (eager: Eager = {}) =>
-  useQuery<{ agents: Program[] }>({ queryKey: ["agent-programs"], queryFn: () => api("GET", "/api/agent-programs"), ...eager });
+  useQuery<{ agents: Program[]; kinds: KindFacts[] }>({ queryKey: ["agent-programs"], queryFn: () => api("GET", "/api/agent-programs"), ...eager });
 
 export type Tool = {
   id: string; kind: "stdio" | "http"; command?: string; args?: string[]; env?: Record<string, string>; url?: string; place?: string;

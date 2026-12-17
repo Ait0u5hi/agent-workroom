@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- API change: `GET /api/agent-programs` gives `kinds`, and the `kinds` of `GET /api/accounts` (which had `kind`, `name`
+  and `login_dir_variable`) carry the same facts of each kind from `AgentKind` alone: `ways` an account of it reaches
+  its model (`signin`, `key`, `server`), `movable_login`, its usual `login_dir`, `needs_model_server` and its usual
+  `program`. The Accounts page reads them for which programs take a sign-in, a login folder or a model server, in
+  place of lists of its own; its Program menu now lists them in Workroom's order (Claude Code, Antigravity CLI,
+  Copilot CLI, then any ACP agent). Contributors: `AgentKind::ways`, `takes` and `movable_login`, and a test that the
+  account table of docs/agents.md names the same kinds.
 - The Agents page and Accounts work out each kind's own login once (`agents_page::kind_logins`, `probe`): the same
   program, sign-in file and sign-in question, in the same words. On the Agents page a program's sign-in file is now
   its own login's, not that of an account that happens to run it, and "the settings give agents no sign-in" is said

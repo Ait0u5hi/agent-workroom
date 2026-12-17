@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 use agent::accounts::{self, Account};
 
-use super::agents_page::{from_home, kind_logins, probe, program_of, SignIn};
+use super::agents_page::{from_home, kind_logins, kinds_facts, probe, program_of, SignIn};
 use super::settings_page::{unusable, SAVING_SETTINGS};
 use super::*;
 use crate::keys;
@@ -318,10 +318,9 @@ impl Engine {
             "accounts": out,
             "file": settings::file_path().map(|p| p.display().to_string()),
             "keys": ACCOUNT_KEYS,
-            // Which kinds can have a second login, and the variable that names its folder.
-            "kinds": AgentKind::ALL.iter().map(|k| json!({
-                "kind": k.word(), "name": k.name(), "login_dir_variable": k.login_dir_var(),
-            })).collect::<Vec<_>>(),
+            // What each kind is: the ways an account of it reaches its model, whether a second login of it has a
+            // folder of its own (and the variable that names it), and the rest of `agents_page::kind_facts`.
+            "kinds": kinds_facts(),
             "problem": self.agents_problem(),
             "consent_needed": self.require_consent().is_err(),
         }))

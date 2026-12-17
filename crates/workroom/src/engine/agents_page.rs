@@ -107,6 +107,28 @@ pub(super) fn from_home(path: &Path, home: Option<&Path>) -> String {
     }
 }
 
+/// What Workroom knows of a kind, for the pages, from `AgentKind` alone: the ways an account of it reaches its model
+/// (`signin`, `key`, `server`), whether a second login of it can have a folder of its own (and the variable and usual
+/// folder of that), whether it runs only on a model server of the person's own, and its program's usual name (none
+/// for "any ACP agent", whose program must be given). `GET /api/agent-programs` and `GET /api/accounts` give it.
+pub(super) fn kind_facts(kind: AgentKind) -> Value {
+    json!({
+        "kind": kind.word(),
+        "name": kind.name(),
+        "ways": kind.ways(),
+        "movable_login": kind.movable_login(),
+        "login_dir_variable": kind.login_dir_var(),
+        "login_dir": kind.login_dir_file().map(|(dir, _)| format!("~/{dir}")),
+        "needs_model_server": kind.needs_model_server(),
+        "program": kind.program(),
+    })
+}
+
+/// Every kind's facts ([`kind_facts`]), in [`AgentKind::ALL`]'s order.
+pub(super) fn kinds_facts() -> Vec<Value> {
+    AgentKind::ALL.into_iter().map(kind_facts).collect()
+}
+
 /// Why a login is said to be signed out when the settings give agents no sign-in of it, on Agents and Accounts.
 pub(super) const NO_SIGN_IN_GIVEN: &str =
     "the settings give agents no sign-in (agent.login_file is none), so a task that runs as this login is not signed in";
@@ -284,7 +306,7 @@ impl Engine {
                 }
             }
         });
-        Ok(json!({"agents": rows}))
+        Ok(json!({"agents": rows, "kinds": kinds_facts()}))
     }
 }
 
