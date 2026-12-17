@@ -19,10 +19,12 @@ import { useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { useOrgPlace } from "../lib/org";
 import { queryClient } from "../lib/query";
+import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
+import type { Account } from "../lib/accounts";
 import { getRoute, replace, useRoute } from "../lib/route";
 import { toast } from "../shell/toast";
 import {
-  againWorkflows, useWorkflowExamples, saidLine, useOrgAgents, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
+  againWorkflows, useWorkflowExamples, saidLine, useProjectWorkflows, useWorkflow, useWorkflows, useWorkflowsLive,
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
@@ -179,8 +181,6 @@ function UseFor({ org, workflow, projects, onClose }: { org: string; workflow: L
   );
 }
 
-// An account as GET /api/accounts lists it, as much as New workflow needs.
-type RunsAs = { id: string; label: string; kind_name: string; found: boolean; offered: boolean; always_offered: boolean; new_work_default?: boolean; signed_in: string; model: string | null };
 
 function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: string | null; open: boolean; onClose: () => void; onMade: (id: string) => void }) {
   const q = useWorkflows(org);
@@ -209,9 +209,9 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const keptAgents = example ? example.agents.filter((a) => have.has(a.id)) : [];
   // Which login the agents it adds run as: one a task can choose now. An example decides no provider for you; the
   // first ready one is picked, the agent every project runs first.
-  const accountsQ = useQuery<{ accounts: RunsAs[] }>({ queryKey: ["accounts"], enabled: !!example && newAgents.length > 0, queryFn: () => api("GET", "/api/accounts") });
+  const accountsQ = useAccounts({ enabled: !!example && newAgents.length > 0 });
   const logins = (accountsQ.data?.accounts ?? []).filter((a) => a.offered && a.found);
-  const ready = (a: RunsAs) => a.signed_in === "yes" || a.signed_in === "none";
+  const ready = (a: Account) => a.signed_in === "yes" || a.signed_in === "none";
   // What new work runs as when nobody chooses (agent.default) is the person's own pick, ready or not.
   const best = logins.find((a) => a.new_work_default) ?? logins.find((a) => a.always_offered && ready(a)) ?? logins.find(ready) ?? logins[0];
   const [runsAs, setRunsAs] = useState("");
@@ -237,7 +237,7 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
           ...(r.prompts ?? []).filter((p: { made: boolean }) => p.made).map((p: { path: string }) => p.path)];
         toast(made.length ? `Made ${n}, with ${made.join(", ")}.` : `Made ${n}.`);
         againWorkflows();
-        void queryClient.invalidateQueries({ queryKey: ["org-agents"] });
+        void againAgents();
         onMade(id);
         return;
       }

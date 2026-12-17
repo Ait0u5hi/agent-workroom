@@ -287,6 +287,33 @@ try {
   const onQwen = (await get(`/api/orgs/${org2}/agents`)).agents;
   ok(onQwen.length === 2 && onQwen.every((a) => a.account === "qwen" && a.kind === "claude"), "the example's agents run as the account chosen", JSON.stringify(onQwen.map((a) => [a.id, a.kind, a.account])));
 
+  // An agent added on Agents shows at once in a step's choice of agent, with no reload: the built-in organization's
+  // agents are one list, read again wherever one is added.
+  const agentChoices = async () => {
+    await b.evaluate(`document.querySelector(${JSON.stringify(node("todo"))}).click()`);
+    await b.wait("#wf-panel [aria-label='Agent']");
+    await b.click("#wf-panel [aria-label='Agent']");
+    await b.wait(ITEM);
+    const words = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].map((e) => e.innerText).join(" | ")`);
+    await b.key("Escape");
+    return words;
+  };
+  await b.goto(`${w.url}#workflows/default/draft-and-check`);
+  await b.wait(node("todo"), 10000);
+  ok(!(await agentChoices()).includes("Night editor"), "a step's choice of agent lists the organization's agents");
+  await b.evaluate("location.hash = '#agents'");
+  await b.wait("#ag-new");
+  await b.click("#ag-new");
+  await b.wait("#ag-name");
+  await b.type("#ag-name", "Night editor");
+  await b.click("#ag-save");
+  for (let i = 0; i < 30 && !(await get("/api/orgs/default/agents")).agents.some((a) => a.id === "night-editor"); i++) await sleep(150);
+  await b.evaluate("location.hash = '#workflows/default/draft-and-check'");
+  await b.wait(node("todo"), 10000);
+  let listed = "";
+  for (let i = 0; i < 10 && !listed.includes("Night editor"); i++) { listed = await agentChoices(); if (!listed.includes("Night editor")) await sleep(300); }
+  ok(listed.includes("Night editor"), "an agent added on Agents is in a step's choice of agent without a reload", listed);
+
   // A phone: nothing wider than the screen, and the graph drawn.
   await b.viewport(390, 844);
   for (const v of ["workflows", "board"]) {

@@ -22,7 +22,6 @@ export type WorkflowView = Listed & {
   layout: { schema: 1; positions: Record<string, { x: number; y: number }>; problem: string | null };
 };
 export type Checked = { ok: boolean; problem?: string; problems?: Said[]; warnings?: Said[]; workflow?: { name: string; about: string; start: string; steps: Step[] } };
-export type NamedAgent = { id: string; name: string; about: string; ok: boolean };
 
 export const useWorkflows = (org: string) =>
   useQuery<WorkflowList>({ queryKey: ["workflows", org], queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(org)}/workflows`) });
@@ -35,9 +34,6 @@ export const useWorkflow = (org: string, id: string) =>
 export type Example = { id: string; name: string; about: string; steps: number; prompts: string[]; agents: { id: string; name: string }[] };
 export const useWorkflowExamples = () =>
   useQuery<{ examples: Example[] }>({ queryKey: ["workflow-examples"], queryFn: () => api("GET", "/api/workflow-examples"), staleTime: Infinity });
-
-export const useOrgAgents = (org: string) =>
-  useQuery<{ agents: NamedAgent[] }>({ queryKey: ["org-agents", org], queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(org)}/agents`) });
 
 // What a project's new tasks get: the workflow it names (none: its organization's default), and the one that is.
 export type ProjectWorkflow = { id: number; name: string; workflow: string | null; now: string };

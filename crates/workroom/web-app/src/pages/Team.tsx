@@ -25,6 +25,7 @@ import { live, type LiveEvent } from "../live";
 import { act, api } from "../lib/api";
 import { Markdown } from "../lib/Markdown";
 import { useOrg } from "../lib/org";
+import { useOrgAgents } from "../lib/queries";
 import { queryClient } from "../lib/query";
 import { go, place, replace, useRoute } from "../lib/route";
 import { ago, hm } from "../lib/words";
@@ -282,9 +283,8 @@ function Say({ id, agents }: { id: number; agents: Member[] }) {
 
 function NewRoomDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { id: org, org: orgRow } = useOrg();
-  const agents = useQuery<any>({ queryKey: org === "default" ? ["named-agents"] : ["org-agents", org], enabled: open,
-    queryFn: () => api("GET", org === "default" ? "/api/agents" : `/api/orgs/${org}/agents`) });
-  const usable: { id: string; name: string; about?: string }[] = useMemo(() => (agents.data?.agents ?? []).filter((a: any) => a.ok), [agents.data]);
+  const agents = useOrgAgents(org, { enabled: open });
+  const usable = useMemo(() => (agents.data?.agents ?? []).filter((a) => a.ok), [agents.data]);
   const [picked, setPicked] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [why, setWhy] = useState("");

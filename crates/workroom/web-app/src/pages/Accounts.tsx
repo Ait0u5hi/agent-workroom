@@ -1,11 +1,11 @@
 import { useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { KeyRound, LogIn, Pencil, Plus, Server, ShieldCheck, ShieldOff, Trash2, CircleHelp, CircleCheck, CircleAlert, CircleDashed, Hourglass } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, Picker, useConfirm, type PickOption } from "@/components/workbench";
-import { api } from "@/lib/api";
 import { useOrgs } from "@/lib/org";
+import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named, type Program } from "@/lib/queries";
+import type { Account, Quota } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import {
@@ -16,29 +16,7 @@ import {
 // their own terminal: the page shows the command and never asks for a password. A key goes to /key and is never shown
 // back: only whether one is set, for which place, and its last four characters.
 
-type Key = { set: boolean; usable: boolean; last4?: string; set_at?: number; host?: string; port?: number; header?: string; why?: string };
-type Quota = { name?: string; used?: number; limit?: number; remaining?: number; used_percent?: number; remaining_fraction?: number; resets?: number | string };
-type Usage = {
-  known: boolean; why?: string; source?: string; signed_in?: boolean; method?: string | null; expires?: string | null;
-  quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean; connects?: boolean;
-};
-export type Account = {
-  id: string; label: string; kind: string; kind_name: string; default: boolean; program: string | null; found: boolean;
-  version: string | null; version_error: string | null; login_dir: string | null; sign_in_file: string | null;
-  signed_in: "yes" | "no" | "unknown" | "none"; base_url: string | null; model: string | null; api: string | null;
-  key_header: string | null; context_tokens: number | null; key: Key | null; usage: Usage; sign_in_method: string | null;
-  expires: string | null; sign_in_unknown_why: string | null; sign_in_command: string | null; offered: boolean;
-  always_offered: boolean;
-  /** What new work runs as when nobody chooses (agent.default, else the agent every project runs). */
-  new_work_default?: boolean;
-  /** Agents get no sign-in of it (agent.login_file is none), whatever its program says of this machine. */
-  sign_in_hidden?: boolean;
-  /** Until when it rests after reaching its usage limit (Unix seconds), and the limit's window; null when it does not. */
-  resting_until?: number | null; resting_kind?: string | null;
-};
-type Accounts = { accounts: Account[]; consent_needed: boolean; problem: string | null; kinds: { kind: string; name: string; login_dir_variable: string | null }[] };
-type Program = { kind: string; name: string; found: boolean; version: string | null };
-type NamedAgent = { id: string; name: string; kind: string; account: string; org: string };
+type NamedAgent = Pick<Named, "id" | "name" | "kind" | "account"> & { org: string };
 
 /** How an account reaches its model: a sign-in of the person's own, an API key, or a model server. */
 type Way = "signin" | "key" | "server";
@@ -49,11 +27,11 @@ const WAY: Record<Way, { words: string; icon: typeof LogIn; about: string }> = {
   key: { words: "API key", icon: KeyRound, about: "A provider’s key, or a gateway of your own. The key is kept outside every sandbox." },
   server: { words: "Model server on this machine", icon: Server, about: "Your own server that speaks Anthropic’s Messages API, such as llama.cpp’s server." },
 };
-const KEYS = [["accounts"], ["agent-programs"], ["state"]];
+const KEYS = [["accounts"], ["agent-programs"]];
 
 export default function AccountsPage() {
-  const q = useQuery<Accounts>({ queryKey: ["accounts"], refetchOnMount: "always", queryFn: () => api("GET", "/api/accounts") });
-  const programs = useQuery<{ agents: Program[] }>({ queryKey: ["agent-programs"], queryFn: () => api("GET", "/api/agent-programs") });
+  const q = useAccounts({ refetchOnMount: "always" });
+  const programs = useAgentPrograms();
   const agents = useNamedAgents();
   const [dialog, confirm] = useConfirm();
   const [editing, setEditing] = useState<{ account: Account | null } | null>(null);
@@ -63,7 +41,7 @@ export default function AccountsPage() {
   const shown = all.filter((a) => !(a.default && !a.found));
   const missing = all.filter((a) => a.default && !a.found);
   const groups = (["signin", "key", "server"] as Way[]).map((w) => ({ way: w, rows: shown.filter((a) => wayOf(a) === w) })).filter((g) => g.rows.length);
-  const users = (a: Account) => (agents.data ?? []).filter((n) => n.account === a.id || (a.default && !n.account && n.kind === a.kind));
+  const users = (a: Account) => agents.filter((n) => n.account === a.id || (a.default && !n.account && n.kind === a.kind));
 
   const remove = async (a: Account) => {
     const yes = await confirm({
@@ -133,15 +111,7 @@ export default function AccountsPage() {
 
 /** Every named agent of every organization, with the account it runs as: who uses an account. */
 function useNamedAgents() {
-  const orgs = useOrgs().data?.orgs ?? [];
-  const ids = orgs.map((o) => o.id);
-  return useQuery<NamedAgent[]>({
-    queryKey: ["accounts-agents", ids], enabled: ids.length > 0, refetchOnMount: "always",
-    queryFn: async () => (await Promise.all(ids.map(async (org) => {
-      const r = await api<{ agents: NamedAgent[] }>("GET", `/api/orgs/${encodeURIComponent(org)}/agents`).catch(() => ({ agents: [] as NamedAgent[] }));
-      return r.agents.map((a) => ({ ...a, org }));
-    }))).flat(),
-  });
+  return useAgentsOf((useOrgs().data?.orgs ?? []).map((o) => o.id), { refetchOnMount: "always" });
 }
 
 function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {

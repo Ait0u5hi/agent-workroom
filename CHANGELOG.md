@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An agent added, changed or removed on Agents shows at once in a workflow step's choice of agent and on the board,
+  with no reload: the page read the built-in organization's agents under two names and refreshed only one of them.
 - `agent.default` says what new work runs as when nobody chooses: a task, a quick chat, a webhook's, a schedule's or
   another item's new item, a new named agent, an example workflow's agents. Until now every one of them ran as the
   program's own login, a paid plan on most machines, even after a model server of your own was added. The Accounts

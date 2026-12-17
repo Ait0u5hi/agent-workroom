@@ -4,7 +4,6 @@
 // sign-in, which stays each program's own: the page shows the command to run in a terminal on this machine.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle, Bot, Brain, Check, CircleDashed, Copy, Globe, KeyRound, MessageSquarePlus, Plus, RotateCw, Shield, Terminal, Trash2, Wrench, X,
 } from "lucide-react";
@@ -27,17 +26,13 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { useOrgPlace } from "../lib/org";
 import { queryClient } from "../lib/query";
+import { againAgents, agentsPath, useAccounts, useAgentPrograms, useBudgets, useOrgAgents, useTools, type NamedAgent } from "../lib/queries";
 import { go, place } from "../lib/route";
 import { toast } from "../shell/toast";
 import { newTask } from "../views/NewTask";
 import { Page } from "./Page";
 
-type Agent = {
-  id: string; ok: boolean; file?: string; problem?: string;
-  name: string; about: string; kind: string; account: string; model: string; effort: string; mode: string; tools: string[]; instructions: string;
-  // What it may do with messages between agents (docs/messages.md); "" is both. Absent where Workroom has no such key yet.
-  messages?: string;
-};
+type Agent = NamedAgent;
 type Draft = Omit<Agent, "ok" | "file" | "problem" | "id"> & { id?: string };
 const BLANK: Draft = { name: "", about: "", kind: "claude", account: "", model: "", effort: "", mode: "", tools: [], instructions: "", messages: "" };
 const draftOf = (a: Agent): Draft => ({ id: a.id, name: a.name, about: a.about ?? "", kind: a.kind, account: a.account ?? "", model: a.model ?? "",
@@ -61,22 +56,9 @@ const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 // ------------------------------------------------------------------ what the page reads
 
-// The built-in organization's agents keep the key they have always had; New task reads each project's own (below).
-const agentsKey = (org: string) => (org === "default" ? ["named-agents"] : ["org-agents", org]);
-function useAgents(org: string) {
-  return useQuery<any>({ queryKey: agentsKey(org), refetchOnMount: "always",
-    queryFn: () => api("GET", org === "default" ? "/api/agents" : `/api/orgs/${org}/agents`) });
-}
-const usePrograms = () => useQuery<any>({ queryKey: ["agent-programs"], staleTime: 60_000, queryFn: () => api("GET", "/api/agent-programs") });
-const useAccounts = () => useQuery<any>({ queryKey: ["accounts"], staleTime: 10_000, queryFn: () => api("GET", "/api/accounts") });
-const useTools = () => useQuery<any>({ queryKey: ["mcp"], staleTime: 10_000, queryFn: () => api("GET", "/api/mcp") });
-const useBudgets = () => useQuery<any>({ queryKey: ["budgets"], staleTime: 10_000, queryFn: () => api("GET", "/api/budgets") });
-
 // Everything that shows an agent is read again; the page waits for its own list before it shows the saved agent.
 const again = (org: string) => {
-  const mine = queryClient.invalidateQueries({ queryKey: agentsKey(org) });
-  // New task's list for a project of any organization starts with the same word, so it is read again too.
-  if (org !== "default") void queryClient.invalidateQueries({ queryKey: ["named-agents"] });
+  const mine = againAgents(org);
   void queryClient.invalidateQueries({ queryKey: ["orgs"] });
   void queryClient.invalidateQueries({ queryKey: ["mcp"] });
   return mine;
@@ -201,11 +183,11 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
   org: string; orgName: string; start: Agent | null; kinds: any[]; messagesKnown: boolean; onClose: () => void; onSaved: (id: string) => void;
 }) {
   const st = useAppState();
-  const programs: any[] = usePrograms().data?.agents ?? [];
-  const accountsQ = useAccounts();
+  const programs: any[] = useAgentPrograms({ staleTime: 60_000 }).data?.agents ?? [];
+  const accountsQ = useAccounts({ staleTime: 10_000 });
   const accounts: any[] | undefined = accountsQ.data?.accounts;
-  const toolsQ = useTools();
-  const budgetsQ = useBudgets();
+  const toolsQ = useTools({ staleTime: 10_000 });
+  const budgetsQ = useBudgets({ staleTime: 10_000 });
   const defaultKind: string | undefined = programs.find((p) => p.default)?.kind;
   // A new agent runs as what new work runs as when nobody chooses (agent.default), until the person picks another.
   // (The agent every project runs is the default with nothing set: that is the machine's default program below.)
@@ -278,7 +260,7 @@ function AgentPanel({ org, orgName, start, kinds, messagesKnown, onClose, onSave
     if (!d.name.trim()) { setMissing(true); document.getElementById("ag-name")?.focus(); return; }
     if (start && !dirty) { toast("Nothing has changed."); return; }
     setBusy(true);
-    const base = org === "default" ? "/api/agents" : `/api/orgs/${org}/agents`;
+    const base = agentsPath(org);
     const body = { name: d.name.trim(), about: d.about.trim(), kind: d.kind, account: d.account, model: d.model.trim(), effort: d.effort, mode: d.mode, tools: d.tools, instructions: d.instructions,
       ...(messagesKnown ? { messages: d.messages ?? "" } : {}) };
     const r = await act(() => api<{ agent: Agent }>("POST", start ? `${base}/${start.id}` : base, body), start ? `Saved ${body.name}.` : `Added ${body.name} to ${orgName}.`);
@@ -431,7 +413,7 @@ function RemoveButton({ org, id, name, confirm, onGone }: { org: string; id: str
     const yes = await confirm({ name: "agent-remove", danger: true, yes: "Remove it", no: "Keep it", title: `Remove ${name}?`,
       body: "Its file is deleted; the record keeps what it said. Tasks already started as it keep its name and instructions as they were." });
     if (!yes) return;
-    const base = org === "default" ? "/api/agents" : `/api/orgs/${org}/agents`;
+    const base = agentsPath(org);
     if (await act(() => api("POST", `${base}/${id}/remove`), `Removed ${name}.`)) { void again(org); onGone(); }
   };
   return <Button type="button" variant="ghost" className="ag-remove wb-press h-9 rounded-full text-destructive hover:text-destructive" onClick={() => void remove()}><Trash2 />Remove</Button>;
@@ -462,7 +444,7 @@ function programState(p: any): Ready {
 }
 
 function Programs() {
-  const q = usePrograms();
+  const q = useAgentPrograms({ staleTime: 60_000 });
   const programs: any[] = q.data?.agents ?? [];
   return (
     <section id="agent-programs" className="flex flex-col gap-3">
@@ -510,8 +492,8 @@ export default function AgentsPage() {
   const { org, orgs, rest, placeHere } = useOrgPlace("agents");
   const orgRow = orgs.find((o) => o.id === org);
   const orgName = orgRow?.name ?? (org === "default" ? "Default" : org);
-  const q = useAgents(org);
-  const accounts: any[] | undefined = useAccounts().data?.accounts;
+  const q = useOrgAgents(org, { refetchOnMount: "always" });
+  const accounts: any[] | undefined = useAccounts({ staleTime: 10_000 }).data?.accounts;
   const st = useAppState();
   const isMobile = useIsMobile();
   // What the panel shows: an agent by its id, a new one ("" ), or nothing (null).
