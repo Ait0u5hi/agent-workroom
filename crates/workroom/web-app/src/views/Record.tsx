@@ -6,7 +6,7 @@ import { api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { actionWords, detailWords, whoWords } from "../lib/recordWords";
 import { showConsent, useConsent } from "../lib/consent";
-import { CHOICE_WORDS, RULE_WORDS } from "../lib/settingWords";
+import { CHOICE_WORDS, RULE_WORDS, useSettingWords } from "../lib/settingWords";
 import { ConsentBody } from "./Consent";
 import { openProjectSettings, openSettings } from "./Settings";
 import { local, when } from "../lib/words";
@@ -22,6 +22,7 @@ export function VerifyBanner({ ver, id }: { ver: any; id: string }) {
 }
 // The record as sentences ("You allowed Bash · Fix the login page"); each entry's own words, as written, fold out under it.
 export function RecordTable({ entries }: { entries: any[] }) {
+  useSettingWords();
   const st = useAppState();
   const titleOf = (id: string) => st?.tasks?.find((t: any) => String(t.id) === id)?.title ?? "a task no longer listed";
   return (

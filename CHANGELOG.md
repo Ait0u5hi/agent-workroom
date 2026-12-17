@@ -26,6 +26,19 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - The sandbox's settings file (`wall/managed-settings.json`) is made readable by its owner alone from the moment it is
   written, not after; every file Workroom writes whole now goes through one function, and every private folder through
   another.
+- The README's table of settings has all 22 and says which a project may set (`agent.kind` too); it is made from the
+  program's own table, and a test fails when the two differ. docs/first-run.md points to it.
+- Settings reads each setting's section, label, help and choices from the server instead of a copy of its own, so
+  `agent.quiet_minutes` has a label and help of its own ("Quiet turns end after"), and the kinds of agent are named as
+  everywhere else (Antigravity CLI, GitHub Copilot CLI).
+- Every setting is one row of one table (`SETTINGS` in `settings.rs`): its key, variable, default, the kind of value,
+  what it touches and its words on the page. `check_all` checks every setting with words or a number to choose from
+  it, the accessors read their defaults from it, and `GET /api/settings` gives each setting's section, label, help,
+  default and its choices' labels.
+- `workroom config` and the Settings page say where the data folder is by default as Workroom looks for it:
+  `$XDG_DATA_HOME/workroom`, else `~/.local/share/workroom`.
+- `messages.reach` takes only `project`, `family` or `off`: `workroom config set` and the Settings page refuse another
+  word, as they do for the other settings with words to choose. Until now such a word was saved, and read as `off`.
 - `agent.default` says what new work runs as when nobody chooses: a task, a quick chat, a webhook's, a schedule's or
   another item's new item, a new named agent, an example workflow's agents. Until now every one of them ran as the
   program's own login, a paid plan on most machines, even after a model server of your own was added. The Accounts

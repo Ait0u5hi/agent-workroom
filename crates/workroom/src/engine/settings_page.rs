@@ -4,7 +4,7 @@
 //! without a restart: the engine reads the file again when it changes (`Engine::agents`). A turn that runs keeps what
 //! it started with, but for a rule made stricter, which holds from the agent's next request; the next turn runs with
 //! the change. A change that lets agents do more than "Before you start" said when it was accepted meets that screen
-//! again before the next agent starts. Only where the page itself is served from waits for a restart (`AT_START`).
+//! again before the next agent starts. Only where the page itself is served from waits for a restart (`Setting::at_start`).
 //!
 //! A project's own settings are shown and changed the same way, beside the project. They are in the same file.
 
@@ -13,20 +13,51 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 
 use super::{lock, no, Engine, R};
-use crate::settings::{self, Settings, CHOICES, KEYS, PROJECT_KEYS, WIDENING};
+use crate::settings::{self, Setting, Settings, PROJECT_KEYS, SECTIONS, SETTINGS};
 
-/// Settings the page does not change. The data folder holds the tasks and the record this page shows: changed from
-/// here, the page would come back empty after a restart. Who may reach the page is decided at the machine, not from
-/// a browser.
-const TERMINAL_ONLY: [&str; 2] = ["home", "host"];
+/// Is the setting one the page does not change ([`Setting::terminal_only`])? The data folder holds the tasks and the
+/// record this page shows: changed from here, the page would come back empty after a restart. Who may reach the page
+/// is decided at the machine, not from a browser.
+fn terminal_only(key: &str) -> bool {
+    settings::setting(key).is_some_and(|s| s.terminal_only)
+}
 
-/// Settings used only when Workroom starts: the data folder it opens and the address and port it listens on. Every
-/// other setting is used from the next turn of an agent.
-const AT_START: [&str; 3] = ["home", "host", "port"];
+/// Is the setting used only when Workroom starts ([`Setting::at_start`]): the data folder it opens and the address and
+/// port it listens on? Every other setting is used from the next turn of an agent.
+fn at_start(key: &str) -> bool {
+    settings::setting(key).is_some_and(|s| s.at_start)
+}
+
+/// A setting's words on the page, as the table has them: its section, label and help, the value it has when nothing
+/// sets it (where that is one value), the words it offers and each one's label and help.
+fn page_words(s: &Setting) -> Value {
+    let labels: serde_json::Map<String, Value> = s
+        .choice_labels()
+        .into_iter()
+        .map(|(word, label, help)| (word.to_string(), json!([label, help])))
+        .collect();
+    json!({
+        "section": s.section,
+        "label": s.label,
+        "help": s.help,
+        "default": s.default,
+        "choices": s.choices(),
+        "choice_labels": labels,
+    })
+}
+
+/// A row of the page's settings: what `fields` say, with the setting's words on the page.
+fn row_of(s: &Setting, fields: Value) -> Value {
+    let mut row = page_words(s);
+    if let (Some(row), Value::Object(fields)) = (row.as_object_mut(), fields) {
+        row.extend(fields);
+    }
+    row
+}
 
 /// When a saved setting is used, in words.
 fn used_from(key: &str) -> &'static str {
-    if AT_START.contains(&key) {
+    if at_start(key) {
         "It is used from the next start of Workroom."
     } else if key.starts_with("rules.") {
         "Agents use it now: a stricter rule from their next request, even in a turn that runs; a looser one from their next turn."
@@ -129,28 +160,32 @@ impl Engine {
     pub fn settings_view(&self) -> R<Value> {
         let s = Settings::load().map_err(unusable)?;
         let now = s.resolve(&self.cfg.flags);
-        let rows: Vec<Value> = KEYS
+        let rows: Vec<Value> = SETTINGS
             .iter()
             .zip(&now)
-            .map(|((key, var, what), r)| {
-                let started = self.cfg.settings_at_start.iter().find(|x| x.key == *key);
-                json!({
-                    "key": key,
-                    "what": what,
-                    "variable": var,
-                    "value": r.value,
-                    "by": r.by,
-                    "file_value": s.file_value(key),
-                    "widening": WIDENING.contains(key),
-                    "page_can_change": !TERMINAL_ONLY.contains(key),
-                    "restart": AT_START.contains(key) && started.is_some_and(|x| x.value != r.value),
-                    "at_start": AT_START.contains(key),
-                    "choices": CHOICES.iter().find(|(k, _)| k == key).map(|(_, c)| c.to_vec()),
-                })
+            .map(|(one, r)| {
+                let key = one.key;
+                let started = self.cfg.settings_at_start.iter().find(|x| x.key == key);
+                row_of(
+                    one,
+                    json!({
+                        "key": key,
+                        "what": one.what,
+                        "variable": one.var,
+                        "value": r.value,
+                        "by": r.by,
+                        "file_value": s.file_value(key),
+                        "widening": one.widening,
+                        "page_can_change": !one.terminal_only,
+                        "restart": one.at_start && started.is_some_and(|x| x.value != r.value),
+                        "at_start": one.at_start,
+                    }),
+                )
             })
             .collect();
         Ok(json!({
             "file": s.path.as_ref().map(|p| p.display().to_string()),
+            "sections": SECTIONS,
             "home": self.home.display().to_string(),
             "restart": rows.iter().any(|r| r["restart"] == true),
             "problem": self.agents_problem(),
@@ -162,10 +197,10 @@ impl Engine {
     /// Set a setting in the file, or take it out of the file (`value` none). Refused before anything is written when
     /// the value would stop the next start, as `workroom config set` refuses it.
     pub fn change_setting(self: &Arc<Self>, key: &str, value: Option<&str>) -> R<Value> {
-        if !KEYS.iter().any(|(k, _, _)| *k == key) {
+        if settings::setting(key).is_none() {
             return Err(no(400, format!("there is no setting {key}")));
         }
-        if TERMINAL_ONLY.contains(&key) {
+        if terminal_only(key) {
             return Err(no(
                 403,
                 format!(
@@ -228,7 +263,7 @@ impl Engine {
         if row["by"].as_str() == Some("file") || row["by"].as_str() == Some("default") {
             said.push(used_from(key).into());
         }
-        if !AT_START.contains(&key) && view["consent_needed"] == true {
+        if !at_start(key) && view["consent_needed"] == true {
             said.push("Agents may now do more than \"Before you start\" said when you accepted it, so it asks you again before the next agent starts.".into());
         }
         view["said"] = json!(said.join(" "));
@@ -244,16 +279,19 @@ impl Engine {
         let every = s.resolve(&self.cfg.flags);
         let rows: Vec<Value> = PROJECT_KEYS
             .iter()
-            .map(|key| {
-                let (_, _, what) = KEYS.iter().find(|(k, _, _)| k == key).copied().unwrap_or_default();
+            .filter_map(|key| settings::setting(key))
+            .map(|one| {
+                let key = one.key;
                 let own = s.project_value(&dir, key);
-                json!({
-                    "key": key,
-                    "what": what,
-                    "value": own,
-                    "every_project": every.iter().find(|r| r.key == *key).and_then(|r| r.value.clone()),
-                    "choices": CHOICES.iter().find(|(k, _)| k == key).map(|(_, c)| c.to_vec()),
-                })
+                row_of(
+                    one,
+                    json!({
+                        "key": key,
+                        "what": one.what,
+                        "value": own,
+                        "every_project": every.iter().find(|r| r.key == key).and_then(|r| r.value.clone()),
+                    }),
+                )
             })
             .collect();
         let (workflow, workflow_now) = self.project_workflow_view(&project);
@@ -268,6 +306,7 @@ impl Engine {
             "allowed": self.project_allowed(project_id)?,
             "file": s.path.as_ref().map(|p| p.display().to_string()),
             "worktrees": self.home.join("worktrees").display().to_string(),
+            "sections": SECTIONS,
             "problem": self.agents_problem(),
             "consent_needed": self.require_consent().is_err(),
             "settings": rows,

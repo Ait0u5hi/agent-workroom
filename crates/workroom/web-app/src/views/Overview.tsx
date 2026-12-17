@@ -12,6 +12,7 @@ import { go } from "../lib/route";
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
 import { ago, failWords, flowOf, local, stageOf, when } from "../lib/words";
 import { actionWords, whoWords } from "../lib/recordWords";
+import { useSettingWords } from "../lib/settingWords";
 import { AskNew, AskWrites, COMMAND_TOOLS, useAnswer } from "../task/Asks";
 import { taskAgentName } from "../task/chatView";
 import { stepWords } from "../task/conversation";
@@ -153,6 +154,7 @@ function useHappened(st: any) {
   return q.data?.entries as any[] | undefined;
 }
 function Happened({ st }: { st: any }) {
+  useSettingWords();
   const entries = useHappened(st);
   return (
     <div id="happened" className="happened">
