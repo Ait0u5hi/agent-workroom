@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A message that a budget or a resting account refuses no longer puts the step's agent on the item. That agent had
+  been put on it, its conversation cleared and "takes this turn" said before the refusal, so the turn that did start
+  later was not told what it took over. The switch is now made good only when the turn starts; a retry after a lost
+  sign-in that starts a new conversation is told again. A waiting message you took back meanwhile changes nothing,
+  and a turn cut by its account's limit is given up only once the turn that takes over from it is there.
 - A waiting message whose turn could not be started (its thread could not be made) is given back to you, as other
   failed starts give it back. It was lost.
 - A waiting message you edit just as it is picked to go now goes with your edit. It had gone with the words it had

@@ -252,6 +252,14 @@ pub(super) struct AgentPut {
     pub now_is: BTreeMap<&'static str, String>,
 }
 
+/// Another agent than the one that ran last, put on an item for a turn (`agent_for_turn`): what it is told before
+/// the turn's message, and what the record and the item are told once the turn has begun.
+pub(super) struct AgentSwitch {
+    pub told: String,
+    recorded: Value,
+    shown: String,
+}
+
 /// The agent an item was made to run as: what its row said (`kind`, `named_agent`, `agent_name` and the rest)
 /// before a step of its workflow put its own agent on it, else what the row says now.
 pub(super) fn own_agent_of(task: &Value) -> Value {
@@ -1119,8 +1127,9 @@ impl Engine {
     /// to resolve a merge): the agent of the step the item is in takes it, never the one a step before left on
     /// the item. Gives what the agent is told first when it is another one than ran last, since its conversation
     /// is new and it knows nothing of the item. An item on the built-in workflow has one agent, and nothing
-    /// changes for it.
-    pub(super) fn agent_for_turn(&self, task: &Value, sid: i64) -> R<Option<String>> {
+    /// changes for it. What it puts on the item is said (`agent_switch_said`) only once the turn has begun: the
+    /// caller gives the item back as it was (`agent_back`) when no turn starts.
+    pub(super) fn agent_for_turn(&self, task: &Value, sid: i64) -> R<Option<AgentSwitch>> {
         if !Self::on_own_workflow(task) {
             return Ok(None);
         }
@@ -1144,25 +1153,29 @@ impl Engine {
             text("title"),
             text("prompt")
         );
-        self.note(
-            task_id,
-            "workroom",
-            "task.agent",
-            json!({"session": sid, "step": step["id"], "agent": put.now_is.get("named_agent"), "name": name,
-                "runs": self.agent_id(task_id), "of": if step["agent"].as_str().is_some_and(|a| !a.is_empty()) { "step" } else { "item" },
-                // What it is told before the message, in full: its conversation is new.
-                "new_conversation": true, "told": clip(&told, 6000)}),
+        let recorded = json!({"session": sid, "step": step["id"], "agent": put.now_is.get("named_agent"), "name": name,
+            "runs": self.agent_id(task_id), "of": if step["agent"].as_str().is_some_and(|a| !a.is_empty()) { "step" } else { "item" },
+            // What it is told before the message, in full: its conversation is new.
+            "new_conversation": true, "told": clip(&told, 6000)});
+        let shown = format!(
+            "{} takes this turn, in a conversation of its own: the agent that worked last was another step's.",
+            if name.is_empty() {
+                "The item's agent".to_string()
+            } else {
+                name
+            }
         );
-        self.emit(
-            task_id,
-            sid,
-            "note",
-            json!({"text": format!(
-                "{} takes this turn, in a conversation of its own: the agent that worked last was another step's.",
-                if name.is_empty() { "The item's agent".to_string() } else { name }
-            )}),
-        );
-        Ok(Some(told))
+        Ok(Some(AgentSwitch {
+            told,
+            recorded,
+            shown,
+        }))
+    }
+
+    /// Say, once its turn has begun, that another agent took the item over: in the record and on the item.
+    pub(super) fn agent_switch_said(&self, task_id: i64, sid: i64, switch: &AgentSwitch) {
+        self.note(task_id, "workroom", "task.agent", switch.recorded.clone());
+        self.emit(task_id, sid, "note", json!({"text": switch.shown}));
     }
 
     /// Who a message a person writes to the item now would go to, for the item's view: the agent (`agent` is a
@@ -1265,7 +1278,7 @@ impl Engine {
     }
 
     /// Give an item back the agent its row named, and its conversation, as they were before a start that failed.
-    fn agent_back(&self, task: &Value, session: Option<&Value>) {
+    pub(super) fn agent_back(&self, task: &Value, session: Option<&Value>) {
         let task_id = task["id"].as_i64().unwrap_or(0);
         let text = |v: &Value, k: &str| v[k].as_str().unwrap_or("").to_string();
         let _ = self.db(|c| {

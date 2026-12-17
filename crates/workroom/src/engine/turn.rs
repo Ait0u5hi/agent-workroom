@@ -159,16 +159,48 @@ impl Engine {
                 "this session is a review that an earlier version of Workroom ran; it is kept to read and is not continued",
             ));
         }
+        // A waiting message this turn is to send must wait still: one the person took back meanwhile starts nothing,
+        // and nothing is changed for it. Asked here, before anything is put on the item; the message leaves the line
+        // with the turn's own step, below.
+        if let Some(q) = extra.queued {
+            let waits = self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT id FROM queued WHERE id = ?1 AND task_id = ?2",
+                    params![q, task_id],
+                )
+            })?;
+            if waits.is_none() {
+                return Err(no(404, "that message is not waiting any more"));
+            }
+        }
         // Whose turn it is, when no step's action starts it (a person's message, Workroom's own request): the
         // agent of the step the item is in, or the item's own where the step names none. The agent a step
         // before put on the item does not take it, and does not go on in its conversation.
-        let (s, task) = if by == "person" || by == "workroom" {
-            if let Some(first) = self.agent_for_turn(&task, sid)? {
+        let decides = by == "person" || by == "workroom";
+        // What that puts on the item, and the conversation it clears, are given back as they were when no turn
+        // starts after all (a budget or a resting account refuses it, say): the next turn that does start finds the
+        // switch still to make, and its agent is told what it takes over. That the agent took the turn is said only
+        // once the turn is there.
+        let before = (decides && Self::on_own_workflow(&task)).then(|| (task.clone(), s.clone()));
+        let give_back = |e: Refusal| {
+            if let Some((task, session)) = &before {
+                self.agent_back(task, Some(session));
+            }
+            e
+        };
+        let mut switch = None;
+        let (s, task) = if decides {
+            switch = self.agent_for_turn(&task, sid).map_err(give_back)?;
+            if let Some(sw) = &switch {
                 if extra.preface.is_empty() {
-                    extra.preface = first;
+                    extra.preface = sw.told.clone();
                 }
             }
-            (self.row("sessions", sid)?, self.row("tasks", task_id)?)
+            (
+                self.row("sessions", sid).map_err(give_back)?,
+                self.row("tasks", task_id).map_err(give_back)?,
+            )
         } else {
             (s, task)
         };
@@ -183,19 +215,22 @@ impl Engine {
         // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
         // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
         // it (the workflow, or a person's message).
-        let read_only = self.step_reads(&task)?;
+        let read_only = self.step_reads(&task).map_err(give_back)?;
         // Before every turn: the settings' folder is bound by its path each time the program starts.
-        write_wall(&self.home).map_err(|e| no(500, e))?;
-        let agent = self.task_agent(task_id)?;
-        agent.check_tools(&self.home).map_err(|e| no(409, e))?;
+        write_wall(&self.home)
+            .map_err(|e| no(500, e))
+            .map_err(give_back)?;
+        let agent = self.task_agent(task_id).map_err(give_back)?;
+        agent
+            .check_tools(&self.home)
+            .map_err(|e| no(409, e))
+            .map_err(give_back)?;
         // The person's budgets, before anything is made for the turn: one that is used up refuses it here. What
         // lets it through is used and said only once the turn is there, below.
-        let budget = self.budget_gate(&task, &agent, by)?;
+        let budget = self.budget_gate(&task, &agent, by).map_err(give_back)?;
         // An account resting after its usage limit refuses the turn too, saying until when.
-        self.rest_gate(task_id, &agent.id)?;
-        // A turn that starts on the item takes over from one its account's limit cut, which then does not start again.
-        self.drop_resume(task_id);
-        let live = self.live_for(sid, &task, read_only)?;
+        self.rest_gate(task_id, &agent.id).map_err(give_back)?;
+        let live = self.live_for(sid, &task, read_only).map_err(give_back)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
         let login = self.home.join("login").join(format!("s{sid}"));
@@ -214,7 +249,9 @@ impl Engine {
             read_only,
             queued: extra.queued,
         };
-        let begun = self.db(|c| begin_in_db(c, &row, |c| budget.take_allowed(c)))?;
+        let begun = self
+            .db(|c| begin_in_db(c, &row, |c| budget.take_allowed(c)))
+            .map_err(give_back)?;
         let Some(Begun {
             turn_id,
             turn_no,
@@ -222,8 +259,14 @@ impl Engine {
             taken,
         }) = begun
         else {
-            return Err(no(404, "that message is not waiting any more"));
+            return Err(give_back(no(404, "that message is not waiting any more")));
         };
+        // The turn is there. It takes over from one its account's limit cut, which then does not start again.
+        self.drop_resume(task_id);
+        // And the agent that takes it over from another is said, on the item and in the record.
+        if let Some(sw) = &switch {
+            self.agent_switch_said(task_id, sid, sw);
+        }
         // A waiting message goes as it was when it left the line, with what the person changed in it until then.
         let text = match &taken {
             Some(row) => {
@@ -279,6 +322,7 @@ impl Engine {
             worktree: PathBuf::from(task["worktree"].as_str().unwrap_or("")),
             extra,
             allowed,
+            switch_told: switch.map(|sw| sw.told).unwrap_or_default(),
         };
         let attached = ctx.extra.shown();
         self.emit(
@@ -311,7 +355,16 @@ impl Engine {
                         .unwrap_or(&end.said)
                         .to_string();
                     if let Some(again) = me.finish(&live, &ctx, end) {
-                        if let Err(e) = me.begin_turn(ctx.sid, &again, "workroom") {
+                        // An agent that took this turn over from another, and never got as far as a conversation
+                        // to go on in, is told again what it takes over: the retry starts a new one.
+                        let mut extra = composer::Extra::default();
+                        let new_conversation = me
+                            .row("sessions", ctx.sid)
+                            .is_ok_and(|s| s["agent_session"].as_str().unwrap_or("").is_empty());
+                        if new_conversation {
+                            extra.preface = ctx.switch_told.clone();
+                        }
+                        if let Err(e) = me.begin_turn_with(ctx.sid, &again, "workroom", extra) {
                             me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
                             me.set_task(ctx.task_id, "idle", &e.text);
                         }
