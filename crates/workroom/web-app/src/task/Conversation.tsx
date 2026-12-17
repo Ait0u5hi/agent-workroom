@@ -62,7 +62,7 @@ function ItemView({ item }: { item: Item }) {
 export function BlockView({ b }: { b: Block }) {
   switch (b.t) {
     case "msg": {
-      const name = b.who === "you" ? "You" : agentName(b.role);
+      const name = b.who === "you" ? "You" : agentName(b.role, b.name);
       return <div className={`msg ${b.who}`}><div className="avatar">{name[0]}</div>
         <div><div className="who">{name}<span>{` · ${hm(b.ts)}`}</span></div>
           <div className="body">{b.items.map((it) => <ItemView key={it.key} item={it} />)}</div></div></div>;

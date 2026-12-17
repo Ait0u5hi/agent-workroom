@@ -8,8 +8,8 @@
 // programs: the list of rooms on the left, the open room beside it, the composer pinned under the conversation.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { AtSign, ChevronLeft, ExternalLink, MessagesSquare, Plus, Send, Square, Users } from "lucide-react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { AtSign, ChevronLeft, ExternalLink, Hand, MessagesSquare, Plus, Send, Square, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
@@ -20,6 +20,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, Refusal, TextInput } from "@/components/app/form";
 import { act, api } from "../lib/api";
+import { CHAT_WORDS } from "../lib/chats";
 import { Markdown } from "../lib/Markdown";
 import { useOrg } from "../lib/org";
 import { useOrgAgents } from "../lib/queries";
@@ -27,6 +28,7 @@ import { queryClient } from "../lib/query";
 import { listenReread } from "../lib/soon";
 import { go, place, replace, useRoute } from "../lib/route";
 import { ago, hm } from "../lib/words";
+import { PermissionCard, QuestionCard } from "../task/Asks";
 import { Page } from "./Page";
 
 type Member = { id: string; name: string; task: number; state: string; answering: boolean; waits_for_person: boolean };
@@ -38,7 +40,8 @@ const MAX_SAY = 16000;
 const MIN_MEMBERS = 2;
 const MAX_MEMBERS = 6;
 
-// The rooms and the open room are read again when Workroom says one changed, or when one of its agents' chats moves.
+// The rooms and the open room are read again when Workroom says one changed, or when one of its agents' chats moves:
+// its state, a request it makes of the person ("ask") or the answer to one. The requests are read again with them.
 export function useRooms() {
   return useQuery<{ rooms: RoomRow[] }>({ queryKey: ["rooms"], queryFn: () => api("GET", "/api/rooms") });
 }
@@ -46,8 +49,8 @@ let listening = false;
 function listenOnce() {
   if (listening) return;
   listening = true;
-  listenReread([["rooms"], ["room"]],
-    (e) => e.kind === "room" || (["state", "permission", "answer"].includes(e.kind) && !!e.task_id && roomTasks.has(e.task_id)),
+  listenReread([["rooms"], ["room"], ["room-asks"]],
+    (e) => e.kind === "room" || (["state", "ask", "answer"].includes(e.kind) && !!e.task_id && roomTasks.has(e.task_id)),
     { ms: 120, mode: "debounce" });
 }
 // The chats of the rooms the page has open, so their agents' asks and states are followed too.
@@ -65,13 +68,24 @@ export default function TeamPage() {
   const rooms = useRooms();
   const list = rooms.data?.rooms ?? [];
   const showList = !phone || open === null;
-  const newButton = (
-    <Button id="team-new" className="wb-glow wb-press h-9 rounded-full" onClick={() => { logAction("team.new", {}); setMaking(true); }}>
+  // On a phone an open room is the whole view, as a task is: it fills the frame above the tab bar (the Shell makes #main
+  // full), its own head says where it is and leads back, and only what was said scrolls, so the box stays in view.
+  if (phone && open !== null) {
+    return (
+      <>
+        <RoomView key={open} id={open} />
+        <NewRoomDialog open={making} onClose={() => setMaking(false)} />
+      </>
+    );
+  }
+  // The page's head offers it, and so does the empty page: two buttons, so two ids.
+  const newButton = (id: string) => (
+    <Button id={id} className="wb-glow wb-press h-9 rounded-full" onClick={() => { logAction("team.new", {}); setMaking(true); }}>
       <Plus />New team chat
     </Button>
   );
   return (
-    <Page title="Team chats" actions={newButton}
+    <Page title="Team chats" actions={newButton("team-new")}
       purpose="Talk with several agents at once. @mention one to ask it, or write to all of them; they answer one at a time, and an agent can ask a teammate by @mentioning it.">
       <div className={cn("grid min-h-0 gap-4", !phone && "grid-cols-[15rem_minmax(0,1fr)]")}>
         {showList && (
@@ -110,7 +124,7 @@ export default function TeamPage() {
           <div className="rounded-2xl bg-card wb-lift">
             <EmptyState icon={<MessagesSquare className="size-5" />} title={list.length ? "Open a team chat" : "No team chat yet"}
               body={list.length ? "Pick one on the left, or make a new one." : "Pick two to six agents of this organization. Each answers in a quick chat of its own, and you read them all here."}
-              action={list.length ? undefined : newButton} />
+              action={list.length ? undefined : newButton("team-new-empty")} />
           </div>
         ) : null}
       </div>
@@ -130,13 +144,18 @@ function RoomView({ id }: { id: number }) {
   }, [v?.agents]);
   const end = useRef<HTMLDivElement>(null);
   const count = v?.lines.length ?? 0;
-  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [count]);
-  if (q.isError) return <ErrorState name="room" title="This team chat didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} />;
-  if (!v) return <div className="rounded-2xl bg-card p-5 wb-lift"><LoadingRows rows={4} label="Reading the team chat" /></div>;
+  const asking = v?.agents.filter((a) => a.waits_for_person).map((a) => a.id).join() ?? "";
+  useEffect(() => { end.current?.scrollIntoView({ block: "nearest" }); }, [count, asking]);
+  if (q.isError) return <div className={cn(phone && "overflow-y-auto p-3")}><ErrorState name="room" title="This team chat didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>;
+  if (!v) return <div className={cn("bg-card p-5", phone ? "flex-1" : "rounded-2xl wb-lift")}><LoadingRows rows={4} label="Reading the team chat" /></div>;
   const busy = v.answering !== null || v.next.length > 0;
+  // The agent whose turn it is can be waiting on the person, not answering: a request to use a tool, or a question.
+  const asker = v.agents.find((a) => a.answering && a.waits_for_person);
+  const waiting = v.agents.filter((a) => a.waits_for_person);
   return (
-    <section id="room" data-room={id} aria-labelledby="room-title" className="wb-enter flex min-w-0 flex-col rounded-2xl bg-card wb-lift">
-      <header className="flex flex-col gap-3 border-b px-5 pb-4 pt-5">
+    <section id="room" data-room={id} aria-labelledby="room-title"
+      className={cn("wb-enter flex min-w-0 flex-col bg-card", phone ? "min-h-0 flex-1" : "rounded-2xl wb-lift")}>
+      <header className={cn("flex flex-col border-b", phone ? "gap-2 px-3 pb-3 pt-2" : "gap-3 px-5 pb-4 pt-5")}>
         <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
           {phone && (
             <a id="room-back" href="#team" className="wb-press -ml-1 inline-flex min-h-9 items-center gap-1 rounded-full px-1 text-xs text-foreground no-underline hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -145,7 +164,7 @@ function RoomView({ id }: { id: number }) {
           )}
           <span className="inline-flex items-center gap-2"><Users className="size-3.5" aria-hidden />{v.agents.length} agents · made {ago(v.room.created_ts)}</span>
         </div>
-        <h2 id="room-title" className="m-0 text-balance break-words font-display text-xl font-bold tracking-tight">{v.room.name}</h2>
+        <h2 id="room-title" className={cn("m-0 text-balance break-words font-display font-bold tracking-tight", phone ? "text-lg" : "text-xl")}>{v.room.name}</h2>
         <ul id="room-agents" className="m-0 flex list-none flex-wrap gap-2 p-0">
           {v.agents.map((a) => (
             <li key={a.id} data-agent={a.id}>
@@ -154,7 +173,7 @@ function RoomView({ id }: { id: number }) {
                   a.answering && "ring-2 ring-primary/40")}>
                 <AgentAvatar name={a.name} className="size-7" />
                 <span className="font-semibold">{a.name}</span>
-                <span className="font-mono text-muted-foreground">@{a.id}</span>
+                {!phone && <span className="font-mono text-muted-foreground">@{a.id}</span>}
                 {a.waits_for_person ? <span className="rounded-full bg-wb-s-amber-bg px-1.5 py-0.5 font-semibold text-wb-s-amber">asks you</span>
                   : a.answering ? <span className="wb-live size-2 rounded-full bg-primary" aria-label="answering" />
                   : null}
@@ -164,21 +183,28 @@ function RoomView({ id }: { id: number }) {
           ))}
         </ul>
       </header>
-      <ol id="room-lines" aria-live="polite" className="m-0 flex max-h-[60dvh] min-h-48 list-none flex-col gap-4 overflow-y-auto px-5 py-4 text-sm">
+      <ol id="room-lines" aria-live="polite"
+        className={cn("m-0 flex list-none flex-col gap-4 overflow-y-auto text-sm", phone ? "min-h-0 flex-1 px-3 py-3" : "max-h-[60dvh] min-h-48 px-5 py-4")}>
         {v.lines.length === 0 ? (
           <li><EmptyState title="Nothing said yet" body="Write to everyone below, or start with @ and an agent’s handle to ask one of them." /></li>
         ) : v.lines.map((l) => <LineView key={l.id} l={l} />)}
+        {waiting.length > 0 && <RoomAsks agents={waiting} phone={phone} />}
         <div ref={end} />
       </ol>
-      <div className="flex flex-col gap-2 border-t px-5 pb-5 pt-3">
+      <div className={cn("flex flex-none flex-col gap-2 border-t", phone ? "px-3 pb-3 pt-2" : "px-5 pb-5 pt-3")}>
         <p id="room-status" role="status" className="m-0 flex min-h-9 flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          {v.answering ? (
+          {asker ? (
+            <>
+              <span className="size-2 rounded-full bg-wb-s-amber" aria-hidden />
+              <span className="min-w-0 flex-1"><span className="font-semibold text-foreground">{asker.name}</span> waits for you: answer its request above{v.next.length ? `; then ${v.next.join(", ")}` : ""}.</span>
+            </>
+          ) : v.answering ? (
             <>
               <span className="wb-live size-2 rounded-full bg-primary" aria-hidden />
-              <span><span className="font-semibold text-foreground">{v.answering}</span> is answering{v.next.length ? `; then ${v.next.join(", ")}` : ""}.</span>
+              <span className="min-w-0 flex-1"><span className="font-semibold text-foreground">{v.answering}</span> is answering{v.next.length ? `; then ${v.next.join(", ")}` : ""}.</span>
             </>
           ) : v.next.length ? (
-            <span>Waiting for {v.next[0]}, busy in its own chat; then {v.next.slice(1).join(", ") || "nobody else"}.</span>
+            <span className="min-w-0 flex-1">Waiting for {v.next[0]}, busy in its own chat; then {v.next.slice(1).join(", ") || "nobody else"}.</span>
           ) : (
             <span>Nobody is answering.</span>
           )}
@@ -189,9 +215,49 @@ function RoomView({ id }: { id: number }) {
             </Button>
           )}
         </p>
-        <Say id={id} agents={v.agents} />
+        <Say id={id} agents={v.agents} phone={phone} />
       </div>
     </section>
+  );
+}
+
+// What the agents wait on the person for, answered here as in the agent's own chat: the same cards (task/Asks.tsx), read
+// from the agent's chat as the Needs you page reads them.
+function RoomAsks({ agents, phone }: { agents: Member[]; phone: boolean }) {
+  const qs = useQueries({ queries: agents.map((a) => ({ queryKey: ["room-asks", a.task], queryFn: () => api("GET", `/api/tasks/${a.task}`) as Promise<any> })) });
+  // A request that comes in is brought into view once it is read, as the last thing said is.
+  const box = useRef<HTMLLIElement>(null);
+  const shown = qs.map((q) => (q.data?.permissions ?? []).map((p: any) => p.id).join()).join("|");
+  useEffect(() => { box.current?.scrollIntoView({ block: "nearest" }); }, [shown]);
+  return (
+    <li id="room-asks" ref={box} className="flex flex-col gap-3">
+      {agents.map((a, i) => {
+        const t = qs[i].data;
+        const perms: any[] = t?.permissions ?? [];
+        return (
+          <div key={a.id} data-asks={a.id} className="flex gap-2.5">
+            {!phone && <AgentAvatar name={a.name} />}
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <div className="flex items-center gap-1.5 text-xs">
+                <Hand className="size-3.5 text-wb-s-amber" aria-hidden />
+                <span><span className="font-semibold">{a.name}</span> waits for you</span>
+                <a href={`#task-${a.task}`} className="ml-auto font-mono text-[11px] text-muted-foreground underline-offset-2 hover:underline">its own chat</a>
+              </div>
+              {qs[i].isError ? (
+                <ErrorState name="room-asks" title="The request didn’t load" body={(qs[i].error as Error).message} onRetry={() => void qs[i].refetch()} />
+              ) : !t ? (
+                <LoadingRows rows={1} label={`Reading what ${a.name} asks`} />
+              ) : (
+                <div className="legacy [&_.ask-card]:mt-0">
+                  {perms.map((p) => (p.tool === "AskUserQuestion" ? <QuestionCard key={p.id} p={p} />
+                    : <PermissionCard key={p.id} p={p} projectName={t.chat ? CHAT_WORDS : t.project?.name ?? ""} />))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </li>
   );
 }
 
@@ -222,7 +288,7 @@ function LineView({ l }: { l: Line }) {
   );
 }
 
-function Say({ id, agents }: { id: number; agents: Member[] }) {
+function Say({ id, agents, phone }: { id: number; agents: Member[]; phone: boolean }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
@@ -248,7 +314,7 @@ function Say({ id, agents }: { id: number; agents: Member[] }) {
       onSubmit={(e) => { e.preventDefault(); void send(); }}>
       <Textarea id="room-text" ref={box} value={text} maxLength={MAX_SAY} aria-label="Message the team" aria-invalid={missing || undefined}
         placeholder="Write to everyone, or @mention one agent…"
-        className="min-h-[72px] resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
+        className={cn("resize-none border-0 bg-transparent shadow-none focus-visible:ring-0", phone ? "max-h-32 min-h-12" : "min-h-[72px]")}
         onChange={(e) => { setText(e.target.value); setMissing(false); }}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
       {missing && <p className="m-0 px-2 text-xs text-destructive">Write something first.</p>}

@@ -60,9 +60,25 @@ def local_models(base, others):
         check(local["signed_in"] == "none" and local["sign_in_file"] is None and local["login_dir"] is None and local["sign_in_command"] is None
               and local["base_url"] == url and local["model"] == "stand-in-qwen" and local["found"] is True,
               "a local-model account is listed with its server and model, and with no sign-in", json.dumps(local)[:600])
-        check(local["usage"] == {"known": True, "source": f"GET {url}/v1/models", "server_answers": True, "status": 200, "ok": True}
-              and [(a["method"], a["path"]) for a in server.asked] == [("GET", "/v1/models")],
-              "its usage says that its server answers, from one request for the list of models", json.dumps(local["usage"]) + str(server.asked)[:300])
+        check(local["usage"] == {"known": True, "source": f"GET {url}/v1/models", "server_answers": True, "status": 200, "ok": True,
+                                 "models": ["stand-in-qwen"], "model_listed": True}
+              and added["model_check"] is None and [(a["method"], a["path"]) for a in server.asked] == [("GET", "/v1/models")] * 2,
+              "its usage says that its server answers and lists its model, from one request for the list of models when it is added and one when it is listed",
+              json.dumps(local["usage"]) + str(server.asked)[:300])
+        # A model the server does not list is said when the account is added, with the models it does list, and on
+        # its row; the account is kept as typed, since a server may serve one model whatever name is asked.
+        typo = h.ok("POST", "/api/accounts", {"id": "typo", "kind": "claude", "base_url": url, "model": "qwen-4"})
+        typo_row = next(a for a in h.ok("GET", "/api/accounts")["accounts"] if a["id"] == "typo")
+        check(typo["model_check"] == {"model": "qwen-4", "listed": False, "offers": ["stand-in-qwen"]}
+              and f'{url} does not list the model "qwen-4"; it offers: stand-in-qwen.' in typo["said"] and "[accounts.typo]" in cfg.read_text()
+              and typo_row["usage"]["model_listed"] is False and typo_row["usage"]["models"] == ["stand-in-qwen"],
+              "an account whose model the server does not list is saved with a warning that names the models the server offers",
+              json.dumps([typo, typo_row["usage"]])[:700])
+        changed = h.ok("POST", "/api/accounts/typo", {"model": "qwen-5"})
+        labelled = h.ok("POST", "/api/accounts/typo", {"label": "Typo"})
+        check(changed["model_check"] == {"model": "qwen-5", "listed": False, "offers": ["stand-in-qwen"]} and labelled["model_check"] is None,
+              "a change of its model is checked the same way, and a change of anything else asks the server nothing", str([changed, labelled])[:500])
+        h.ok("POST", "/api/accounts/typo/remove")
         check(down["usage"]["known"] is True and down["usage"]["server_answers"] is False and "status" not in down["usage"],
               "a server that does not answer is said so", json.dumps(down["usage"]))
         check(rows["claude"]["usage"] == {"known": True, "source": "claude auth status", "signed_in": True, "method": "claude.ai", "expires": "2031-01-01T00:00:00Z"},
@@ -81,9 +97,9 @@ def local_models(base, others):
         check(c["accepted"] is False and "account local" in text and f"your own model server {url}" in text and "no sign-in file" in text,
               "offering the account asks \"Before you start\" again, which names its server and that it has no sign-in", text[:700])
         can = " | ".join(c["text"]["can"])
-        check("account local or Claude Code, account page instead, in a task you choose it for, on a model server of your own: with no sign-in and no key" in can
+        check("Run Local Qwen (Claude Code) or Claude Code, account page instead, in a task you choose it for, on a model server of your own: with no sign-in and no key" in can
               and "instead, in a task you choose it for: with your sign-in" not in can,
-              "\"Before you start\" says of a local-model account that it runs on your own server with no sign-in, not \"with your sign-in\"", can[:900])
+              "\"Before you start\" says of a local-model account that it runs on your own server with no sign-in, not \"with your sign-in\", and names an account by its label", can[:900])
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
 
         # An account whose server is this page: the page answers an agent's requests, so its task does not start.
@@ -117,6 +133,15 @@ def local_models(base, others):
             h.ok("POST", f"/api/tasks/{t}/start")
         vl, vd = h.wait(tl, idle), h.wait(td, idle)
         said = says(vl)
+        # Its turn speaks as the account the person named, not as "Claude" or the account's id, and while the program
+        # has started and its model has not answered, it is said to wait for that server.
+        prompts = [e["data"] for e in vl["events"] if e["kind"] == "prompt"]
+        started = [e["data"] for e in vl["events"] if e["kind"] == "note" and e["data"].get("text", "").startswith("Agent started")]
+        check(vl["task"]["speaker"] == "Local Qwen" and vl["task"]["runs_as_name"] == "Local Qwen" and prompts and prompts[0].get("agent") == "Local Qwen"
+              and started and started[0]["text"].startswith("Agent started: Local Qwen (Claude Code") and started[0].get("waiting") == "server"
+              and vd["task"]["speaker"] == "Claude Code" and [e["data"].get("waiting") for e in vd["events"] if e["kind"] == "note" and e["data"].get("waiting")] == ["model"],
+              "a turn on a named account speaks as its label, and its start says it waits for that account's server",
+              json.dumps([vl["task"].get("speaker"), prompts[:1], started[:1], vd["task"].get("speaker")])[:700])
         check("model said: pong from stand-in-qwen" in said, "a task on the local-model account reaches its server and gets its answer", str(said)[:500])
         posts = [a for a in server.asked if a["method"] == "POST"]
         check(len(posts) == 1 and posts[0]["path"] == "/v1/messages?beta=true" and posts[0]["model"] == "stand-in-qwen"
@@ -144,6 +169,23 @@ def local_models(base, others):
         box = record_of(h, tl, "session.sandbox")[-1]
         check(box["network"] == [f"127.0.0.1:{server.port}"] and box["sign_in"] == "none" and box["model_server"] == {"address": url, "model": "stand-in-qwen"},
               "the record says which server the sandbox reaches, and that it has no sign-in", str({k: box[k] for k in ("network", "sign_in", "model_server")}))
+        # The page is told the same place: the task's view, and the account in the project's list, not the program's
+        # own network list.
+        st = h.ok("GET", "/api/state")
+        local_kind = next(k for k in next(p for p in st["projects"] if p["id"] == project)["kinds"] if k["word"] == "local")
+        check(vl["network"] == [f"127.0.0.1:{server.port}"] and vd["network"] == st["agent"]["network"]
+              and local_kind["network"] == [f"127.0.0.1:{server.port}"] and local_kind["model"] == "stand-in-qwen",
+              "a task's view and the account's entry say the one place a local-model account reaches, and its one model",
+              str((vl["network"], vd["network"], local_kind)))
+        # Its models are its one model, as the program is given it under every name: not the program's own list with
+        # prices, which a choice from would change nothing. The default login keeps the program's list.
+        pinned = json.loads(h.ok("GET", f"/api/tasks/{tl}")["task"]["agent_report"])["models"]
+        offered = st["agent_reports"]["local"]["models"]
+        own = json.loads(h.ok("GET", f"/api/tasks/{td}")["task"]["agent_report"])["models"]
+        check(len(pinned) == 1 and pinned[0]["value"] == "default" and pinned[0]["name"] == "stand-in-qwen"
+              and f"your own server at {url}: free" in pinned[0]["description"] and offered == pinned and len(own) > 1,
+              "a local-model account offers its one model, free, in the task's report and for new tasks; the default login its program's list",
+              json.dumps((pinned, offered, own))[:800])
 
         # No cost anywhere: the program's own estimate is from Anthropic's price list, which says nothing of this server.
         end = record_of(h, tl, "turn.end")[-1]
@@ -271,6 +313,19 @@ def local_models(base, others):
               "while Before you start waits, a move into a step that starts its agent is refused and the item stays", f"{s_mv} {said_mv} {vm['task'].get('step')}")
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
         check(h.ok("GET", "/api/state")["consent_needed"] is False, "once read, the state says nothing waits")
+
+        # A budget in dollars for an account on a model server of one's own could never count a turn: refused, and the
+        # form is told so for each account before it asks. One in turns is taken.
+        s_usd, usd = h.call("POST", "/api/budgets", {"id": "local-usd", "scope": "account:local", "measure": "usd", "limit": "5", "period": "month"})
+        took = h.ok("POST", "/api/budgets", {"id": "local-turns", "scope": "account:local", "measure": "turns", "limit": "50", "period": "day"})
+        s_chg, chg = h.call("POST", "/api/budgets/local-turns", {"measure": "usd"})
+        cannot = h.ok("GET", "/api/budgets")["cannot"]
+        check(s_usd == 400 and "could never count a turn" in usd.get("error", "") and "Local Qwen" in usd["error"] and "turns" in usd["error"]
+              and took["ok"] and s_chg == 400 and "could never count" in chg.get("error", "") and "local-usd" not in cfg.read_text()
+              and cannot["local"]["usd_refused"] is True and "model server of your own" in cannot["local"]["usd"] and cannot["local"]["tokens"] is None,
+              "a dollar budget for a model-server account is refused, made or changed, with the measure that counts; the budgets view says so for each account",
+              f"{s_usd} {usd} {s_chg} {chg} {json.dumps(cannot)[:300]}")
+        h.ok("POST", "/api/budgets/local-turns/remove", {})
 
         # A server that is gone: the turn says so, and the request is counted as one that did not pass.
         server.close()

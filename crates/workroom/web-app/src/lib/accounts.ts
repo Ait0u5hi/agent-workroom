@@ -11,10 +11,19 @@ export type Quota = { name?: string; used?: number; limit?: number; remaining?: 
 type AccountUsage = {
   known: boolean; why?: string; source?: string; signed_in?: boolean; method?: string | null; expires?: string | null;
   quotas?: Quota[]; server_answers?: boolean; status?: number; ok?: boolean; connects?: boolean;
+  /** The models a model server lists, and whether the account's model is one of them; absent when it lists none. */
+  models?: string[]; model_listed?: boolean;
 };
+
+/** The words for a model server that does not list the account’s model. */
+export function modelNotListed(model: string | null | undefined, offers: string[] | undefined): string {
+  return offers?.length
+    ? `The server does not list ${model ?? "its model"}; it offers ${offers.join(", ")}. A task that asks for it may be refused: check the name.`
+    : `The server lists no model, so ${model ?? "its model"} may not be one it serves: check the name.`;
+}
 export type Account = {
   id: string; label: string; kind: string; kind_name: string; default: boolean; program: string | null; found: boolean;
-  version: string | null; version_error: string | null; login_dir: string | null; sign_in_file: string | null;
+  version: string | null; version_error: string | null; version_output?: string | null; login_dir: string | null; sign_in_file: string | null;
   signed_in: "yes" | "no" | "unknown" | "none"; base_url: string | null; model: string | null; api: string | null;
   key_header: string | null; context_tokens: number | null; key: Key | null; usage: AccountUsage; sign_in_method: string | null;
   expires: string | null; sign_in_unknown_why: string | null; sign_in_command: string | null; offered: boolean;
@@ -71,6 +80,7 @@ export function readiness(a: Account): Readiness {
     return { tone: "amber", icon: CircleAlert, words: "No key yet", why: "Its account has no API key set yet: set one on Accounts." };
   }
   const u = a.usage;
+  if (u.server_answers && u.ok && u.model_listed === false) return { tone: "amber", icon: CircleAlert, words: "Model not listed", why: modelNotListed(a.model, u.models) };
   if (u.server_answers) return { tone: u.ok ? "green" : "amber", icon: u.ok ? CircleCheck : CircleAlert, words: u.ok ? "Server answers" : `Server said ${u.status}`, why: u.source ?? "" };
   if (u.connects !== undefined) return { tone: u.connects ? "green" : "red", icon: u.connects ? CircleCheck : CircleAlert, words: u.connects ? "Port open" : "No connection", why: u.why ?? "" };
   return { tone: "red", icon: CircleAlert, words: "Not answering", why: u.why ?? "" };

@@ -97,9 +97,11 @@ function TextControl({ own, inherited, label, fid, save }: { own: string | null;
     onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />;
 }
 
-// When a saved change is used, in a few words after "Saved". The server says it in full in its answer.
+// When a saved change is used, in a few words after "Saved", as the server words it for the setting (a switch of
+// schedules is not used "from the next turn"). The server says it in full in its answer.
 function savedWhen(r: any): string {
   if (r.at_start) return "";
+  if (typeof r.used === "string") return r.used ? `, ${r.used}` : "";
   if (r.key.startsWith("rules.")) return ", used now";
   return ", used from the next turn";
 }
@@ -219,6 +221,27 @@ function ProjectsOwn({ onOpen, labelOf }: { onOpen: (id: number) => void; labelO
 }
 
 // Two choices kept in this browser, not in the settings file: the look, and notifications.
+// What each account a task on a project with no settings of its own can run reaches now, as the server builds its
+// sandbox (`kinds` of the state): what new work runs as first. The network list is what an account with no server of
+// its own reaches; one on a model server reaches only that server, and one with an API key only the key's place.
+const placesOf = (k: any) => ((k.network ?? []).length ? k.network.map((x: string) => x.replace(/:443$/, "")).join(", ") : "nothing");
+export function reachLines(st: any): { word: string; text: string }[] {
+  const kinds: any[] = st?.kinds ?? [];
+  return kinds.map((k) => ({ word: k.word, text: k.default ? `New work runs as ${k.name}, which reaches ${placesOf(k)}.` : `${k.name}, in a task you choose it for, reaches ${placesOf(k)}.` }));
+}
+function ReachRows() {
+  const st = useAppState();
+  const lines = reachLines(st);
+  if (!lines.length) return null;
+  return (
+    <div className="setting-extra" id="settings-reach">
+      <div className="setting-label">What each account reaches now</div>
+      <div className="setting-help">The list above is for an account with no server of its own. An account on a model server reaches only that server, and one with an API key only the key's place.</div>
+      {lines.map((l) => <div key={l.word} className="setting-note" data-word={l.word}>{l.text}</div>)}
+    </div>
+  );
+}
+
 function BrowserRows() {
   const [theme, setThemeNow] = useState<Theme>(themeChoice());
   const [notify, setNotify] = useState(notifyOn());
@@ -266,12 +289,17 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
   const [section, setSection] = useState(queueSection);
   const [n, setN] = useState(settingsN);
   const { marks, save } = useSaver();
+  const st = useAppState();
   useEffect(() => {
     const fn = () => { setV(queueSettings); setN(settingsN); setSection(queueSection); };
     settingsFns.add(fn);
     return () => { settingsFns.delete(fn); };
   }, []);
   if (!v) return null;
+  // New work runs as another account than the default login (agent.default): the default login's row says so, so the
+  // two rows do not read as two answers to one question.
+  const newWork = (st?.kinds ?? []).find((k: any) => k.default && !k.own);
+  const kindNote = newWork ? `New work runs as ${newWork.name} (New work runs as, below). A task runs this login only when it is chosen for it.` : null;
   const rows = (k: string) => v.settings.filter((r: any) => r.section === k).map((r: any) => {
     const def = defaultOf(r);
     const wins = ["environment", "flag"].includes(r.by);
@@ -281,7 +309,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
       id: "all", own: r.file_value, inherited: wins ? r.value : r.value ?? def, readonly: !r.page_can_change,
       from: BY_WORDS[r.by]?.(r) ?? r.by, resetWords: "Reset to default", unsetWords: def ? `Default (${def})` : "Default",
       means: rule && shown && rule[shown] ? `${CHOICE_WORDS[shown] ?? shown}: ${rule[shown]}.` : "",
-      note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : null,
+      note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : r.key === "agent.kind" ? kindNote : null,
       save: (value) => void save(`all:${r.key}`, async () => { setV(await api("POST", "/api/settings", value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
     };
     return <SettingRow key={r.key} r={r} scope={scope} marks={marks} />;
@@ -309,7 +337,7 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
         <div id="settings-body" className="settings-body">
           {v.sections.map(([k, words]: [string, string]) => (
             <section key={k} className="settings-sec" data-section={k} hidden={section !== k}>
-              <h3 className="text-balance">{words}</h3>{rows(k)}{k === "general" ? <BrowserRows /> : null}
+              <h3 className="text-balance">{words}</h3>{rows(k)}{k === "general" ? <BrowserRows /> : null}{k === "network" ? <ReachRows /> : null}
               {k === "advanced" ? <div className="setting-extra">
                 <div className="setting-label">Settings file</div>
                 <div className="setting-help">Every setting on this page, and each project's own settings, each project in a section of its own. One file for all projects, in the usual place for settings on Linux.</div>
@@ -377,6 +405,7 @@ export function ProjectSettingsDialog() {
             })}
           </section>
         ))}
+        <ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} />
         <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
       </div>
       <dl id="ps-file" className="facts small">
@@ -386,6 +415,32 @@ export function ProjectSettingsDialog() {
         <dt>In a terminal</dt><dd className="mono">workroom config project DIR set KEY VALUE</dd>
       </dl>
     </div>
+  );
+}
+
+// The word a workflow's schedule names this project by (`intake = "WORD"`): a schedule's items are made in the project
+// of its organization that carries the word it names. One word a project; empty: none.
+function ProjectIntake({ id, word, onSaved }: { id: number; word: string; onSaved: (v: any) => void }) {
+  const [text, setText] = useState(word);
+  const [why, setWhy] = useState("");
+  const saveWord = async (value: string | null) => {
+    setWhy("");
+    try {
+      onSaved(await api("POST", `/api/projects/${id}/settings`, value === null ? { key: "intake", unset: true } : { key: "intake", value }));
+      void queryClient.invalidateQueries({ queryKey: ["schedules"] });
+    } catch (e) { setWhy((e as Error).message); }
+  };
+  const same = text.trim() === word;
+  return (
+    <section className="settings-sec" data-section="intake" id="ps-intake"><h3 className="text-balance">Schedules</h3>
+      <p className="dim small">{word ? <>A schedule that names the word <span className="mono">{word}</span> makes its items in this project.</> : "No schedule makes items in this project. A workflow's schedule names a project by a word: give this project the word one names."}</p>
+      <div className="row">
+        <input id="ps-intake-word" className="mono grow" aria-label="The word schedules name this project by" placeholder="nightly" value={text} spellCheck={false} autoComplete="off" onChange={(e) => { setText(e.target.value); setWhy(""); }} />
+        <button id="ps-intake-save" type="button" disabled={same || !text.trim()} onClick={() => void saveWord(text.trim())}>Save</button>
+        {word && <button id="ps-intake-clear" type="button" onClick={() => void saveWord(null)}>Take it away</button>}
+      </div>
+      {why && <p className="del small" role="alert">{why}</p>}
+    </section>
   );
 }
 

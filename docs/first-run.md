@@ -53,7 +53,8 @@ workroom doctor
   ok    data folder    ~/.local/share/workroom (will be made), 40.0 GB free
   ok    agent program  /usr/local/bin/claude (2.x.y (Claude Code))
   warn  sign-in        no sign-in file for the agent program was found
-          Run `claude` once and sign in. Workroom never asks for your sign-in and never reads it.
+          Either sign in: run `claude` once in a terminal. Workroom never asks for your sign-in and never reads it.
+          Or add an account that needs no sign-in, a model server of your own or an API key, and run new work as it: on the page, setup's step Your accounts, or Accounts.
           If the agent signs in another way, this is not a problem. To say that no sign-in is meant: workroom config set agent.login_file none
   ok    certificate authorities a key's place is checked against this machine's 140 certificate authorities
   ok    port           127.0.0.1:7480 is free
@@ -73,7 +74,7 @@ What is checked, in this order, and why each is blocking or not:
 | `socat` | `socat -V` | Yes. The agent's one socket to the proxy needs it |
 | systemd user session | The user's systemd manager answers | A warning without one: agents then run without a scope, so no memory or process limit holds them. A failure when `XDG_RUNTIME_DIR` is set and the manager does not answer, because scopes would be tried and fail |
 | The agent program | `WORKROOM_AGENT_PROGRAM` or `claude` on PATH, and `--version` | Yes |
-| A sign-in exists | That the sign-in file exists, without opening it | Warning only. The person may use another way the program supports. No warning when the settings say that none is meant (`workroom config set agent.login_file none`), as for an agent on a model server of your own or with an API key |
+| A sign-in exists | That the sign-in file exists, without opening it | Warning only. The person may use another way the program supports, or an account that needs none, which the fix names beside signing in. No warning when the settings say that none is meant (`workroom config set agent.login_file none`), or when new work runs as an account on a model server of your own or with an API key (`agent.default`) |
 | Data folder | Can be made and written; free space | Yes if it cannot be written |
 | Port | Free on 127.0.0.1 | Yes for `start`, with the flag to pick another. Taken by Workroom's own service is no problem |
 | Install (`doctor` only) | Whether `workroom` on PATH is this program, and the folder to add when PATH has none | Warning only |
@@ -122,7 +123,11 @@ The text above is the one a machine with a Claude sign-in and one place on the n
 accounts that are there: with no sign-in shown, the line about your Claude plan is not there and the right
 column says that no sign-in is shown; and each other account a task can run is said as what it is, a sign-in of
 its own, a [model server of your own](agents.md#local-models) (no sign-in, no key, nothing billed to a plan), or
-an API key (billed to that key's account).
+an API key (billed to that key's account). When new work runs as one of those accounts (`agent.default`), it is said
+first, as what a task, quick chat or item that names no other runs as, with the one place it reaches; the program's own
+sign-in and network list are then said as what a task gets when it is chosen for it. That changes the words, not what an
+agent can reach, so picking another account that is already offered does not ask again: what was accepted still holds,
+and the page says so.
 
 How it is kept:
 
@@ -176,7 +181,9 @@ No sign-in for the agent program was found. Start /usr/local/bin/claude now, her
   when no sign-in is found. The other values are shown, and `workroom config set` changes them.
 - The page password is kept hashed in its own file beside the settings, never in this file.
 - What agents run as: `new work as` is what a task, a quick chat or an item that names no agent runs as
-  (`agent.default`), and `accounts` lists the other logins, API keys and model servers of the file. The page's setup
+  (`agent.default`), and `accounts` lists the other logins, API keys and model servers of the file. When new work runs
+  as one of those accounts, a `new work` line under `network` says the places it reaches (a model server's own address
+  only), since the `network` list is what the default login reaches. The page's setup
   has a step for this, "Your accounts", after the checks: it lists every account Accounts lists (the programs' own
   logins found on this machine, and the file's accounts) with whether each can run a turn now, in Accounts' words,
   and "Use for new work" on each. It adds one with Accounts' own form. Picking an account that is not offered for new
@@ -190,6 +197,7 @@ Adding a project checks that it is a git repository with a commit, and says what
 | Check | What the page says |
 |---|---|
 | No `.gitignore`, or one that misses common build output | "A task commits every file the agent leaves. Build output such as `__pycache__`, `node_modules` or `target` would be committed. Add a `.gitignore`?" The page shows a starting file for the languages it sees and commits it on its own branch only when asked |
+| Build output that is committed already (`__pycache__/*.pyc` in the first commit, say) | "`__pycache__/` is committed already (12 files). A task commits its changes to them like any other file's, so they come with its Finish, and a Finish is refused while your own runs have changed the same files here", with `git rm -r --cached __pycache__` and the `.gitignore` line to add, for you to run. A task leaves build output out of its commits only while nothing in its folder is committed |
 | Uncommitted changes | "Tasks start from your last commit. Your uncommitted changes are not in the copy" |
 | Size | "Each task copies the project's files, about 1.2 GB here, once per task" |
 | A `CLAUDE.md` | "Passed to the agent" when present; nothing when absent |

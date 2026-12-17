@@ -30,7 +30,8 @@ export const useWorkflow = (org: string, id: string) =>
 
 // Examples a workflow can start from: a workflow with the named agents and prompt files it names, written into the
 // organization where it has none of them.
-export type Example = { id: string; name: string; about: string; steps: number; prompts: string[]; agents: { id: string; name: string }[] };
+// `takes_check`: the dialog may give it a check command, which becomes a step that runs it before the review.
+export type Example = { id: string; name: string; about: string; steps: number; prompts: string[]; agents: { id: string; name: string }[]; takes_check?: boolean };
 export const useWorkflowExamples = () =>
   useQuery<{ examples: Example[] }>({ queryKey: ["workflow-examples"], queryFn: () => api("GET", "/api/workflow-examples"), staleTime: Infinity });
 

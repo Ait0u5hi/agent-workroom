@@ -339,6 +339,16 @@ function BudgetDialog({ budget, onClose }: { budget: Budget | null; onClose: () 
   const [refused, setRefused] = useState<string | null>(null);
   const set = <K extends keyof BForm>(k: K, v: BForm[K]) => setF((s) => ({ ...s, [k]: v }));
   const accounts = useAccounts();
+  // What the chosen account's program can be counted in: a measure it never reports is not offered first.
+  const budgets = useBudgets().data;
+  const cannot = budgets?.cannot?.[f.scopeKind === "account" ? f.account : ""] ?? null;
+  const accountName = (accounts.data?.accounts ?? []).find((a) => a.id === f.account)?.label ?? f.account;
+  const pickAccount = (id: string) => setF((s) => {
+    const c = budgets?.cannot?.[id];
+    // Dollars is the form's first choice; for an account that can never be counted in them, turns are.
+    const measure = !editing && s.measure === "usd" && c?.usd_refused ? "turns" : s.measure;
+    return { ...s, account: id, measure };
+  });
   const orgs = useOrgs().data?.orgs ?? [];
   const workflows = useQuery<{ workflows: { id: string; name: string }[] }>({
     queryKey: ["budget-workflows", f.org], enabled: f.scopeKind === "workflow" && !!f.org,
@@ -385,7 +395,7 @@ function BudgetDialog({ budget, onClose }: { budget: Budget | null; onClose: () 
           options={[{ value: "account", label: "An account" }, { value: "org", label: "An organization" }, { value: "workflow", label: "A workflow" }, { value: "item", label: "Each item" }]} />
         {f.scopeKind === "account" && (
           <Choice label="Account" error={missing.account}>
-            <Picker name="budget-account" label="Account" placeholder="Choose an account" value={f.account} onChange={(v) => set("account", v)} className="h-10 max-w-none"
+            <Picker name="budget-account" label="Account" placeholder="Choose an account" value={f.account} onChange={pickAccount} className="h-10 max-w-none"
               options={(accounts.data?.accounts ?? []).map((a) => ({ value: a.id, label: a.label, description: `${a.id} · ${a.kind_name}` }))} />
           </Choice>
         )}
@@ -408,6 +418,13 @@ function BudgetDialog({ budget, onClose }: { budget: Budget | null; onClose: () 
         <Segmented name="measure" label="Measured in" value={f.measure} onChange={(v) => set("measure", v)}
           options={[{ value: "usd", label: "Dollars" }, { value: "tokens", label: "Tokens" }, { value: "turns", label: "Turns" }]} />
         <p className="text-xs text-muted-foreground">{f.measure === "usd" ? "The cost the program reported; Claude Code’s is its own estimate. A program that reports none is not counted." : f.measure === "tokens" ? "In, out and cache, as the program reported them." : "Turns of an agent, whatever they used: always countable."}</p>
+        {cannot && (f.measure === "usd" || f.measure === "tokens") && cannot[f.measure] && (
+          <p id="budget-cannot" data-refused={String(!!cannot[`${f.measure}_refused` as "usd_refused" | "tokens_refused"])} className="text-xs text-wb-s-amber">
+            {cannot[`${f.measure}_refused` as "usd_refused" | "tokens_refused"]
+              ? `${accountName} cannot be counted in ${f.measure === "usd" ? "dollars" : "tokens"}: ${cannot[f.measure]}. Count its turns${f.measure === "usd" && !cannot.tokens ? " or tokens" : ""} instead.`
+              : `${accountName} may not report ${f.measure === "usd" ? "a cost" : "tokens"}: ${cannot[f.measure]}. A budget in turns always counts.`}
+          </p>
+        )}
       </div>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Limit" error={missing.limit} hint={`In ${unit}${f.measure === "usd" ? "" : ", a whole number"}.`}>

@@ -209,6 +209,32 @@ pub fn uncommitted(dir: &Path) -> Result<usize, String> {
     Ok(n)
 }
 
+/// How many paths in a worktree hold work that is not committed: what [`uncommitted`] counts, but for build output
+/// that [`commit_work`] leaves out of every commit (a `__pycache__` folder a test run wrote, say). That is nobody's
+/// work, and the next build makes it again, so it does not keep a worktree that is done with.
+pub fn uncommitted_work(dir: &Path) -> Result<usize, String> {
+    let out = git(
+        dir,
+        &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
+    )?;
+    let mut seen = std::collections::BTreeMap::new();
+    let mut n = 0;
+    let mut entries = out.split('\0').filter(|e| !e.is_empty());
+    while let Some(e) = entries.next() {
+        if matches!(e.as_bytes().first(), Some(b'R' | b'C')) {
+            entries.next();
+        }
+        // Only a path git does not track: a changed tracked file is somebody's work wherever it is.
+        let build_output = e
+            .strip_prefix("?? ")
+            .is_some_and(|path| build_output_of(dir, path, &mut seen).is_some());
+        if !build_output {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
 /// The files a task's copy starts with, the ones in the commit at HEAD: how many, and their size in bytes.
 pub fn committed_size(dir: &Path) -> Result<(u64, u64), String> {
     let out = git(dir, &["ls-tree", "-r", "-l", "-z", "HEAD"])?;
@@ -521,6 +547,21 @@ fn build_folder(path: &str, rust: bool) -> Option<String> {
     None
 }
 
+/// The build-output folders (see [`BUILD_OUTPUT`]) the last commit of `dir` already holds files in, each with how
+/// many. A task does not leave such a folder out of its commits: it is the project's own, and a change there is
+/// committed like any other.
+pub fn tracked_build_output(dir: &Path) -> Result<Vec<(String, usize)>, String> {
+    let rust = dir.join("Cargo.toml").is_file();
+    let listed = git(dir, &["ls-tree", "-r", "--name-only", "-z", "HEAD"])?;
+    let mut found: std::collections::BTreeMap<String, usize> = Default::default();
+    for path in listed.split('\0').filter(|p| !p.is_empty()) {
+        if let Some(folder) = build_folder(path, rust) {
+            *found.entry(folder).or_default() += 1;
+        }
+    }
+    Ok(found.into_iter().collect())
+}
+
 /// The build-output folder that [`commit_work`] leaves `path` out of a commit as, or None when the path would be
 /// committed with the rest. Asks git once per folder; `seen` keeps the answers.
 pub fn build_output_of(
@@ -613,6 +654,13 @@ pub fn commit_work(worktree: &Path, message: &str, author: &str) -> Result<Commi
 
 pub fn head(worktree: &Path) -> Result<String, String> {
     one_line(worktree, &["rev-parse", "HEAD"])
+}
+
+/// How many commits `head` has that `base` does not: what a merge of `head` brings.
+pub fn commits_between(dir: &Path, base: &str, head: &str) -> Result<u64, String> {
+    one_line(dir, &["rev-list", "--count", &format!("{base}..{head}")])?
+        .parse()
+        .map_err(|e| format!("git rev-list gave no count: {e}"))
 }
 
 /// The commit a commit was made on: its first parent. `None` for a first commit, and for a name that is no commit.
@@ -846,6 +894,92 @@ pub fn worktree_readd(
     head(worktree)
 }
 
+/// A path as it is typed after a git command in a shell: as it is when it needs no quoting, else in single quotes.
+fn shell_word(path: &str) -> String {
+    if !path.is_empty()
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-/+=:@,".contains(&b))
+    {
+        path.to_string()
+    } else {
+        format!("'{}'", path.replace('\'', r"'\''"))
+    }
+}
+
+/// A list of paths in words, the first few of them, and how many more.
+fn some_paths(paths: &[String]) -> String {
+    const SHOWN: usize = 8;
+    let mut words: Vec<String> = paths.iter().take(SHOWN).cloned().collect();
+    if paths.len() > SHOWN {
+        words.push(format!("{} more", paths.len() - SHOWN));
+    }
+    match words.as_slice() {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// Why a merge of `commit` into what `repo` has checked out would walk over work of the person's that is in no
+/// commit: the files the merge would write that are changed there (or new there, not ignored), in words that say
+/// what to do. None when nothing is in the way.
+fn in_the_way(repo: &Path, commit: &str) -> Result<Option<String>, String> {
+    let names = |args: &[&str]| -> Result<Vec<String>, String> {
+        Ok(git(repo, args)?
+            .split('\0')
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect())
+    };
+    // What the task's branch changed since it left the base: what the merge writes.
+    let writes = names(&[
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--no-ext-diff",
+        "-z",
+        &format!("HEAD...{commit}"),
+    ])?;
+    if writes.is_empty() {
+        return Ok(None);
+    }
+    let changed = names(&[
+        "diff",
+        "--name-only",
+        "--no-renames",
+        "--no-ext-diff",
+        "-z",
+        "HEAD",
+    ])?;
+    let new = names(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let changed: Vec<String> = changed.into_iter().filter(|f| writes.contains(f)).collect();
+    let new: Vec<String> = new.into_iter().filter(|f| writes.contains(f)).collect();
+    if changed.is_empty() && new.is_empty() {
+        return Ok(None);
+    }
+    let mut words = vec![
+        "Not merged: the project folder has changes that are in no commit, to files this merge would change"
+            .to_string(),
+    ];
+    if !changed.is_empty() {
+        let quoted: Vec<String> = changed.iter().map(|f| shell_word(f)).collect();
+        words.push(format!(
+            "Changed there: {}. Put them back as they were committed with `git restore --staged --worktree -- {}` in the project folder, or commit them",
+            some_paths(&changed),
+            quoted.join(" ")
+        ));
+    }
+    if !new.is_empty() {
+        words.push(format!(
+            "New there, not committed: {}. Move them out of the project folder, or commit them",
+            some_paths(&new)
+        ));
+    }
+    words.push("Then finish again. Nothing was changed".to_string());
+    Ok(Some(words.join(". ")))
+}
+
 /// Merge a task's commit into the base branch, in the project's own folder, with a merge commit. The base branch must
 /// be the one checked out there. `commit` is the full hash of what the person read: work that
 /// reached the task's branch after it does not come along. A merge that does not go through is taken back.
@@ -865,6 +999,11 @@ pub fn merge(repo: &Path, base: &str, commit: &str, message: &str) -> Result<Str
         return Err(format!(
             "the project folder has {what} of its own in progress; finish or abort it there, then merge again. Nothing was changed"
         ));
+    }
+    // So are the edits there that are in no commit. Git would refuse the merge over them in words of its own; the
+    // person is told which files, and how to go on, before anything is tried.
+    if let Some(why) = in_the_way(repo, commit)? {
+        return Err(why);
     }
     let (name, email) = person_identity(repo);
     let result = git(
@@ -1411,6 +1550,100 @@ mod tests {
     }
 
     #[test]
+    fn a_merge_over_the_persons_uncommitted_edits_names_them_and_says_what_to_do() {
+        let (_temp, dir, wt) = Temp::repo("in-the-way");
+        // Compiled files the project tracks, as a first commit can hold them.
+        std::fs::create_dir(dir.join("__pycache__")).unwrap();
+        std::fs::write(dir.join("__pycache__/app.pyc"), "one").unwrap();
+        std::fs::write(dir.join("__pycache__/my app.pyc"), "one").unwrap();
+        // A task's own commit leaves new build output out; the person's first commit did not.
+        git(&dir, &["add", "-A"]).unwrap();
+        git(
+            &dir,
+            &[
+                "-c",
+                "user.name=person",
+                "-c",
+                &format!("user.email={EMAIL}"),
+                "commit",
+                "-q",
+                "-m",
+                "with pyc",
+            ],
+        )
+        .unwrap();
+        let before = head(&dir).unwrap();
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::write(wt.join("__pycache__/app.pyc"), "task").unwrap();
+        std::fs::write(wt.join("__pycache__/my app.pyc"), "task").unwrap();
+        std::fs::write(wt.join("new.txt"), "task").unwrap();
+        let sha = commit_all(&wt, "task", "agent").unwrap().unwrap();
+        // The person runs the tests in the project folder: the compiled files change there, and one is staged.
+        std::fs::write(dir.join("__pycache__/app.pyc"), "mine").unwrap();
+        std::fs::write(dir.join("__pycache__/my app.pyc"), "mine").unwrap();
+        git(&dir, &["add", "--", "__pycache__/my app.pyc"]).unwrap();
+        std::fs::write(dir.join("new.txt"), "mine").unwrap();
+        // An edit the merge does not touch is not named.
+        std::fs::write(dir.join("a.txt"), "mine\n").unwrap();
+
+        let why = merge(&dir, "main", &sha, "Merge").unwrap_err();
+        assert!(
+            !why.contains("Please commit your changes"),
+            "git's own words: {why}"
+        );
+        assert!(
+            why.starts_with("Not merged: the project folder has changes that are in no commit"),
+            "{why}"
+        );
+        assert!(
+            why.contains(
+                "Changed there: __pycache__/app.pyc and __pycache__/my app.pyc. Put them back as they were committed with \
+                 `git restore --staged --worktree -- __pycache__/app.pyc '__pycache__/my app.pyc'` in the project folder, or commit them"
+            ),
+            "{why}"
+        );
+        assert!(
+            why.contains("New there, not committed: new.txt. Move them out of the project folder, or commit them"),
+            "{why}"
+        );
+        assert!(!why.contains("a.txt"), "{why}");
+        assert!(
+            why.ends_with("Then finish again. Nothing was changed"),
+            "{why}"
+        );
+        assert_eq!(head(&dir).unwrap(), before, "nothing was merged");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("__pycache__/app.pyc")).unwrap(),
+            "mine"
+        );
+
+        // Done as it says, the merge goes through.
+        git(
+            &dir,
+            &[
+                "restore",
+                "--staged",
+                "--worktree",
+                "--",
+                "__pycache__/app.pyc",
+                "__pycache__/my app.pyc",
+            ],
+        )
+        .unwrap();
+        std::fs::remove_file(dir.join("new.txt")).unwrap();
+        merge(&dir, "main", &sha, "Merge").unwrap();
+        assert_eq!(
+            std::fs::read_to_string(dir.join("__pycache__/app.pyc")).unwrap(),
+            "task"
+        );
+        assert_eq!(
+            std::fs::read_to_string(dir.join("a.txt")).unwrap(),
+            "mine\n",
+            "the other edit stays"
+        );
+    }
+
+    #[test]
     fn the_persons_own_merge_in_progress_is_left_alone() {
         let (_temp, dir, wt) = Temp::repo("own-merge");
         worktree_add(&dir, &wt, "task/t1", "main").unwrap();
@@ -1734,6 +1967,45 @@ mod tests {
         assert!(git(&dir, &["ls-tree", "-r", "--name-only", "HEAD"])
             .unwrap()
             .contains("target/debug/app"));
+    }
+
+    #[test]
+    fn build_output_left_out_of_commits_is_not_work_left_in_a_worktree() {
+        let (_temp, dir, _wt) = Temp::repo("leftover");
+        std::fs::create_dir_all(dir.join("pkg/__pycache__")).unwrap();
+        std::fs::write(dir.join("pkg/m.py"), "x = 1\n").unwrap();
+        commit_all(&dir, "pkg", "test").unwrap().unwrap();
+        // What a test run leaves: never committed, and made again by the next one.
+        std::fs::write(dir.join("pkg/__pycache__/m.cpython-312.pyc"), "b").unwrap();
+        std::fs::create_dir_all(dir.join(".pytest_cache/v")).unwrap();
+        std::fs::write(dir.join(".pytest_cache/v/x"), "b").unwrap();
+        assert_eq!(uncommitted(&dir).unwrap(), 2);
+        assert_eq!(uncommitted_work(&dir).unwrap(), 0);
+        // A file of anyone's is work, beside the build output.
+        std::fs::write(dir.join("by-hand.txt"), "mine").unwrap();
+        assert_eq!(uncommitted_work(&dir).unwrap(), 1);
+        std::fs::remove_file(dir.join("by-hand.txt")).unwrap();
+        // A build folder the project tracks is its own: a change in it is work.
+        std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+        std::fs::write(dir.join("node_modules/vendored.js"), "one").unwrap();
+        git(&dir, &["add", "node_modules"]).unwrap();
+        git(
+            &dir,
+            &[
+                "-c",
+                "user.name=p",
+                "-c",
+                "user.email=p@example.invalid",
+                "commit",
+                "-q",
+                "-m",
+                "vendor",
+            ],
+        )
+        .unwrap();
+        std::fs::write(dir.join("node_modules/vendored.js"), "two").unwrap();
+        std::fs::write(dir.join("node_modules/new.js"), "new").unwrap();
+        assert_eq!(uncommitted_work(&dir).unwrap(), 2);
     }
 
     #[test]

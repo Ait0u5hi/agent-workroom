@@ -61,7 +61,8 @@ def intake(base, others):
         rows = {s["id"]: s for s in v["schedules"]}
         check(v["on"] is False and sorted(rows) == ["tick", "twice"] and not any(s["fires"] for s in rows.values())
               and rows["tick"]["actor"] == tick and rows["tick"]["overlap"] == "skip" and rows["twice"]["overlap"] == "allow" and rows["twice"]["tz"] == "Europe/Berlin"
-              and "carries the word" in rows["tick"]["problem"] and rows["tick"]["next"].endswith(":00Z") and rows["tick"]["last"] is None,
+              and "carries the word" in rows["tick"]["problem"] and rows["tick"]["next"].endswith(":00Z") and rows["tick"]["last"] is None
+              and rows["tick"]["needs_project"] is True and rows["tick"]["lands"] == {"step": "todo", "name": "To do", "then": "asks"},
               "schedules are off by default: they are listed with their next time, and none fires", json.dumps(v)[:500])
         s, said = h.call("POST", "/api/schedules/default/routine/tick/fire")
         check(s == 409 and "intake.schedules" in said.get("error", "") and tasks() == [],
@@ -313,6 +314,36 @@ def intake(base, others):
               and [(e["actor"], e["detail"]["principal"], e["detail"]["by"], e["detail"]["action"]) for e in h.entries("workflow.action", task=f1)] == [("workflow:default/routine", "person", "fire", "wait_for_person")],
               "fired by the person, a schedule makes a new item each time (overlap: allow), by the schedule's name with the person as principal, and the item's first step runs",
               json.dumps(fires)[:500])
+
+        # A schedule may name the step its items are made in: that step's enter list runs on them at once. One that
+        # names none makes them in the workflow's start, which here starts nothing: they wait there, and the list says so.
+        h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("later", "todo",
+            step_yaml("todo", "To do", "backlog", outcomes={"go": "work"}),
+            step_yaml("work", "Working", "active", agent="builder", prompt="prompts/look.md", on={"enter": ["start_agent"]}, outcomes={"done": "finished"}),
+            step_yaml("finished", "Finished", "done")) + (
+            "\nschedules:\n"
+            "  - id: now\n    cron: \"0 0 1 1 *\"\n    title: Start at once\n    project: letters\n    step: work\n"
+            "  - id: idle\n    cron: \"0 0 1 1 *\"\n    title: Wait in to do\n    project: letters\n")})
+        listed = {s["id"]: s for s in h.ok("GET", "/api/schedules")["schedules"]}
+        check(listed["now"]["step"] == "work" and listed["now"]["lands"] == {"step": "work", "name": "Working", "then": "starts"}
+              and listed["idle"]["step"] is None and listed["idle"]["lands"] == {"step": "todo", "name": "To do", "then": "nothing"}
+              and listed["now"]["needs_project"] is False and listed["now"]["project_id"] == pa,
+              "the list says where a schedule's items are made and whether that step starts on them, waits for you, or does nothing",
+              json.dumps({k: listed[k] for k in ("now", "idle")})[:500])
+        at_once = h.ok("POST", "/api/schedules/default/later/now/fire")["task"]["id"]
+        waits = h.ok("POST", "/api/schedules/default/later/idle/fire")["task"]["id"]
+        h.wait(at_once, rested)
+        h.wait(waits, rested)
+        acts = lambda t: [e["detail"]["action"] for e in h.entries("workflow.action", task=t)]
+        check(h.task(at_once)["task"]["step"] == "work" and "start_agent" in acts(at_once)
+              and [e["detail"]["workflow"]["step"] for e in h.entries("task.create", task=at_once)] == ["work"]
+              and h.task(waits)["task"]["step"] == "todo" and acts(waits) == [],
+              "a schedule's step: its item is made there and that step's agent starts; without one the item waits in the start step",
+              f"{acts(at_once)} {acts(waits)}")
+        s_fin, fin = h.call("POST", "/api/tasks", {"project_id": pa, "title": "x", "prompt": "x", "workflow": "later", "step": "finished"})
+        s_no, nope = h.call("POST", "/api/tasks", {"project_id": pa, "title": "x", "prompt": "x", "workflow": "later", "step": "nowhere"})
+        check(s_fin == 400 and "ends the work" in fin.get("error", "") and s_no == 400 and "no step" in nope.get("error", ""),
+              "an item is never made in a final step, nor in one its workflow has not", f"{fin} {nope}")
 
         # The clock: the every-minute schedule makes an item by itself.
         before_next_minute()

@@ -29,10 +29,12 @@ and its step, moving a task by hand, the board, and the running of a workflow: i
 carried out ([How a workflow runs](#how-a-workflow-runs)), and schedules, which make an item at a time
 ([Schedules](#schedules)). On the page, the Workflows view lists an organization's workflows and opens each as a
 graph whose boxes you place and as its text, with a panel per step for its name, kind, agent, outcomes and prompt
-file; the Board view shows a project's items in the columns of its workflow; an item's page shows its step, why it
-waits, and its outcomes; and the Schedules and webhooks view lists both. **What is not built yet:** an outcome
-reported by a tool call in place of the last line, a changed file that takes effect only when you confirm it, and
-secrets by name.
+file, and two switches for the actions that make its agent work (`start_agent` when an item comes in, `use_outcome`
+when its turn ends: an agent or a prompt given in the panel to a step with no `on` turns both on, and either can be
+turned off; any other list is changed in the text); the Board view shows a project's items in the columns of its
+workflow; an item's page shows its step, why it waits, and its outcomes; and the Schedules and webhooks view lists
+both. **What is not built yet:** an outcome reported by a tool call in place of the last line, a changed file that
+takes effect only when you confirm it, and secrets by name.
 
 ## The smallest one
 
@@ -159,9 +161,13 @@ What the example's review step is, and is not:
   item's last commit and worktree.
 - **It runs nothing, so test results are shown to it.** A step that only reads refuses every command that does
   more than read, the tests included, and the example's prompt tells the reviewer not to try. `command_output`
-  gives it the end of the output of the last `run_command` on the item, with its result. The example has no
-  such command, because which one it is depends on your project: put a step with a `run_command` between
-  `build` and `review`, as in the workflow above, and its output reaches the reviewer.
+  gives it the end of the output of the last `run_command` on the item, with its result. The example's
+  file has no such command, because which one it is depends on your project. New workflow on the page asks for
+  it ("Command that tests the work"; `"check": "make test"` in `POST /api/orgs/ORG/workflow-examples/ID`): given
+  one, the workflow it writes has a step `check` ("Checking") between `build` and `review` that runs it with
+  `sh -c`, goes on to the review when it passes and back to the builder, who is then shown its output, when it
+  fails. Without one, put such a step in yourself, as in the workflow above. Review & finish shows the last
+  command a step ran on the item under "How it was tested", beside the project's own check.
 - **Its findings are its reply.** The builder's step says `show: [last_message]`, so when the reviewer ends with
   `changes` the builder is given what the reviewer wrote. No file in the work carries the findings, and none is
   left there.
@@ -413,7 +419,16 @@ with less in it.
 At each limit the item stops, waits for you, and says why.
 
 **On a final step nothing runs.** An item in a `done` or `stopped` step sets nothing off; neither does one you
-merged or discarded. A workflow never merges: finishing a task is still your button.
+merged or discarded. A workflow never merges: finishing a task is still your button. The format has no way to say
+that coming to a final step should merge the work, and Workroom does not guess it.
+
+**What is left after a final step is said.** An item whose workflow ended in a `done` step with work on its branch
+that is not merged is not "ready for you" as before: its head, the task list and its card read "done: finish to
+merge", Needs you lists it as done in its workflow with Finish beside it, and the bell's notification of it says
+that Finish is left, and into which branch. With no change on its branch it reads "done in its workflow", with
+nothing to finish. `GET /api/state` gives each such item `ended_in`: the step's `step`, `name` and `category`, and
+`changed` (its branch holds work since it left the base). Finish, wherever it is offered, asks first: the branch,
+the commit, the base branch, and how many commits and files it brings.
 
 **After a restart nothing runs again.** What a workflow is doing on an item is written to the item before it
 starts. A Workroom that starts and finds an item mid-turn or mid-command leaves it in its step, waiting for you,
@@ -452,6 +467,7 @@ schedules:
     project: letters               # a word, never a folder: see below
     agent: builder                 # a named agent of this organization; the project's own when not said
     overlap: skip                  # or allow
+    step: build                    # the step its items are made in; the workflow's start when not said
 ```
 
 | Key | | |
@@ -464,9 +480,13 @@ schedules:
 | `project` | needed | the word a project carries in the settings of the machine |
 | `agent` | | a named agent of the same organization the item is made to run as |
 | `overlap` | | `skip` (when not said): nothing is made while the item this schedule made last has not ended. `allow`: an item each time |
+| `step` | | the step each item is made in, whose `enter` list then runs: a step an item may be moved into by hand (not `manual: false`, not a `done` or `stopped` step). The workflow's `start` when not said |
 
-**Each firing makes a new item**, in this workflow as its file is then, in the workflow's first step, whose
-`enter` list runs as for an item you make. An item that was made before is never run again by a schedule.
+**Each firing makes a new item**, in this workflow as its file is then, in the workflow's first step (or the
+schedule's `step`), whose `enter` list runs as for an item you make. An item that was made before is never run
+again by a schedule. A first step with no `enter` list (a `To do` column, say) starts nothing, so the items wait
+there until someone moves them: the Schedules page says so on the schedule's row. To have a schedule's items start
+at once, name the step that does the work with `step:`. Workroom decides neither for you.
 
 **Nothing fires until this machine says so.** A workflow file holds nothing of the machine, so two things that are
 not in it decide whether a schedule fires here:
@@ -479,8 +499,9 @@ workroom config project /srv/work/letter set intake letters   # this project car
 `intake.schedules` is a setting of the machine (`WORKROOM_INTAKE_SCHEDULES`), off by default: an organization's
 folder that you copy from somewhere starts nothing by being there. Turning it on is named in "Before you start",
 which asks you again. The word is one more key of the project's table in the settings file (`intake = "letters"`),
-set on the command line, in a text editor, or over the API (`POST /api/projects/N/settings` with
-`{"key": "intake", "value": "letters"}`, recorded as `project.intake`); exactly one project of the workflow's organization must carry it, or
+set on the page (the Schedules page offers it beside a schedule whose word no project carries, and a project's
+settings show it under Schedules), on the command line, in a text editor, or over the API
+(`POST /api/projects/N/settings` with `{"key": "intake", "value": "letters"}`, recorded as `project.intake`); exactly one project of the workflow's organization must carry it, or
 the schedule makes nothing and says why. With schedules off no schedule makes an item, at its time or by your
 hand.
 
@@ -507,7 +528,7 @@ that name as its `source`. `principal` is the schedule itself for the clock and 
 
 | | |
 |---|---|
-| `GET /api/schedules` | every schedule as the files are now: whether schedules are on, when each fires next (UTC), the project it would make its item in, why it would make none, and the item it made last |
+| `GET /api/schedules` | every schedule as the files are now: whether schedules are on, when each fires next (UTC), the project it would make its item in (`needs_project` when none of its organization carries the word), why it would make none, the item it made last, and where its items are made (`lands`: the step, and `then`: `starts`, `asks` when the step only waits for you, or `nothing`) |
 | `POST /api/schedules/ORG/WORKFLOW/ID/fire` | fire it now: the same as at its time, with you as the principal. Refused while schedules are off |
 | `workroom config schedules` | the same list in a terminal; ends with 1 when one would make nothing |
 
@@ -521,9 +542,11 @@ A workflow is used whole or not at all. A file that cannot be used is listed wit
 each with its line and its step, and no task is made on it; the organization's other workflows still load. The same
 goes for a workflow whose agent's file was removed, or whose prompt is gone.
 
-Three things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
-step that nothing leads to and nobody may move an item into, and an action written after `start_agent`,
-`wait_for_person` or `move_to` in the same list, which is never carried out.
+Four things are said and do not refuse the file: a workflow in which no `done` or `stopped` step can be reached, a
+step that nothing leads to and nobody may move an item into, an action written after `start_agent`,
+`wait_for_person` or `move_to` in the same list, which is never carried out, and a step that is not final, names an
+`agent` or a `prompt` and has no `start_agent` in any list, so that an item that comes in waits there until you write
+to it. The page's Save asks before it writes a workflow with such a step.
 
 `workroom config workflows` lists every workflow of every organization as the files are now, and ends with 1 when one
 cannot be used.
@@ -631,6 +654,23 @@ Refused:
   neither merged nor discarded, can be moved back out;
 - a quick chat.
 
+A follow-up to a merged or discarded task reopens it, and on a workflow of your own it also takes the task out of the
+final step it stands in, so the steps after the one where work is done run again on the new change (as an issue that
+is reopened goes back to an open state). It goes:
+
+1. where the final step's `reopen` word leads, when the step has one (`outcomes: {reopen: build}`), as in `simple`;
+2. else to the last step it was in where work is done: an `active` step whose agent may change the work (not
+   `access: read`);
+3. else to the first such step in the file.
+
+A workflow with none of these leaves the task where it is, and says so. The move is the person's, in the record as
+`task.move` with `"by": "reopen"`; the step's `enter` list does not run, because the follow-up is the work: it goes to
+the step as a message does (its `comment` list, or the step's agent). Workroom adds no step of its own: a review, a
+check or a wait happens again only when your workflow leads there from the step the task went back to.
+
+The commits of a merged task that a follow-up reopened are named after that follow-up's first line, not the task's
+title, with the title in the body (`More work on "TITLE", after it was merged.`).
+
 A person's move is not held back by `max_visits`: the cap is for loops that run by themselves.
 
 A move can carry a note for the agent: `{"step": "ID", "message": "Keep it under a page."}` (text, at most 4000
@@ -672,7 +712,8 @@ these on each card as `status`.
 
 The item's page shows the same above its conversation: the step, why it waits, a button for each offered word
 (choosing one asks for an optional reason, which the next agent is told), Run this step again, Move to (the steps
-that take an item by hand), and Let it in for a held item. Each is the request above; none adds a step.
+that take an item by hand), Let it in for a held item, and Finish once its workflow has ended in a `done` step.
+Each is the request above or the item's own Finish; none adds a step.
 
 ## The board
 
@@ -684,8 +725,10 @@ column of the same id; when its step is not in the file any more, it is listed u
 from its own version.
 
 On the page, a card opens beside the board: its step, its agent, what the agent said last and what happened to it,
-a box to message the agent (while a turn runs the message waits, and Send now gives it to the running agent), and
-a move with a note. Its address keeps where the board is: `#board?project=N&workflow=ID&card=N`.
+a box to message the agent (while a turn runs the message waits, and Send now gives it to the running agent), the
+offered words of the step it is in as buttons (each asks for an optional reason, as on the item's page), a move with
+a note (its picker starts at the step the item is in), and Finish once its workflow has ended in a `done` step with
+work to merge. Its address keeps where the board is: `#board?project=N&workflow=ID&card=N`.
 
 ## The layout side file
 

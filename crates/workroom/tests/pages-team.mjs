@@ -19,6 +19,9 @@ const CONTRAST = `(() => {
   return Math.round(((a + 0.05) / (z + 0.05)) * 10) / 10;
 })()`;
 
+// The ids used more than once on the page: a test, a label's for= and a link's # find only the first.
+const TWICE = `JSON.stringify((() => { const n = {}; for (const e of document.querySelectorAll('[id]')) n[e.id] = (n[e.id] ?? 0) + 1; return Object.keys(n).filter((k) => n[k] > 1); })())`;
+
 try {
   for (const [name, about] of [["Planner", "Breaks a goal into steps"], ["Writer", "Drafts the words"], ["Checker", "Reads for mistakes"]]) {
     await post("/api/orgs/default/agents", { name, kind: "claude", about, instructions: `${name.toLowerCase()}-rule` });
@@ -29,6 +32,13 @@ try {
   ok(/Team chats/.test(await b.text("#view-team")) && /No team chat yet/.test(await b.text("#view-team")),
     "the page opens with its title, and says how to start when there is no team chat", (await b.text("#view-team")).slice(0, 300));
   ok(/Talk with several agents/.test(await b.text("#team-chats")), "the left column offers team chats");
+  ok(await b.evaluate(TWICE) === "[]" && await b.evaluate(`!!document.querySelector('#team-new') && !!document.querySelector('#team-new-empty')`),
+    "the head's and the empty page's New team chat each have an id of their own, and no id is used twice", await b.evaluate(TWICE));
+  await b.click("#team-new-empty");
+  await b.wait("#team-form", 10000);
+  await b.key("Escape");
+  await b.gone("#team-form", 5000);
+  ok(true, "the empty page's New team chat opens the form, and Escape closes it");
 
   // ------------------------------------------------------------------------------------- a new one, from the column
   await b.click("#team-new-side");
@@ -93,6 +103,27 @@ try {
   ok(stopped.next.length === 0 && !(await b.evaluate(`!!document.querySelector('#room-stop')`)) && /Stopped by you/.test(await b.text("#room-lines")),
     "Stop ends the round: nobody else is asked, and the room says so", await b.text("#room-status"));
 
+  // ------------------------------------------------------------------------------- an agent that waits on the person
+  // An agent whose turn waits on a request (here, to run a command) waits for the person: the room says so, not that it
+  // answers, and shows the request with the agent's own chat's answers, so it is answered without leaving the room.
+  await b.type("#room-text", "@planner\nbash touch asked-and-allowed.txt");
+  await b.click("#room-send");
+  await waitFor(async () => (await room(id)).agents.find((a) => a.id === "planner")?.waits_for_person, "the planner to ask");
+  await b.until(`!!document.querySelector('#room-asks [data-asks=planner] .perm-allow')`, "the request in the room", 15000).catch(() => {});
+  const status = await b.text("#room-status");
+  ok(/Planner waits for you/.test(status) && !/is answering/.test(status), "an agent that waits on a request waits for you; the room does not say it is answering", status);
+  const asks = await b.evaluate(`document.querySelector('#room-asks')?.innerText ?? ''`);
+  ok(/Planner waits for you/.test(asks) && /wants to run a command/.test(asks) && /touch asked-and-allowed.txt/.test(asks),
+    "the request is in the room, with what would run", asks);
+  ok(await b.evaluate(`(() => { const a = document.querySelector('#room-asks [data-asks=planner] .perm-allow')?.getBoundingClientRect(), l = document.querySelector('#room-lines').getBoundingClientRect(); return !!a && a.top >= l.top && a.bottom <= l.bottom + 1; })()`),
+    "the room scrolls the request into view");
+  await w.shot?.("team-asks.png");
+  await b.click("#room-asks [data-asks=planner] .perm-allow");
+  const allowed = await waitFor(async () => { const v = await room(id); return settled(v) && v.lines.some((l) => l.who === "agent" && /ran: touch asked-and-allowed.txt/.test(l.text)) ? v : null; }, "the planner to answer after Allow");
+  await b.until(`!document.querySelector('#room-asks') && /Nobody is answering/.test(document.querySelector('#room-status').innerText)`, "the request to go", 15000).catch(() => {});
+  ok(!allowed.agents.some((a) => a.waits_for_person) && !(await b.evaluate(`!!document.querySelector('#room-asks')`)) && /Nobody is answering/.test(await b.text("#room-status")),
+    "Allow in the room answers the request: the agent goes on, and the request leaves the room", await b.text("#room-status"));
+
   // ----------------------------------------------------------------------------- the agents' chats are the room's
   const st = await get("/api/state");
   const chats = st.tasks.filter((t) => t.room === String(id)).map((t) => t.id);
@@ -109,7 +140,8 @@ try {
     "a reload opens the same room with what was said");
 
   // ------------------------------------------------------------------------------ desktop and phone, light and dark
-  for (const [size, wd, ht] of [["desktop", 1440, 900], ["phone", 390, 844]]) {
+  // The phone is an iPhone 13's window in Safari (390 by 664): the room, its box and the tab bar must all fit in it.
+  for (const [size, wd, ht] of [["desktop", 1440, 900], ["phone", 390, 664]]) {
     for (const theme of ["light", "dark"]) {
       if (size === "phone") await b.viewport(wd, ht); else await b.viewport();
       await b.evaluate(`localStorage.setItem('workroom.theme', '${theme}')`);
@@ -124,9 +156,23 @@ try {
       ok(await b.evaluate(`[...document.querySelectorAll('#room *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1)`),
         `${size} ${theme}: nothing in the room is pushed out sideways`);
       ok(await b.evaluate(`document.scrollingElement.scrollWidth <= innerWidth + 1`), `${size} ${theme}: the page does not scroll sideways`);
+      ok(await b.evaluate(TWICE) === "[]", `${size} ${theme}: no id is used twice on the page`, await b.evaluate(TWICE));
       const listShown = await b.evaluate(`!!document.querySelector('#rooms-list')`);
       ok(size === "phone" ? !listShown : listShown, size === "phone" ? "phone: the open room takes the whole width, without the list beside it" : "desktop: the list of team chats stands beside the room");
       if (size === "phone") ok(await b.evaluate(`document.querySelector('#room-back')?.getAttribute('href') === '#team'`), "phone: the room has a way back to all team chats");
+      if (size === "phone") {
+        // As a task does: the room fills the frame above the tab bar, what was said scrolls on its own, and the box is
+        // docked under it, in view without scrolling the page.
+        const fit = await b.evaluate(`(() => {
+          const box = document.querySelector('#room-say').getBoundingClientRect(), tab = document.querySelector('#tabbar').getBoundingClientRect();
+          const lines = document.querySelector('#room-lines'), main = document.querySelector('#main'), last = [...lines.querySelectorAll('li')].at(-1).getBoundingClientRect();
+          return { box: [Math.round(box.top), Math.round(box.bottom)], tab: Math.round(tab.top), tabShown: tab.height > 0, window: innerHeight,
+            page: main.scrollHeight - main.clientHeight, lines: [lines.clientHeight, lines.scrollHeight], last: Math.round(last.bottom), linesEnd: Math.round(lines.getBoundingClientRect().bottom) };
+        })()`);
+        ok(fit.tabShown && fit.box[0] >= 0 && fit.box[1] <= fit.tab + 1, `phone ${theme}: the message box is in view, above the tab bar`, JSON.stringify(fit));
+        ok(fit.page <= 1 && fit.lines[1] > fit.lines[0], `phone ${theme}: the page does not scroll; what was said scrolls on its own`, JSON.stringify(fit));
+        ok(fit.last <= fit.linesEnd + 1, `phone ${theme}: the last thing said is in view`, JSON.stringify(fit));
+      }
       const send = await b.evaluate(`(() => { const r = document.querySelector('#room-send').getBoundingClientRect(); return [r.width, r.height]; })()`);
       ok(send[1] >= 36, `${size} ${theme}: Send is big enough to press`, JSON.stringify(send));
       await w.shot?.(`team-${size}-${theme}.png`);

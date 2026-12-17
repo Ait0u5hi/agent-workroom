@@ -1,34 +1,62 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck } from "lucide-react";
+import { useRoute } from "../lib/route";
 
 // What the program says back: one short line in a strip at the bottom of the window (#toast, a row of the frame), which
-// pushes the page up instead of covering it. A note goes after 4 seconds (longer while the pointer or focus is on it); a
-// refusal or an error stays, whole, until it is closed or replaced, since it says what to do next. An action
+// pushes the page up instead of covering it. A note goes after 4 seconds, a refusal or an error, which says what to do
+// next, after 15; either waits while the pointer or focus is on it. It is about the place it was said in: going to
+// another view puts it away, unless it came with that move (Discard, then the Overview). An action
 // ({ label, run }) adds one button, such as Open, Undo or Try again. Each one slides in (unless motion is reduced) and is
 // read out by a screen reader: a note politely, a refusal at once.
+//
+// A note that says something is under way ("The agent is starting in its sandbox.") is a progress note: it goes as a
+// note does, and also as soon as what it reports is over (`settle`).
 type ToastAction = { label: string; run: () => void } | null;
-type Shown = { n: number; text: string; bad: boolean; action: ToastAction };
+type Shown = { n: number; text: string; bad: boolean; action: ToastAction; at: number; progress: boolean; gone: boolean };
 let shown: Shown | null = null;
 let n = 0;
 const fns = new Set<() => void>();
-export function toast(text: string, bad = false, action: ToastAction = null) {
-  shown = { n: ++n, text, bad, action };
-  for (const fn of fns) fn();
+const say = (next: Shown) => { shown = next; for (const fn of fns) fn(); return next.n; };
+/** Show a note, or a refusal with `bad`. Its number is returned. */
+export function toast(text: string, bad = false, action: ToastAction = null): number {
+  return say({ n: ++n, text, bad, action, at: Date.now(), progress: false, gone: false });
 }
+/** Show a progress note: what is under way. Its number is what `settle` takes. */
+export function progress(text: string): number {
+  return say({ n: ++n, text, bad: false, action: null, at: Date.now(), progress: true, gone: false });
+}
+/** What progress note `id` reported is over: it goes, if it is still the one shown. */
+export function settle(id: number) {
+  if (shown && shown.n === id && shown.progress && !shown.gone) say({ ...shown, gone: true });
+}
+// Where the pointer was last seen to move, by the whole page: a strip that slides in under a pointer at rest (the
+// strip pushes the page up, so it often lands where the button just pressed was) is not one the person points at.
+let pointer = { x: NaN, y: NaN };
+if (typeof window !== "undefined") window.addEventListener("pointermove", (e) => { pointer = { x: e.clientX, y: e.clientY }; }, { capture: true, passive: true });
 const useShown = () => useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => shown);
 const NOTE_MS = 4000;
+const BAD_MS = 15000;
+// A toast said this long before the view changed is about the view left; one said with the move is about the new one.
+const WITH_MOVE_MS = 1500;
 
 // The strip's element is the page's own (its place in the frame is set in page.css); this fills it and shows it. Who
 // hides it (its close button, the time running out, a test putting it away) only hides it: the next one shows again.
 export function Toast({ el }: { el: HTMLElement }) {
   const t = useShown();
   const [held, setHeld] = useState(false);
+  // Where the pointer rested when this note came in, and whether the person has pointed at it since.
+  const rest = useRef(pointer);
+  const pointed = useRef(false);
   useLayoutEffect(() => {
     if (!t) return;
-    // Held only by the pointer on it now, or by focus in a strip that was showing: a strip put away with focus on its
-    // × hears no focusout in some browsers, and that focus would otherwise keep every later note on screen.
-    setHeld(el.matches(":hover") || (!el.hidden && el.contains(document.activeElement)));
+    if (t.gone) { el.hidden = true; return; }
+    // Held only by focus in a strip that was showing, or by a pointer that moves on it: a strip put away with focus on
+    // its × hears no focusout in some browsers, a phone keeps :hover on the last place tapped, and a strip that comes in
+    // under a pointer at rest is not pointed at, any of which would otherwise keep every later note on screen.
+    rest.current = pointer;
+    pointed.current = false;
+    setHeld(!el.hidden && el.contains(document.activeElement));
     el.className = t.bad ? "bad" : "";
     el.hidden = false;
     // Each new one comes in afresh, also when it replaces one already showing.
@@ -37,17 +65,30 @@ export function Toast({ el }: { el: HTMLElement }) {
   }, [el, t]);
   // Hovered or focused, a note waits; it goes 4 seconds after the pointer and focus leave it.
   useEffect(() => {
-    const on = () => setHeld(true), off = () => setHeld(el.matches(":hover") || el.contains(document.activeElement));
-    const offSoon = () => setTimeout(off);
-    el.addEventListener("pointerenter", on); el.addEventListener("pointerleave", off);
-    el.addEventListener("focusin", on); el.addEventListener("focusout", offSoon);
-    return () => { el.removeEventListener("pointerenter", on); el.removeEventListener("pointerleave", off); el.removeEventListener("focusin", on); el.removeEventListener("focusout", offSoon); };
+    const move = (e: PointerEvent) => {
+      if (pointed.current || (e.clientX === rest.current.x && e.clientY === rest.current.y)) return;
+      pointed.current = true; setHeld(true);
+    };
+    const off = () => { pointed.current = false; setHeld(el.contains(document.activeElement)); };
+    const focusOn = () => setHeld(true), focusOff = () => setTimeout(() => setHeld(pointed.current || el.contains(document.activeElement)));
+    el.addEventListener("pointermove", move); el.addEventListener("pointerleave", off);
+    el.addEventListener("focusin", focusOn); el.addEventListener("focusout", focusOff);
+    return () => { el.removeEventListener("pointermove", move); el.removeEventListener("pointerleave", off); el.removeEventListener("focusin", focusOn); el.removeEventListener("focusout", focusOff); };
   }, [el]);
   useEffect(() => {
-    if (!t || t.bad || held) return;
-    const timer = setTimeout(() => (el.hidden = true), NOTE_MS);
+    if (!t || t.gone || held) return;
+    const timer = setTimeout(() => (el.hidden = true), t.bad ? BAD_MS : NOTE_MS);
     return () => clearTimeout(timer);
   }, [el, t, held]);
+  // Another view: what was said about the one left is put away.
+  const route = useRoute();
+  const where = route.view === "task" ? `task-${route.task}` : route.view;
+  const was = useRef(where);
+  useEffect(() => {
+    if (was.current === where) return;
+    was.current = where;
+    if (shown && Date.now() - shown.at > WITH_MOVE_MS) { el.hidden = true; setHeld(false); }
+  }, [el, where]);
   // What a screen reader says: one live region that is always there (the strip itself is hidden between toasts, and a
   // region that appears with its words already in it is often not read).
   const said = useRef<HTMLDivElement | null>(null);

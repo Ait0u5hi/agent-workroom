@@ -101,6 +101,28 @@ mod test_clock {
     }
 }
 
+/// What coming into a step does to an item: `starts` when its `enter` list does work (an agent, a command, a move,
+/// new items), `asks` when it only waits for the person, `nothing` when it has none.
+fn then_of(step: Option<&workflows::Step>) -> &'static str {
+    use workflows::Action;
+    let enter: Vec<&Action> = step
+        .into_iter()
+        .flat_map(|s| s.on.iter())
+        .filter(|(t, _)| t == "enter")
+        .flat_map(|(_, list)| list.iter())
+        .collect();
+    if enter
+        .iter()
+        .any(|a| !matches!(a, Action::WaitForPerson | Action::UseOutcome))
+    {
+        "starts"
+    } else if enter.iter().any(|a| matches!(a, Action::WaitForPerson)) {
+        "asks"
+    } else {
+        "nothing"
+    }
+}
+
 /// What is kept in memory of schedules and hooks. A restart starts it again: the next time of each schedule is
 /// worked out from the clock then, and the counts of refused requests begin at nothing.
 #[derive(Default)]
@@ -165,6 +187,10 @@ struct Found {
     workflow: String,
     sha: String,
     s: Schedule,
+    /// The step its items are made in, by id and name, and what coming into it does (its `enter` list): `starts`
+    /// (an agent, a command, a move, new items), `asks` (it waits for the person) or `nothing` (an item waits there
+    /// until someone moves it).
+    lands: (String, String, &'static str),
 }
 
 impl Found {
@@ -231,11 +257,19 @@ impl Engine {
                     continue;
                 };
                 for s in &w.schedules {
+                    let at = if s.step.is_empty() { &w.start } else { &s.step };
+                    let step = w.steps.iter().find(|x| x.id == *at);
+                    let lands = (
+                        at.clone(),
+                        step.map_or_else(|| at.clone(), |x| x.name.clone()),
+                        then_of(step),
+                    );
                     out.push(Found {
                         org: org.id.clone(),
                         workflow: l.id.clone(),
                         sha: l.sha.clone(),
                         s: s.clone(),
+                        lands,
                     });
                 }
             }
@@ -287,6 +321,22 @@ impl Engine {
 
     /// The project a schedule's word names on this machine: the one project of the schedule's organization that
     /// carries it in the settings.
+    /// Whether some project of the organization carries the word (one, or more than one).
+    fn carried_in(&self, org: &str, word: &str) -> bool {
+        let agents = self.agents();
+        self.db(|c| db::rows(c, "SELECT * FROM projects ORDER BY id", []))
+            .unwrap_or_default()
+            .iter()
+            .any(|p| {
+                p["kind"] != chats::CHATS
+                    && agents
+                        .intakes
+                        .get(p["path"].as_str().unwrap_or(""))
+                        .is_some_and(|w| w == word)
+                    && self.org_of_project(p) == org
+            })
+    }
+
     fn project_for(&self, org: &str, word: &str) -> Result<Value, String> {
         let agents = self.agents();
         let rows = self
@@ -307,7 +357,7 @@ impl Engine {
             1 => Ok(carrying.remove(0)),
             0 => Err(format!(
                 "no project of the organization {org:?} carries the word {word:?} on this machine: give one of its projects \
-                 the word (workroom config project DIR set intake {word})"
+                 the word, on the Schedules page or in the project's settings (workroom config project DIR set intake {word})"
             )),
             n => Err(format!(
                 "{n} projects of the organization {org:?} carry the word {word:?}: only one may"
@@ -388,6 +438,9 @@ impl Engine {
         if !f.s.agent.is_empty() {
             body["agent"] = json!(f.s.agent);
         }
+        if !f.s.step.is_empty() {
+            body["step"] = json!(f.s.step);
+        }
         let by = tasks::Made {
             parent: 0,
             principal,
@@ -459,9 +512,14 @@ impl Engine {
                 v["next"] = json!(next.map(cron::utc_text));
                 v["fires"] = json!(on && problem.is_none() && next.is_some());
                 v["problem"] = json!(problem);
+                // Whether no project of its organization carries its word yet: the page then offers to give it one.
+                v["needs_project"] =
+                    json!(project.is_err() && !self.carried_in(&f.org, &f.s.project));
                 v["project_id"] = project.map_or(Value::Null, |p| p["id"].clone());
                 v["missed_ts"] = json!(timer.and_then(|t| t.missed));
                 v["last"] = self.last_made_json(&who);
+                // Where its items are made, and whether they start there or wait for someone to move them.
+                v["lands"] = json!({"step": f.lands.0, "name": f.lands.1, "then": f.lands.2});
                 v
             })
             .collect();

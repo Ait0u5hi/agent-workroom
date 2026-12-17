@@ -54,7 +54,7 @@ try {
   ok(refusal.length > 0 && (await b.text("#toast-say [role=alert]")) === refusal, "a refusal is in the toast strip, marked as one, and read out at once", refusal);
   await w.shot("toast-refusal.png");
   await sleep(5000);
-  ok(await shown("#toast"), "a refusal stays until it is closed");
+  ok(await shown("#toast"), "a refusal stays longer than a note, until it is closed or 15 seconds have gone");
   await b.click("#toast-close");
   ok(!(await shown("#toast")), "its close button puts it away");
   await b.click("#task-cancel");
@@ -77,7 +77,8 @@ try {
   await b.until("/Chat discarded/.test(document.querySelector('#toast-text')?.textContent ?? '') && !document.querySelector('#toast').hidden", "the note");
   ok(!(await b.evaluate("document.querySelector('#toast').classList.contains('bad')")) && /Chat discarded/.test(await b.text("#toast-say [role=status]")),
     "a note is in the toast strip in the plain look, and read out politely", await b.text("#toast"));
-  await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointerenter'))");
+  // Pointing is a pointer that moves on the strip; one at rest where the strip came in is not (pages-setup.mjs).
+  await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointermove', { clientX: 7, clientY: 7 }))");
   await sleep(5000);
   ok(await shown("#toast"), "a note that is pointed at waits");
   await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointerleave'))");

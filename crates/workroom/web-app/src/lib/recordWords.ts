@@ -7,6 +7,8 @@ import { api } from "./api";
 import { queryClient } from "./query";
 import { AUTONOMY_WORDS, CHOICE_WORDS, choiceLabel, settingWords } from "./settingWords";
 import { agentName, capital, local, short } from "./words";
+import { getAppState } from "./appState";
+import { runsAsName } from "../task/chatView";
 
 // A setting as a person names it in a sentence ("set commands to Deny"), and its value in the page's words.
 const SETTING_NOUNS: Record<string, string> = { "rules.edits": "file edits", "rules.commands": "commands", "rules.other_tools": "other tools", "agent.egress": "the network list", "agent.tools": "the tool folders", "agent.extra_ro": "the read-only folders" };
@@ -24,8 +26,8 @@ const folderName = (dir: unknown) => String(dir ?? "").split("/").filter(Boolean
 // (whether a check passed, how a request was answered). Every other action is said with the server's words.
 const ACTION_WORDS: Record<string, (d: any) => string> = {
   "task.merge": (d) => `finished into ${d.into ?? "the base"}`,
-  "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
-  "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.prefix ? `commands that start with "${d.prefix}"` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
+  "permission.ask": (d) => (d.tool === "AskUserQuestion" ? `asks: ${d.what ?? "a question"}` : d.tool === "ExitPlanMode" ? `wants to start work on its ${d.what ?? "plan"}` : `asks to use ${d.tool ?? "a tool"}${d.what ? `: ${d.what}` : ""}`),
+  "permission.answer": (d) => (d.tool === "AskUserQuestion" ? (d.decision === "deny" ? "declined a question" : "answered a question") : d.tool === "ExitPlanMode" ? (d.decision === "deny" ? "kept the agent planning" : "let the agent start work on its plan") : `${d.decision === "deny" ? "denied" : d.decision === "allow_always" ? "always allowed" : "allowed"} ${d.prefix ? `commands that start with "${d.prefix}"` : d.tool ?? ""}${d.scope === "project" ? " in this project" : ""}`),
   // Entries of earlier versions, which kept agents' decisions and ran a review of their own: a record that has them
   // is still read in words (`decision`, `project.decision_*`, `review.*`, `task.sendback`).
   decision: (d) => `decided (${d.area}): ${d.choice}${(d.options ?? []).length > 1 ? ` over ${d.options.filter((o: string) => o !== d.choice).join(", ")}` : ""}${d.reversible === false ? ", which may not be undone easily" : ""}${d.reverses ? `, reversing entry ${d.reverses}` : ""}`,
@@ -92,7 +94,13 @@ export function whoWords(e: any) {
   if (who === "person") return "You";
   if (who === "workroom") return "Workroom";
   if (who === "reviewer") return name ? `Reviewer (${capital(name)})` : "Reviewer";
-  if (who === "agent" || who === "author") return name ? capital(name) : agentName("author");
+  // `agent:ID` or `agent:ORG/ID`: the account or program by the name the person reads, not its id.
+  if (who === "agent" || who === "author") {
+    if (!name) return agentName("author");
+    const id = name.split("/").pop() ?? name;
+    const named = runsAsName(getAppState(), 0, id);
+    return named === id ? capital(id) : named;
+  }
   return capital(e.actor);
 }
 // A record entry's detail, one `name: value` per line, long values cut (the whole entry is in the record file).

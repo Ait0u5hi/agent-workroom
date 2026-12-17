@@ -18,6 +18,67 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - The README starts with a quick start, and names everything a build from source needs (a C compiler and `make`
   were missing).
 
+- A schedule can be finished on the page: a schedule whose word no project of its organization carries offers to
+  give the word to one of its projects (Schedules page), and a project's settings show and change its word under
+  Schedules. Each schedule's row says where its items are made and whether that step starts on them, waits for you,
+  or does nothing (so the item waits there). A schedule may name the step its items are made in (`step:`), whose
+  `enter` list then runs; `POST /api/tasks` takes `"step"` too. A step that ends the work or that only the
+  workflow's own moves lead to is refused. `GET /api/schedules` adds `lands` and `needs_project`.
+- A budget in dollars for an account on a model server of your own is refused, on the page and over the API, since
+  no cost is kept for its turns: count its turns or tokens. The form starts on turns for such an account and says why
+  dollars cannot count it; `GET /api/budgets` adds `cannot`, per account.
+- New workflow > Example: Build and review asks for the command that tests the work. Given one, the workflow gets a
+  Checking step between the build and the review that runs it: the reviewer is shown its output, and a failure goes
+  back to the builder with what it printed. Review & finish shows the last command a step of the workflow ran on the
+  item under "How it was tested", and no longer says nothing tested the work when one did. The item's view adds
+  `workflow.command`.
+- A browser that has not chosen an organization opens the one of the project you worked on last, not an empty
+  Default; Agents and Workflows say when other organizations have more, with a switch to each.
+- A held message between agents tells you why in your words ("so this one is held for you: let it go or drop it"),
+  not in the words sent to the agent.
+- An account with a program of its own is signed in with that program: "Sign it in" names it, not the usual one.
+- Accounts says when a limit resets as a date and time, not as raw ISO text.
+- Turning schedules or webhooks on names them as what changed in "Before you start", and Settings says when such a
+  switch is used (the next schedule due, the next webhook item, the next daily backup), not "the next turn".
+- The new-agent form shows the file the agent will get as you type its name, and a field you move to is no longer
+  hidden under the Cancel and Add agent buttons.
+- Setup's settings card wraps the file's path after its slashes, not in the middle of a name.
+- Setup marks the folder you picked for your first project and says "Added" once it is.
+- A chat whose last turn you stopped shows "stopped", not "answered".
+- A permission card counts how long it has waited while it is shown, and marks every line of an edit's old and new
+  text.
+- An item its workflow stopped on says why it waits in its step and to run the step again or move it, not "Move it to
+  a step".
+- A note at the bottom of the page goes after 4 seconds, a refusal after 15, and both go when you move to another
+  page; they no longer stay for minutes and follow you.
+- New task says how a choice reaches its model: a model server of your own is "on your model server, with no
+  sign-in", an account with a key "with an API key you stored".
+- A task is named after what it runs as: a turn on a model server of your own is "Qwen 4 on this machine", not
+  "Claude", in the conversation, the reply box, the permission cards and the record; "Before you start" and the
+  usage-limit note name an account by its label, not its id; a turn that waits for its model server to answer says so.
+- The words on a workflow graph's arrows no longer lie over one another: each is put at the first place along its own
+  arrow, from the middle out, where it covers no other word and no box, and arrows back to an earlier step each run a
+  little further out than the one before instead of along one line.
+- Adding a model-server account (or changing its server or model) asks the server's `/v1/models` whether it lists the
+  model typed. When it does not, the account is saved with a warning that names the models the server offers, and its
+  row on Accounts says "Model not listed". Until now only the answer's status was read, and a mistyped model name
+  was found at the first turn.
+- An agent program that cannot start shows a short reason on Agents ("Hermes Agent could not start: a file it needs is
+  missing"), with what it printed folded away under "What it printed" and the home folder written as `~`. It showed the
+  program's raw first line of errors, home path and all. `GET /api/agent-programs` and `GET /api/accounts` have
+  `version_output` beside `version_error`.
+- Review & finish shows the base branch where it is now, which is where a finish merges the work, and the commit the
+  task started from when the branch has moved on since (`→ main @ 6f50652, where it is now (the task started from
+  2af0499)`). It showed only the commit the task started from. `GET /api/tasks/N/diff` has `base_tip` for an open
+  task.
+- A merged task's worktree is removed even when a test run left build output in it (`__pycache__`, `.pytest_cache`,
+  `node_modules` and the other folders a task's commits leave out). Until now such a folder kept the worktree, with
+  "files in it are not committed". Anything else not committed still keeps it, and the task says why.
+- A follow-up to a merged or discarded task of a workflow of your own takes it out of its final step, back to the step
+  where its work is done (the final step's `reopen` word, else the last step it was in whose agent changes the work,
+  else the first such step), so the steps after it run on the new change. The move is in the record as `task.move`
+  with `"by": "reopen"`.
+- The commits of a merged task that a follow-up reopened are named after that follow-up, not the task's old title.
 - Contributors: a task's states are one type, `TaskState` (`crates/workroom/src/task_state.rs`: `as_str`, `parse`,
   `closed`, `step`), in place of the words written out in a dozen files; `workflows::builtin_step` is gone
   (`TaskState::step`), and the database's move of tasks from before workflows is tested against it for every state.
@@ -58,6 +119,76 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   also carries the same `name`, `words` and `fix`, `words` on a passing check too. `GET /api/record/verify` adds
   `check`, the record's check in the same words as the health answer's `record:intact`. The terminal output of
   `workroom doctor` is unchanged.
+- A team chat shows what an agent waits on you for (a request to use a tool, or a question) with the same answers as
+  its own chat, and says the agent waits for you, not that it is answering. The room also follows a new request as it
+  comes: it listened for an event name Workroom does not send.
+- On a phone, an open team chat fills the screen above the tab bar as a task does: what was said scrolls on its own and
+  the message box is docked under it. Until now the box sat under the tab bar, out of reach.
+- Overview's Running now: a row no longer puts the title in a column 30 pixels wide, which cut it to its first letter
+  and wrapped the project and agent one word a line on a phone. Each part keeps one line and ends in … when long.
+- In the workflow graph, a step removed in the Text tab leaves the address, and a workflow too long to show whole at
+  a readable size is shown from its start, not from its middle with the start out of sight.
+- A workflow built in the graph editor runs as drawn: an agent or a prompt picked for a step with no actions also
+  writes `on: enter: [start_agent]` and `turn_end: [use_outcome]`, shown as two switches in the step's panel that
+  turn either off. Until now such a step was saved with no `on:` and started nothing, with no word. Save asks before
+  it writes a step whose agent nothing starts.
+- In the workflow graph, a new step takes its id from the name you give it (Planning is `planning`, not `new-step`)
+  until the workflow is saved; a saved step keeps its id when it is renamed.
+- An item waiting in a step that starts no agent says why (the step names an agent its workflow does not start, or
+  the step starts nothing), instead of telling you to move it to the step it is in; Start offers only a step that
+  starts its agent.
+- A workflow step that is not final, names an agent or a prompt and has no `start_agent` in any list is a warning of
+  its file: an item that comes into it waits there until you write to it. An item's view says, for its step and each
+  step, whether it starts its agent when an item comes in (`starts`).
+- The page reads again what it shows when an event does not come (the next one skips a number), as it does after a lost
+  connection; and an event the task's conversation cannot show leaves the rest of it as it is.
+- The live stream no longer loses events while several turns run at once. An event could be sent after a later one,
+  and the stream dropped it as already sent, so an open task page could miss its agent's steps or a request until it
+  was read again.
+- An agent that starts by planning (Claude Code's plan mode) can write its plan again: the wall lets its file tools
+  write `plans/NAME.md` in the session's settings folder, and still nothing else there. Until now the plan was refused
+  ("1 failed") and the request to start work came with no plan.
+- The request to start work on a plan shows the plan: "wants to start work on this plan", drawn as Markdown, with Start
+  work and Keep planning, in place of "asks to use ExitPlanMode {}" with Allow, Always and Deny. Needs you, the bell
+  and the record say it the same way. No rule or "always allow" answers it, and the plan file's write counts as
+  planning, not as a changed file.
+- Start work on a plan takes the task out of plan mode (to "asks before edits"), as the agent program leaves its own:
+  until now every change the agent then tried in that turn was refused, because the task was still in plan mode.
+- A board card's panel offers the choices of a step that waits for you as buttons, starts its move picker at the
+  step the item is in (it showed the first other step, so a Move went there), and offers Finish, asked first, once
+  the item's workflow has ended in a `done` step. A merged item's panel says "Merged into BRANCH" instead of a second
+  "Done" beside its step.
+- Finish asks first, wherever it is offered, naming the branch, the commit, the base branch and how many commits and
+  files it brings (`GET /api/tasks/N/diff` has `commits`). An item whose workflow ended in a `done` step with work
+  not merged reads "done: finish to merge" in its head and the task list, is listed in Needs you as done in its
+  workflow with Finish beside it, and its workflow bar offers Finish; it no longer reads "ready for you" as before
+  the person's choice.
+- The bell: an item its workflow brings to a `done` step is told as "done in its workflow" with Finish left to do,
+  and a "ready for you" notification says afterwards when its item was merged or discarded, or that Finish is left
+  (`GET /api/notices` has `now` and `into`; `GET /api/state` has each item's `ended_in`).
+- Adding a project says when build output (`__pycache__`, `node_modules` and the like) is committed already, and how to
+  take it out of git (`git rm -r --cached FOLDER` and a `.gitignore` line); the check no longer promises that a task
+  leaves such output out of its commits, which is true only while nothing in the folder is committed.
+- Finish refused because the project folder has edits in no commit to files the merge would change now says which
+  files, and what to do (`git restore --staged --worktree -- FILES` there, or commit them), in place of git's own
+  words. It is still refused (409), before anything is tried.
+- `workroom doctor` and setup's checks: with no sign-in found, the fix says that an account with no sign-in (a model
+  server of your own or an API key) will do as well as signing in, and it is no warning once new work runs as one.
+- Settings: the row for `agent.kind` is called "Default login's program" and, when new work runs as another account,
+  says so.
+- A note at the foot of the page goes after its time also when it came in under a pointer at rest; a note that says
+  something is under way (a start, a check) goes when it is over or when you open another page. "Update from main"
+  says it is done when it is.
+- Setup's last step, "Start the task", starts the task it makes, as what new work runs as; until now it only made it.
+- An account that fixes its model (a model server, or a key that names one) offers that model alone, with no prices, in
+  New task's model menu and the reply box's, in place of Claude Code's own list; a model a program lists twice is offered
+  once.
+- Where agents reach is said from the account they run as: setup's network step, Settings' Network section, "Before
+  you start", `workroom setup` and a task's side panel name a model server's own address for an account on one, in place
+  of the default login's network list. With new work on another account (`agent.default`), "Before you start" says that
+  account first; it asks nothing again, since no agent reaches more.
+- Setup's side panel shows the settings file as it is while the add-account dialog is open, and a number as the file
+  writes it (`port = 7480`, not `port = "7480"`).
 - The page's setup has an account step, "Your accounts", after the machine's checks: it lists the logins, API keys and
   model servers agents can run as, says whether each can run a turn now, adds one with the Accounts page's own form, and
   picks what new work runs as (offering the account first when it is not offered). `workroom setup` says what new work

@@ -27,7 +27,7 @@ try {
   // The page's one menu for a choice (the design kit's Picker), driven as a person does: its button, then the item with
   // these words. `menuOf` opens it, reads each item as [label, help] and closes it again with Escape.
   const ITEM = "[data-slot=popover-content] [data-slot=command-item]";
-  const { pick } = kit(b);
+  const { pick, answer: confirmWith } = kit(b);
   const menuOf = async (css) => {
     await b.click(`${css} button`); await b.wait(ITEM, 5000);
     const items = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(ITEM)})].map((e) => e.innerText.split('\\n').map((x) => x.trim()))`);
@@ -158,6 +158,15 @@ try {
   const file = fs.readFileSync(`${base}/settings.toml`, "utf8");
   ok(file.includes(`[projects."${repo}"]`) && /rules\.commands = "allow"/.test(file) && /commands = "deny"/.test(file) && /this project's own/.test(await b.text("#ps-body")),
     "a project's own rule is saved under the project, beside the rule every project has", file);
+  // The word a workflow's schedule names the project by is set here too, and taken away.
+  ok(/No schedule makes items in this project/.test(await b.text("#ps-intake")), "a project's settings say no schedule makes items in it yet", await b.text("#ps-intake"));
+  await b.type("#ps-intake-word", "nightly");
+  await b.click("#ps-intake-save");
+  await b.until("/names the word nightly/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the word to be saved");
+  ok(/intake = "nightly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "the word is saved under the project, as the terminal command saves it");
+  await b.click("#ps-intake-clear");
+  await b.until("/No schedule makes items/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the word to be taken away");
+  ok(!/intake =/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Take it away takes the word out of the settings file");
   await shot("project-settings.png");
   await b.click("#ps-close");
   // The Sandbox page says what agents can and can't do in the words of "Before you start", with where to change each
@@ -294,8 +303,14 @@ try {
   ok(await b.evaluate("!document.querySelector('#fin-merge').hidden && !document.querySelector('#act-merge').hidden && ['act-review', 'act-anyway', 'fin-anyway', 'fin-sendback', 'act-sendback', 'sendback-note', 'rv-verdict', 'review-body'].every((id) => !document.getElementById(id))")
     && !/review|second agent|send back/i.test(await b.text(".rv-review")) && !/Ask for review|Send back/.test(await b.text("#task")),
     "work that rests can be finished at once: there is one Finish, and no button, field or word of a review by a second agent", await b.text(".rv-review"));
-  await b.click("#act-merge"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
+  await b.click("#act-merge"); await confirmWith("Merge into main"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
   ok(!fs.existsSync(`${repo}/a.txt`), "a merge is refused when the change moved on after the person looked at it");
+
+  // The base branch moves on in the project folder too: Review & finish says where a finish puts the work now.
+  const baseWas = git(repo, "rev-parse", "HEAD").trim();
+  fs.writeFileSync(`${repo}/other.txt`, "other\n");
+  git(repo, "add", "other.txt"); git(repo, "commit", "-q", "-m", "other work on main");
+  const baseNow = git(repo, "rev-parse", "HEAD").trim();
 
   // The next turn of the agent brings the page up to where the branch is.
   await b.evaluate("document.querySelector('[data-tab=session]').click()");
@@ -303,11 +318,22 @@ try {
   await b.evaluate("document.querySelector('[data-tab=changes]').click()"); await b.until("/later.txt/.test(document.querySelector('#diff').textContent)", "the new diff");
   await b.until("/^Finish [0-9a-f]{7}$/.test(document.querySelector('#fin-merge').textContent)", "the Finish of the commit that is read now");
   ok(true, "read again, Finish names the commit that was read");
+  ok((await b.text("#diff-head")).includes(`→ main @ ${baseNow.slice(0, 7)}, where it is now (the task started from ${baseWas.slice(0, 7)})`),
+    "Review & finish shows the base branch where it is now, and the commit the task started from", await b.text("#diff-head"));
   await b.evaluate("document.querySelector('#rv-files [data-file=\"later.txt\"]').click()");
   ok(/later/.test(await b.text("#diff")) && !/hello/.test(await b.text("#diff")), "one file's diff is shown on its own", await b.text("#diff"));
   await shot("review.png");
-  await b.click("#fin-merge"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
-  ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`), "looked at again, it is merged");
+  // Finish asks first, in the page's own confirm, naming what it merges; Not yet merges nothing.
+  await b.click("#fin-merge"); await b.wait("[data-slot=alert-dialog-content]", 10000);
+  const asked = await b.text("[data-slot=alert-dialog-content]");
+  ok(/^Merge \S+ into main\?/.test(asked) && /at [0-9a-f]{7} goes into main in the project folder: \d+ commits?, 2 files changed, with a merge commit on main/.test(asked)
+    && await b.evaluate("document.querySelector('#fin-merge').textContent.endsWith(document.querySelector('[data-slot=alert-dialog-content]').innerText.match(/at ([0-9a-f]{7})/)[1])"),
+    "Finish asks first, naming the branch, the commit read, the base branch, and how many commits and files", asked);
+  await shot("finish-confirm.png");
+  await confirmWith("Not yet");
+  ok(!fs.existsSync(`${repo}/later.txt`), "Not yet merges nothing");
+  await b.click("#fin-merge"); await confirmWith("Merge into main"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
+  ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`) && fs.existsSync(`${repo}/other.txt`), "looked at again, it is merged, onto the base branch as it is now");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");
   await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').dataset.id === '2' && !document.querySelector('#task').hidden", "the task to open again");

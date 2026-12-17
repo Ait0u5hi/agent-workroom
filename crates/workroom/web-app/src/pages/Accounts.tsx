@@ -5,13 +5,13 @@ import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
 import { useOrgs } from "@/lib/org";
 import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named } from "@/lib/queries";
-import { readiness, runNewWorkAs, wayOf, type Account, type Quota, type Way } from "@/lib/accounts";
+import { modelNotListed, readiness, runNewWorkAs, wayOf, type Account, type Quota, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
 import { ListCard, ProblemNote, RowMenu } from "./accounts-shared";
 import { AccountDialog, KEYS, KeyDialog, WAY } from "./account-dialog";
 import { ConsentNote } from "@/components/app/consent";
-import { dateTime } from "@/lib/time";
+import { resetWords } from "@/lib/time";
 import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
@@ -219,7 +219,8 @@ function Reported({ a, way }: { a: Account; way: Way }) {
   } else if (way === "key") {
     body = <span title={u.why}>Not asked: what is left of a key is on the provider’s own page. What its turns used is under Usage.</span>;
   } else if (way === "server") {
-    body = u.server_answers ? <>Asked <span className="font-mono">/v1/models</span>: it answered {u.status}.</> : <span className="line-clamp-2" title={u.why}>{u.why}</span>;
+    body = u.server_answers && u.ok && u.model_listed === false ? <span className="acc-model-missing text-wb-s-amber">{modelNotListed(a.model, u.models)}</span>
+      : u.server_answers ? <>Asked <span className="font-mono">/v1/models</span>: it answered {u.status}.</> : <span className="line-clamp-2" title={u.why}>{u.why}</span>;
   } else if (u.known && way === "signin") {
     body = <>{a.sign_in_method ? <>Signed in with {a.sign_in_method}. </> : null}{a.expires ? <>Until {new Date(a.expires).toLocaleDateString()}. </> : null}It does not say how much of its plan is used.</>;
   } else {
@@ -241,7 +242,7 @@ function QuotaLine({ q }: { q: Quota }) {
           <div className={cn("h-full rounded-full", pct >= 100 ? "bg-wb-s-red" : pct >= 80 ? "bg-wb-s-amber" : "bg-primary")} style={{ width: `${Math.min(100, pct)}%` }} />
         </div>
       )}
-      {q.resets !== undefined && <div className="mt-0.5">Starts again {typeof q.resets === "number" ? dateTime(q.resets) : q.resets}</div>}
+      {q.resets !== undefined && <div className="mt-0.5">Starts again {resetWords(q.resets)}</div>}
     </li>
   );
 }

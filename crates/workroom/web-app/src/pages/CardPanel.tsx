@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightLeft, ExternalLink, Play, RotateCw, Send, Zap } from "lucide-react";
+import { ArrowRightLeft, ExternalLink, GitMerge, Play, RotateCw, Send, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,13 +18,21 @@ import { go } from "../lib/route";
 import { agentName, ago, hm } from "../lib/words";
 import { cost } from "../lib/figures";
 import { CATEGORY_DOT } from "../lib/workflows";
+import { Choices } from "../task/FlowBar";
+import { FinishBadge, useFinish } from "../task/finish";
 
 // A card of the board, opened beside the board: what the item is doing, what its agent said last, a message to its
 // agent, and a move to another step with a note for the next agent. The whole item stays one click away.
 type PanelCard = {
   id: number; title: string; step: string; current: boolean;
-  status: { step: { id: string; name: string }; waiting: boolean; needs_person: boolean; held: boolean; why: string | null; busy: boolean; running: { action: string; since: number } | null };
+  status: {
+    step: { id: string; name: string; category?: string; final?: boolean }; waiting: boolean; needs_person: boolean; held: boolean; why: string | null; busy: boolean;
+    running: { action: string; since: number } | null; offered?: { word: string; to: string }[];
+  };
 };
+// Where a card stands, as its badge says it. `finish`: its workflow ended in a final step of the done kind and its work
+// is not merged; what is left is the person's Finish.
+export type CardState = RunState | "discarded" | "finish";
 type Step = { id: string; name: string; category: string; manual: boolean | null; final: boolean | null };
 type Ev = { id: number; kind: string; ts: number; data: any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -62,22 +70,34 @@ function activity(events: Ev[]): { id: number; ts: number; text: string }[] {
 }
 
 export function CardPanel({ card, state, agent, steps, builtin, onClose }: {
-  card: PanelCard | null; state: RunState | "discarded" | null; agent: string; steps: Step[]; builtin: boolean; onClose: () => void;
+  card: PanelCard | null; state: CardState | null; agent: string; steps: Step[]; builtin: boolean; onClose: () => void;
 }) {
   const phone = useIsMobile();
   const q = useTaskLive(card?.id ?? null);
   const v: any = q.data; // eslint-disable-line @typescript-eslint/no-explicit-any
   // An item with no named agent runs as the project's agent program: it is named as the item's page names it.
-  agent = agent || v?.task?.agent_name || agentName();
+  agent = agent || v?.task?.agent_name || agentName("author", v?.task?.speaker);
+  const [finishDialog, finish] = useFinish();
+  const base: string = v?.project?.base_branch ?? "";
+  // The step's words are offered while nothing runs on the item, as on the item's page.
+  const idle = v?.task?.state !== "working" && !card?.status.busy && !["merged", "discarded", "new"].includes(v?.task?.state ?? "");
+  const offered = idle && !card?.status.held ? card?.status.offered ?? [] : [];
+  const stepName = (id: string) => steps.find((s) => s.id === id)?.name || id;
+  const reread = () => void queryClient.invalidateQueries({ queryKey: ["board"] });
   return (
     <Sheet open={!!card} onOpenChange={(o: boolean) => { if (!o) onClose(); }}>
       <SheetContent id="card-panel" data-card-panel={card?.id ?? ""} side={phone ? "bottom" : "right"}
         className={cn("gap-0 overflow-y-auto p-0 [&_ol]:m-0 [&_ol]:list-none [&_ol]:p-0 [&_p]:m-0 [&_ul]:m-0 [&_ul]:list-none [&_ul]:p-0", phone ? "max-h-[88dvh] rounded-t-2xl" : "w-[min(32rem,92vw)] sm:max-w-none")}>
+        {finishDialog}
         {card && (
           <>
             <header className="flex flex-col gap-3 border-b px-5 pb-4 pt-5 pr-12">
               <div className="flex flex-wrap items-center gap-2">
-                {state === "discarded" ? <span className="text-xs text-muted-foreground">Discarded</span> : state && <StateBadge state={state} className="px-2 py-0.5" />}
+                {/* A merged item's step is often called Done too: its badge says merged, so "Done" is not said twice. */}
+                {state === "discarded" ? <span className="text-xs text-muted-foreground">Discarded</span>
+                  : state === "done" ? <span id="cp-ended" className="text-xs text-muted-foreground">{v?.task?.state === "merged" ? `Merged${base ? ` into ${base}` : ""}` : "Nothing to merge"}</span>
+                  : state === "finish" ? <FinishBadge />
+                  : state && <StateBadge state={state} className="px-2 py-0.5" />}
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium" id="cp-step">
                   <span aria-hidden className={cn("size-2 rounded-full", CATEGORY_DOT[steps.find((s) => s.id === card.step)?.category ?? ""] ?? "bg-muted-foreground")} />
                   {card.status.step.name || card.step}
@@ -93,7 +113,23 @@ export function CardPanel({ card, state, agent, steps, builtin, onClose }: {
               {(card.status.needs_person || card.status.held || card.status.waiting) && card.status.why && (
                 <p role="status" className="rounded-xl bg-wb-s-amber/10 px-3 py-2 text-sm" id="cp-why">{card.status.why}</p>
               )}
+              {state === "finish" && (
+                <p role="status" className="rounded-xl bg-wb-s-green-bg px-3 py-2 text-sm" id="cp-why">
+                  {`Done in its workflow (${card.status.step.name || card.step}): finish it to merge its work into ${base || "the base branch"}. No step merges; Finish is yours.`}
+                </p>
+              )}
+              {offered.length > 0 && (
+                <div id="cp-choices" className="flex flex-wrap gap-2" aria-label="Choose an outcome of this step">
+                  <Choices id={card.id} ids="cp-choice" offered={offered} name={stepName} strong={card.status.waiting} onChosen={reread} className="h-9" />
+                </div>
+              )}
               <div className="flex flex-wrap gap-2">
+                {state === "finish" && v && (
+                  <Button id="cp-finish" className="wb-press wb-glow h-9 rounded-full" title="Merge the item's branch into the base branch: you are asked first"
+                    onClick={() => void finish(card.id, base).then((done) => { if (done) reread(); })}>
+                    <GitMerge />Finish: merge into {base}
+                  </Button>
+                )}
                 <Button id="cp-open" variant="outline" className="wb-press h-9 rounded-full" onClick={() => { onClose(); go(`task-${card.id}`); }}>
                   <ExternalLink />Open the item
                 </Button>
@@ -211,12 +247,13 @@ function Move({ card, steps, running, ended }: { card: PanelCard; steps: Step[];
   const here = steps.find((s) => s.id === card.step);
   const options: PickOption[] = [
     ...takes.map((s) => ({ value: s.id, label: s.name, description: s.final ? "a last step" : undefined })),
-    ...(here ? [{ value: card.step, label: `${here.name} again`, description: "runs this step's actions once more" }] : []),
+    ...(here ? [{ value: card.step, label: `${here.name} (here now)`, description: "run again: its actions once more" }] : []),
   ];
-  const [to, setTo] = useState(takes[0]?.id ?? card.step);
+  // The step it is in, until another is chosen: the picker says where the item is, and nothing moves by default.
+  const [to, setTo] = useState(here ? card.step : takes[0]?.id ?? "");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (!options.some((o) => o.value === to)) setTo(options[0]?.value ?? ""); }, [card.step]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setTo(here ? card.step : options[0]?.value ?? ""); }, [card.step]); // eslint-disable-line react-hooks/exhaustive-deps
   const again = to === card.step;
   const target = steps.find((s) => s.id === to);
   const go = async () => {

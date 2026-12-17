@@ -1,11 +1,13 @@
 // What the agent waits on: a permission to use a tool, or a question for the person. One card a request.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { CHAT_WORDS } from "../lib/chats";
+import { Markdown } from "../lib/Markdown";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
 import { getAppState } from "../lib/appState";
 import { ago, agentName, capital, local, ordinal } from "../lib/words";
 import { toast } from "../shell/toast";
+import { useNow } from "../lib/time";
 
 const EDIT_TOOLS = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 export const COMMAND_TOOLS = ["Bash", "acp:execute"];
@@ -35,6 +37,7 @@ function askTitle(p: any): [string, string] {
   const name = String(p.tool).replace(/^acp:/, "");
   return [`wants to use ${name}`, `use ${name}`];
 }
+const diffLines = (mark: "-" | "+", text: string) => text.split("\n").map((l) => `${mark} ${l}`);
 const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).join(", ");
 
 // A command that writes files asks every time; one the agent's file tool makes shows as a diff and follows the rule
@@ -63,10 +66,12 @@ export function AskWrites({ p, busy, ans }: { p: any; busy: boolean; ans: (body:
 
 // One request, one card: what the agent wants and why (its own words, when it gave some), what exactly would run or
 // change, and three answers. "Always allow…" opens the standing answers; "Say no, and why" opens a note for the agent.
-export function PermissionCard({ p, projectName }: { p: any; projectName: string }) {
+export function PermissionCard({ p, projectName, speaker }: { p: any; projectName: string; speaker?: string | null }) {
   const [open, setOpen] = useState<"" | "always" | "deny">("");
   const [note, setNote] = useState("");
   const [busy, ans] = useAnswer(p.id);
+  // How long it has waited counts on while the card is up: nothing else redraws it while the turn waits on the person.
+  useNow(1000);
   const noteRef = useRef<HTMLInputElement>(null);
   useEffect(() => { if (open === "deny") noteRef.current?.focus(); }, [open]);
   const i = p.input ?? {};
@@ -76,7 +81,8 @@ export function PermissionCard({ p, projectName }: { p: any; projectName: string
   else if (i.file_path) {
     lines.push(local(i.file_path));
     if (typeof i.content === "string") lines.push("", i.content);
-    if (typeof i.old_string === "string") lines.push("", "- " + i.old_string, "+ " + (i.new_string ?? ""));
+    // Every line of the old text and of the new one is marked, as a diff marks them, not only each one's first.
+    if (typeof i.old_string === "string") lines.push("", ...diffLines("-", i.old_string), ...diffLines("+", String(i.new_string ?? "")));
   } else lines.push(JSON.stringify(i, null, 2));
   const [title] = askTitle(p);
   const why = command && i.description ? capital(i.description) : p.description && p.description !== p.tool ? p.description : "";
@@ -85,7 +91,7 @@ export function PermissionCard({ p, projectName }: { p: any; projectName: string
     : CHANGE_TOOLS.includes(p.tool) ? "Only this task's own copy of the project changes. Your project changes when you finish the task." : "";
   return (
     <div className="ask-card perm" data-perm={p.id}>
-      <div className="head"><h4>{`${agentName("author")} ${title}`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
+      <div className="head"><h4>{`${agentName("author", speaker)} ${title}`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
       <AskNew p={p} />
       {why ? <div className="ask-why">{why}</div> : null}
       <pre>{lines.join("\n")}</pre>
@@ -98,7 +104,7 @@ export function PermissionCard({ p, projectName }: { p: any; projectName: string
         <span className="grow" />
         <button className="link perm-deny-note" type="button" disabled={busy} onClick={() => setOpen(open === "deny" ? "" : "deny")}>Say no, and why</button>
       </div>
-      <AlwaysRow p={p} hidden={open !== "always"} projectName={projectName} busy={busy} ans={ans} />
+      <AlwaysRow p={p} hidden={open !== "always"} projectName={projectName} speaker={speaker} busy={busy} ans={ans} />
       <div className="row deny-row" hidden={open !== "deny"}>
         <input ref={noteRef} type="text" className="perm-why" aria-label="What it should do instead" placeholder="What should it do instead? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
         <button className="danger perm-deny-send" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: note })}>Say no</button>
@@ -112,13 +118,13 @@ export function PermissionCard({ p, projectName }: { p: any; projectName: string
 // (pipes, ;, &&, ||) goes ahead when each of its commands is allowed by its words or only reads: "cargo test" allows
 // "cargo test 2>&1 | tail", never "cargo test; curl ...". A line with more than one command that does more than read,
 // or one with a variable, a command inside it or output to a file, has no such words: its box starts empty.
-function AlwaysRow({ p, hidden, projectName, busy, ans }: { p: any; hidden: boolean; projectName: string; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
+function AlwaysRow({ p, hidden, projectName, speaker, busy, ans }: { p: any; hidden: boolean; projectName: string; speaker?: string | null; busy: boolean; ans: (body: Record<string, unknown>) => void }) {
   const [prefix, setPrefix] = useState<string>(p.prefix ?? "");
   const send = (scope: string, words: string) => ans({ decision: "allow_always", scope, ...(words ? { prefix: words } : {}) });
   const [, doing] = askTitle(p);
   if (!COMMAND_TOOLS.includes(p.tool)) {
     return <div className="always-row" hidden={hidden}>
-      <div className="dim small">{`Let ${agentName("author")} ${doing} without asking:`}</div>
+      <div className="dim small">{`Let ${agentName("author", speaker)} ${doing} without asking:`}</div>
       <div className="row">
         <button className="perm-always" type="button" disabled={busy} onClick={() => send("task", "")}>In this task</button>
         <button className="perm-always-project" type="button" disabled={busy} onClick={() => send("project", "")}>{projectName === CHAT_WORDS ? "In every quick chat" : `In every task of ${projectName}`}</button>
@@ -137,6 +143,38 @@ function AlwaysRow({ p, hidden, projectName, busy, ans }: { p: any; hidden: bool
       <button className="link perm-always-all" type="button" disabled={busy} title="Every command, whatever it is, for the rest of this task" onClick={() => send("task", "")}>or every command, in this task</button>
     </div>
   </div>;
+}
+
+// Plan mode's last step: the agent asks to start work on its plan (Claude Code's ExitPlanMode). The request carries
+// the plan, the text of the file the agent wrote it in, so the person reads what they approve. A request without one
+// (the agent could not write its plan, or an older program) says so instead of showing an empty request.
+export const PLAN_TOOL = "ExitPlanMode";
+export const planOf = (p: any): string => (typeof p?.input?.plan === "string" ? p.input.plan.trim() : "");
+const KEEP_PLANNING = "The person wants you to keep planning: change nothing yet.";
+export function PlanCard({ p }: { p: any }) {
+  const [open, setOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, ans] = useAnswer(p.id);
+  const noteRef = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (open) noteRef.current?.focus(); }, [open]);
+  const plan = planOf(p);
+  return (
+    <div className="ask-card perm plan" data-perm={p.id}>
+      <div className="head"><h4>{`${agentName("author")} wants to start work on this plan`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
+      <AskNew p={p} />
+      {plan ? <div className="say md-say plan-text"><Markdown text={plan} /></div>
+        : <div className="ask-why plan-none">No plan text was sent with this request. Read what the agent said above before you let it start, or ask it for its plan.</div>}
+      <div className="note">Start work: the task leaves plan mode and the agent goes on in this turn. Each change it makes then follows your rules for edits, and only this task's own copy of the project changes. Keep planning: it changes nothing yet, and hears what you write.</div>
+      <div className="row ask-buttons">
+        <button className="primary perm-allow plan-start" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Start work</button>
+        <button className="plan-keep" type="button" disabled={busy} aria-expanded={open} onClick={() => setOpen(!open)}>Keep planning…</button>
+      </div>
+      <div className="row deny-row" hidden={!open}>
+        <input ref={noteRef} type="text" className="perm-why" aria-label="What to change in the plan" placeholder="What should change in the plan? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+        <button className="danger perm-deny plan-keep-send" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: note.trim() ? `${KEEP_PLANNING} ${note.trim()}` : KEEP_PLANNING })}>Keep planning</button>
+      </div>
+    </div>
+  );
 }
 
 // One question with one answer to pick: a tap on an option is the answer, sent at once. Several questions, or several

@@ -5,7 +5,7 @@
 import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-flow");
-const { b, ok, get, post, pick } = w;
+const { b, ok, get, post, pick, answer } = w;
 const pid = w.project.id;
 const FLOW = `schema: 1
 id: make-and-look
@@ -85,6 +85,42 @@ try {
   ok((await flowOf(id)).step.id === "finished", "choosing an outcome moves the item where it leads", JSON.stringify(chosen).slice(0, 300));
   await b.until("document.querySelector('#t-flow-step')?.innerText === 'Finished'", "the page to show the last step");
   ok(!(await b.evaluate("!!document.querySelector('#t-flow-again') || !!document.querySelector('#t-flow [data-outcome]')")), "a final step offers nothing to run or choose");
+  await b.until("/done in its workflow/.test(document.querySelector('#t-state')?.innerText ?? '')", "the head to say it is done", 10000).catch(() => {});
+  ok(/^done in its workflow$/.test(await b.text("#t-state")) && !(await b.evaluate("!!document.querySelector('#t-flow-finish')")),
+    "with no change on its branch, the head says it is done in its workflow, and offers no Finish", await b.text("#t-state"));
+
+  // An item with work on its branch that its workflow brings to its last step, by the person's choice: the head, the
+  // note and the bar say that Finish is what is left, and Finish asks first, naming what it merges.
+  const work = (await post("/api/tasks", { project_id: pid, title: "Write the notice to the tenants", prompt: "writenow notice.txt Water is off on Monday.\nsay OUTCOME: done", workflow: "make-and-look" })).id;
+  await waitFor(async () => (await flowOf(work)).step.id === "look" && !(await flowOf(work)).busy && (await get(`/api/tasks/${work}`)).task.state === "idle", "the item to wait in Looking");
+  await b.goto(`${w.url}#task-${work}`);
+  await b.wait("#t-flow [data-outcome=good]", 20000);
+  ok(/ready for you/.test(await b.text("#t-state")), "before the choice, the item is ready for you", await b.text("#t-state"));
+  await b.click("#t-flow [data-outcome=good]");
+  await b.wait("#t-flow-choose");
+  await b.click("#t-flow-choose");
+  await waitFor(async () => (await flowOf(work)).step.id === "finished", "the choice");
+  await b.until("!!document.querySelector('#t-flow-finish')", "Finish in the bar", 15000).catch(() => {});
+  ok((await b.text("#t-state")) === "done: finish to merge" && /Done in its workflow \(Finished\): finish it to merge its work into main\./.test(await b.text("#t-note")),
+    "once its workflow ends with the work not merged, the head and the note say Finish is left, and into which branch", `${await b.text("#t-state")} | ${await b.text("#t-note")}`);
+  ok(/The workflow ended in Finished\. What is left is yours/.test(await b.text("#t-flow-why")) && /Finish: merge into main/.test(await b.text("#t-flow-finish")),
+    "the workflow bar says what is left, and offers Finish", await b.text("#t-flow"));
+  await w.shot?.("flow-finish-left.png");
+  await b.click("#t-flow-finish");
+  await b.wait("[data-slot=alert-dialog-content]", 10000);
+  const asked = await b.text("[data-slot=alert-dialog-content]");
+  const branch = (await get(`/api/tasks/${work}`)).task.branch;
+  ok(asked.includes(`Merge ${branch} into main?`) && /1 commit, 1 file changed/.test(asked) && /merge commit on main/.test(asked),
+    "Finish asks first, naming the branch, the base branch, and how many commits and files it brings", asked);
+  await w.shot?.("flow-finish-confirm.png");
+  await answer("Not yet");
+  await sleep(500);
+  ok((await get(`/api/tasks/${work}`)).task.state === "idle", "Not yet merges nothing");
+  await b.click("#t-flow-finish");
+  await answer("Merge into main");
+  await waitFor(async () => (await get(`/api/tasks/${work}`)).task.state === "merged", "the merge");
+  await b.until("/finished/.test(document.querySelector('#t-state')?.innerText ?? '')", "the head to say finished", 10000).catch(() => {});
+  ok((await b.text("#t-state")) === "finished" && !(await b.evaluate("!!document.querySelector('#t-flow-finish')")), "once merged, it is finished and nothing is left to finish", await b.text("#t-state"));
 
   // A stop of the workflow stays marked in the conversation when the person writes to the item afterwards: their
   // message does not make it go on, so the group's line still says the stop, as a failure.
@@ -97,6 +133,46 @@ try {
   await b.until(`(() => { const d = ${group}; return !!d && d.textContent.includes('You wrote'); })()`, "the stop and the message in one group", 20000);
   ok(await b.evaluate(`(() => { const d = ${group}; return d.classList.contains('bad') && d.querySelector('.setup-sum').innerText.startsWith('The workflow stopped'); })()`),
     "the workflow's stop stays the marked line of its group after the person writes", await b.evaluate(`${group}?.outerHTML.slice(0, 600)`));
+
+  // A command a step of the workflow ran is how the work was tested: Review & finish says it, its result and its output,
+  // and not that nothing tested it, though the project has no check command of its own.
+  await post("/api/orgs/default/workflows", { text: `schema: 1
+id: make-and-test
+name: Make and test
+start: make
+steps:
+  - id: make
+    name: Making
+    category: active
+    on:
+      enter: [start_agent]
+      turn_end: [use_outcome]
+    outcomes:
+      done: test
+  - id: test
+    name: Testing
+    category: active
+    manual: false
+    on:
+      enter:
+        - run_command: { run: ["sh", "-c", "echo tests-ran; exit 3"] }
+        - use_outcome
+    outcomes:
+      ok: finished
+  - id: finished
+    name: Finished
+    category: done
+` });
+  const tested = (await post("/api/tasks", { project_id: pid, title: "Tested one", prompt: "writenow made.txt hi\noutcome done", workflow: "make-and-test" })).id;
+  await waitFor(async () => (await flowOf(tested)).command?.result === "failed", "the workflow's command to fail", 60000);
+  await b.goto(`${w.url}#task-${tested}`);
+  await b.wait(`#t-key[data-id="${tested}"]`, 20000);
+  await b.evaluate("document.querySelector('[data-tab=changes]').click()");
+  await b.wait("#rv-workflow-command", 20000);
+  const testedText = await b.text("#rv-tested");
+  ok(/The step Testing ran a command: failed/.test(testedText) && /echo tests-ran; exit 3/.test(testedText) && /tests-ran/.test(await b.text("#rv-workflow-command pre"))
+    && !/No command tested this work/.test(testedText),
+    "Review & finish says the command the workflow ran on the work, its result and the end of its output", testedText);
 
   // A task on the built-in workflow has no bar.
   const plain = (await post("/api/tasks", { project_id: pid, title: "Plain one", prompt: "say hi", workflow: "simple" })).id;

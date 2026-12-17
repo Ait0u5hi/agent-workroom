@@ -78,5 +78,8 @@ export type Budget = Partial<BudgetStatus> & {
   tz: string | null; warn_at: number; in_words: string; cannot_measure?: string; problem?: string;
   items?: (BudgetStatus & { item: number })[];
 };
-export type Budgets = { budgets: Budget[]; problem: string | null; keys: string[] };
+// `cannot`: for each account offered for tasks, why a measure cannot count its turns (null: it can), and whether a
+// budget in that measure is refused outright (`usd_refused`: certain before any turn).
+export type Cannot = { usd: string | null; tokens: string | null; usd_refused: boolean; tokens_refused: boolean };
+export type Budgets = { budgets: Budget[]; problem: string | null; keys: string[]; cannot?: Record<string, Cannot> };
 export const useBudgets = (eager: Eager = {}) => useQuery<Budgets>({ queryKey: ["budgets"], queryFn: () => api("GET", "/api/budgets"), ...eager });

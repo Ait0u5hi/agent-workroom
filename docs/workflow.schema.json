@@ -33,7 +33,8 @@
         "prompt": { "type": "string", "description": "The item's text. Its title when not said." },
         "project": { "$ref": "#/$defs/word", "description": "The word a project carries in the settings of the machine (intake = \"WORD\" in the project's table). Never a folder." },
         "agent": { "$ref": "#/$defs/word", "description": "A named agent of the same organization the item is made to run as." },
-        "overlap": { "enum": ["skip", "allow"], "default": "skip", "description": "skip: nothing is made while the item this schedule made last has not ended." }
+        "overlap": { "enum": ["skip", "allow"], "default": "skip", "description": "skip: nothing is made while the item this schedule made last has not ended." },
+        "step": { "$ref": "#/$defs/word", "description": "The step its items are made in, whose enter actions then run: a step an item may be moved into. The workflow's start when not said." }
       }
     },
     "step": {

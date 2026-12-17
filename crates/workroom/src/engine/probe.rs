@@ -294,11 +294,17 @@ fn drop_stale_scratch() {
 impl Engine {
     /// What a turn's agent said it offers replaces what it said when Workroom started, for the tasks that have not run.
     pub(super) fn refresh_offer(&self, task_id: i64, offer: &Value) {
-        let agent = self.agent_id(task_id);
+        let entry = self.agent_of_task(task_id).ok();
+        let agent = entry
+            .as_ref()
+            .map_or_else(|| self.agents().every.id.clone(), |a| a.id.clone());
         let mut offers = lock(&self.offers);
         let mut next = offers.get(&agent).cloned().unwrap_or_else(|| json!({}));
         for key in ["protocol", "models", "images", "commands"] {
             next[key] = offer[key].clone();
+        }
+        if let Some(entry) = &entry {
+            composer::pin_models(&mut next, entry);
         }
         next["agent"] = json!(agent);
         next["probed"] = json!(true);
@@ -339,6 +345,9 @@ impl Engine {
                         .join(format!("workroom-probe-{}-{i}", std::process::id()));
                     match probe(agent, &scratch, &first) {
                         Ok(mut report) => {
+                            // Asked with no server, the program lists its own models: an account that fixes
+                            // its model offers that one.
+                            composer::pin_models(&mut report, agent);
                             report["agent"] = json!(agent.id);
                             report["probed"] = json!(true);
                             lock(&me.offers).insert(agent.id.clone(), report.clone());

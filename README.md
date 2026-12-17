@@ -210,7 +210,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `home` | `WORKROOM_HOME` | The data folder (default $XDG_DATA_HOME/workroom, else ~/.local/share/workroom) | |
 | `host` | `WORKROOM_HOST` | The address the page listens on (default 127.0.0.1); any other asks browsers for a page password | |
 | `port` | `WORKROOM_PORT` | The port of the page (default 7480) | |
-| `agent.kind` | `WORKROOM_AGENT_KIND` | Which agent program runs: claude, antigravity, copilot or acp (default claude) | yes |
+| `agent.kind` | `WORKROOM_AGENT_KIND` | The agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default claude) | yes |
 | `agent.kinds` | `WORKROOM_AGENT_KINDS` | More agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none) | |
 | `agent.default` | `WORKROOM_AGENT_DEFAULT` | What new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's) | |
 | `agent.program` | `WORKROOM_AGENT_PROGRAM` | The agent program (default: the kind's program found on PATH: claude, agy or copilot) | |
@@ -292,8 +292,8 @@ typo) leaves agents with the settings from before, and the panel says why.
 5. **Merge it or discard it.** The merge is a local `git merge` into the branch that is checked out in your project
    folder. If the branch conflicts, "Update from" brings the base branch in and the agent resolves it. After the
    merge the task's worktree is removed and its branch deleted, since the base branch holds the work (a worktree
-   with anything in it that is not committed stays); a message to the task makes them again. A discarded task's
-   branch stays.
+   with anything in it that is not committed stays; build output such as `__pycache__` does not count); a message to
+   the task makes them again. A discarded task's branch stays.
 
 You can run several tasks at once. If the program is stopped or killed, its agents end with it. At the next start, what
 they had written is brought back, and a follow-up resumes the conversation.

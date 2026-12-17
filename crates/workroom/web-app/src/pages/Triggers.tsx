@@ -35,6 +35,8 @@ type Last = { id: number; title: string; step: string; state: string; created_ts
 type Schedule = {
   id: string; org: string; workflow: string; actor: string; cron: string; tz: string; title: string; prompt: string; project: string;
   agent: string; overlap: string; line: number; next_ts: number | null; fires: boolean; problem: string | null; project_id: number | null;
+  // Where its items are made and whether they start there; whether no project carries its word yet.
+  lands?: { step: string; name: string; then: "starts" | "asks" | "nothing" }; needs_project?: boolean;
   missed_ts: number | null; last: Last;
 };
 type Schedules = { on: boolean; said: string; setting: string; schedules: Schedule[] };
@@ -94,11 +96,27 @@ export default function TriggersPage() {
   const runNow = async (s: Schedule) => {
     const yes = await confirm({
       name: "schedule-fire", yes: "Run now", title: `Run “${s.title}” now?`,
-      body: `It makes one item in ${projectName(s.project_id, s.project)} on the workflow ${s.workflow}, as at its own time, with you as the one who started it. Its workflow’s first step then does what it says.`,
+      body: `It makes one item in ${projectName(s.project_id, s.project)} on the workflow ${s.workflow}, as at its own time, with you as the one who started it. ${s.lands?.then === "nothing" ? `It waits in ${s.lands.name} until someone moves it.` : `It is made in ${s.lands?.name ?? "the workflow’s first step"}, which then does what it says.`}`,
     });
     if (!yes) return;
     const { r } = await send<{ said?: string; task?: { id: number } }>(`/api/schedules/${enc(s.org)}/${enc(s.workflow)}/${enc(s.id)}/fire`, {}, [["schedules"]], null);
     if (r?.task) toast(`Made item ${r.task.id}: ${s.title}`);
+  };
+  // A schedule's word given to a project, on the page: what `workroom config project DIR set intake WORD` does.
+  const giveWord = async (s: Schedule, id: number) => {
+    const p = projects.find((x) => x.id === id);
+    if (!p) return;
+    const now = await api<{ intake?: string | null }>("GET", `/api/projects/${id}/settings`).catch(() => null);
+    const had = now?.intake ?? null;
+    if (had && had !== s.project) {
+      const yes = await confirm({
+        name: "intake-replace", yes: `Give it ${s.project}`, title: `${p.name} carries the word ${had} now`,
+        body: `A project carries one word. Giving it ${s.project} takes ${had} away, so a schedule that names ${had} makes nothing until another project carries it.`,
+      });
+      if (!yes) return;
+    }
+    // No toast: the row itself changes, and says where its items are made now.
+    await send(`/api/projects/${id}/settings`, { key: "intake", value: s.project }, [["schedules"]], null);
   };
   const openWorkflow = (s: Schedule) => { if (s.org !== org) setOrg(s.org); go(workflowPlace(s.org, s.workflow)); };
   const makeKey = async (h: Hook) => {
@@ -183,7 +201,8 @@ export default function TriggersPage() {
                 <ul className="divide-y border-t">
                   {shownSchedules.map((s) => (
                     <ScheduleRow key={schedKey(s)} s={s} on={schedules.data.on} now={now} showOrg={all} orgName={orgName(s.org)}
-                      project={projectName(s.project_id, "")} onRun={() => void runNow(s)} onOpen={() => openWorkflow(s)} />
+                      project={projectName(s.project_id, "")} onRun={() => void runNow(s)} onOpen={() => openWorkflow(s)}
+                      candidates={projects.filter((p) => p.org === s.org)} onGive={(id) => void giveWord(s, id)} />
                   ))}
                 </ul>
               )}
@@ -273,10 +292,12 @@ function ScheduleSwitch({ s }: { s: Schedules }) {
   );
 }
 
-function ScheduleRow({ s, on, now, showOrg, orgName, project, onRun, onOpen }: {
+function ScheduleRow({ s, on, now, showOrg, orgName, project, onRun, onOpen, candidates, onGive }: {
   s: Schedule; on: boolean; now: number; showOrg: boolean; orgName: string; project: string; onRun: () => void; onOpen: () => void;
+  candidates: Project[]; onGive: (id: number) => void;
 }) {
   const live = s.fires && s.next_ts !== null;
+  const [pick, setPick] = useState("");
   return (
     <li data-schedule={schedKey(s)} className="grid gap-3 px-5 py-4 md:grid-cols-[minmax(0,1fr)_14rem_auto] md:items-start md:gap-5">
       <div className="flex min-w-0 items-start gap-3">
@@ -297,6 +318,22 @@ function ScheduleRow({ s, on, now, showOrg, orgName, project, onRun, onOpen }: {
           {s.prompt && s.prompt !== s.title && <p className="line-clamp-2 text-xs text-muted-foreground" title={s.prompt}>“{s.prompt}”</p>}
           {s.problem && (
             <p role="note" className="flex items-start gap-2 text-sm text-destructive"><AlertTriangle className="mt-0.5 size-4 shrink-0" /><span className="min-w-0 break-words">{s.problem}</span></p>
+          )}
+          {s.needs_project && (
+            <div data-give-word={schedKey(s)} className="flex flex-wrap items-center gap-2">
+              {candidates.length ? <>
+                <Picker name="give-word" label={`The project that carries ${s.project}`} placeholder="Choose its project" value={pick} onChange={setPick} className="h-9 max-w-64"
+                  options={candidates.map((p) => ({ value: String(p.id), label: p.name, description: p.path }))} />
+                <Button variant="outline" className="wb-press h-9 rounded-full px-4" disabled={!pick} onClick={() => onGive(Number(pick))}>Give it the word {s.project}</Button>
+              </> : <span className="text-xs text-muted-foreground">{orgName} has no project yet: add one, or move one into it on the Organizations page.</span>}
+            </div>
+          )}
+          {s.lands && (
+            <p data-lands={s.lands.then} className={cn("text-xs", s.lands.then === "nothing" ? "text-wb-s-amber" : "text-muted-foreground")}>
+              {s.lands.then === "starts" ? <>Its items are made in {s.lands.name}, which starts on them at once.</>
+                : s.lands.then === "asks" ? <>Its items are made in {s.lands.name}, where they wait for you.</>
+                : <>Its items wait in {s.lands.name} until someone moves them: that step starts nothing by itself. To start them at once, add <span className="font-mono">step: ID</span> to the schedule, naming the step that does the work.</>}
+            </p>
           )}
           {s.missed_ts !== null && (
             <p className="flex items-start gap-2 text-xs text-wb-s-amber"><CircleAlert className="mt-px size-3.5 shrink-0" />

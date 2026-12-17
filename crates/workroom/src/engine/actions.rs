@@ -73,6 +73,13 @@ const MAX_LAST: usize = 12;
 /// How long the end of a turn, or of a made item, waits for a list of actions that is still running on the task.
 const CLAIM_WAIT: Duration = Duration::from_secs(60);
 
+/// Whether an item that comes into the step starts the step's agent: its `on: enter` list has `start_agent`.
+pub(super) fn starts_on_enter(step: &Value) -> bool {
+    step["on"]["enter"]
+        .as_array()
+        .is_some_and(|a| a.iter().any(|x| x == "start_agent"))
+}
+
 /// The name of the copy of a task's commit that its workflow's commands run on (`Engine::check_copy`).
 pub(super) fn command_copy(task_id: i64) -> String {
     format!("w{task_id}")
@@ -547,7 +554,7 @@ impl Engine {
         });
     }
 
-    fn flow_kept(&self, task_id: i64, kind: &str) -> Value {
+    pub(super) fn flow_kept(&self, task_id: i64, kind: &str) -> Value {
         self.db(|c| {
             db::one(
                 c,
@@ -2003,7 +2010,9 @@ impl Engine {
         self.flow_keep(
             task_id,
             "command",
-            &json!({"step": at.step_id(), "head": head, "result": result, "told": told, "told_all": all, "ts": now()}),
+            &json!({"step": at.step_id(), "head": head, "result": result, "told": told, "told_all": all, "ts": now(),
+                "run": run, "exit_code": exit_code, "duration_ms": ms, "why": clip(&why, 600),
+                "output": tail(&output, MAX_COMMAND_OUTPUT_TOLD)}),
         );
         chain.command = Some(match chain.command.take() {
             Some(earlier) => format!("{earlier}\n\n{told}"),
@@ -2507,7 +2516,10 @@ impl Engine {
             Vec::new()
         };
         json!({
-            "step": {"id": step["id"], "name": step["name"], "category": step["category"], "final": step["final"]},
+            // `starts`: an item that comes into the step starts its agent (a `start_agent` under `on: enter`), so
+            // the page can say when the step it waits in starts nothing by itself.
+            "step": {"id": step["id"], "name": step["name"], "category": step["category"], "final": step["final"],
+                "agent": step["agent"], "starts": starts_on_enter(&step)},
             // The person is waited for: a wait_for_person asked, or the workflow could not go on by itself.
             "waiting": own && open && !flow.waiting().is_empty(),
             "needs_person": own && open && flow.waiting() == "flagged",
@@ -2521,6 +2533,38 @@ impl Engine {
             "moves": flow.moves(),
             "last": flow.0["last"].as_array().cloned().unwrap_or_default(),
         })
+    }
+
+    /// The final step a task on a workflow of the person's own has come to while its work is neither merged nor
+    /// discarded: `{"step", "name", "category", "changed"}` (`done` or `stopped`; whether its branch holds work since
+    /// it left the base), else null. Its workflow has ended with it; its branch has not, for merging is the person's
+    /// Finish and no step does it (docs/workflows.md). `versions` keeps the parsed versions read, for a caller that
+    /// asks about many tasks.
+    pub(super) fn ended_in_flow(
+        &self,
+        task: &Value,
+        versions: &mut HashMap<String, Option<Value>>,
+    ) -> Value {
+        let open = !["merged", "discarded"].contains(&task["state"].as_str().unwrap_or(""));
+        if !open || !Self::on_own_workflow(task) {
+            return Value::Null;
+        }
+        let sha = task["workflow_sha"].as_str().unwrap_or("").to_string();
+        let parsed = versions
+            .entry(sha.clone())
+            .or_insert_with(|| self.version(&sha).ok());
+        match parsed
+            .as_ref()
+            .and_then(|p| step_of(p, task["step"].as_str().unwrap_or("")))
+        {
+            Some(s) if s["final"] == json!(true) => {
+                // Whether its branch holds work since it left the base: else there is nothing to merge.
+                let head = task["head_sha"].as_str().unwrap_or("");
+                let changed = !head.is_empty() && task["base_sha"].as_str() != Some(head);
+                json!({"step": s["id"], "name": s["name"], "category": s["category"], "changed": changed})
+            }
+            _ => Value::Null,
+        }
     }
 
     /// The same for a task's own view, with its workflow, the item that made it and the items it made.
@@ -2540,6 +2584,15 @@ impl Engine {
         v["reply_to"] = self.reply_to(task);
         // What the agent of the last finished turn said, without its outcome line.
         v["note"] = self.flow_kept(task_id, "note");
+        // The last command a step of its workflow ran on it (the tests, say): what Review & finish shows under
+        // "How it was tested", beside or instead of the project's own check. What the agent was told stays out.
+        v["command"] = match self.flow_kept(task_id, "command") {
+            c if c.is_object() && c["run"].is_array() => {
+                json!({"step": c["step"], "head": c["head"], "result": c["result"], "run": c["run"], "exit_code": c["exit_code"],
+                    "duration_ms": c["duration_ms"], "why": c["why"], "output": c["output"], "ts": c["ts"]})
+            }
+            _ => Value::Null,
+        };
         // The reason the person gave with an outcome they chose or a move they made, until an agent has been told it.
         v["choice"] = match self.flow_kept(task_id, "choice") {
             c if c["message"].as_str().is_some_and(|m| !m.is_empty()) => c,
@@ -2553,7 +2606,8 @@ impl Engine {
             .and_then(|p| p["steps"].as_array().cloned())
             .unwrap_or_default()
             .iter()
-            .map(|s| json!({"id": s["id"], "name": s["name"], "category": s["category"], "manual": s["manual"], "final": s["final"], "agent": s["agent"]}))
+            .map(|s| json!({"id": s["id"], "name": s["name"], "category": s["category"], "manual": s["manual"], "final": s["final"], "agent": s["agent"],
+                "starts": starts_on_enter(s)}))
             .collect();
         // The person may run the step the item is in once more (`POST /api/tasks/N/move` with `again`): on a
         // workflow of their own, an open item, a step that is not final, nothing running, and not an item from

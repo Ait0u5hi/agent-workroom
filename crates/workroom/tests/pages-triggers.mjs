@@ -3,9 +3,7 @@
 // gone from the page once the dialog is closed, a request signed with it makes a held item that the page lets go,
 // the key is replaced, the hook is changed and removed; and a phone's width with nothing pushed out sideways.
 //   node pages-triggers.mjs WORKROOM [PICTURE-FOLDER]
-import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
-import path from "node:path";
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-triggers");
@@ -43,8 +41,19 @@ try {
   const row = await b.text(`#schedule-list li[data-schedule="${SCHED}"]`);
   ok(/Morning look at the inbox/.test(row) && /daily-sort/.test(row) && /in \d/.test(row), "the schedule shows its title, workflow and when it would fire next", row);
   ok(/carries the word/.test(row), "a schedule whose project word is on no project says so", row);
+  ok(/wait in To do until someone moves them/.test(row) && /step: ID/.test(row),
+    "a schedule whose items land in a step that starts nothing says they wait there, and how to start them", row);
+  // The word is given on the page: the project chosen beside the schedule, and one button.
+  const PROJECT = (await get("/api/state")).projects.find((p) => p.path === w.repo).name;
+  const GIVE = `[data-give-word="${SCHED}"]`;
+  await b.wait(GIVE, 10000);
+  await pick(GIVE, PROJECT);
+  await press("Give it the word letters", `${GIVE} button`);
+  await b.until(`!document.querySelector('${GIVE}')`, "the give-word control to go once a project carries the word");
+  ok((await get(`/api/projects/${(await get("/api/state")).projects.find((p) => p.path === w.repo).id}/settings`)).intake === "letters",
+    "Give it the word sets the project's intake word, as the terminal command does");
+  ok(!/carries the word/.test(await b.text(`#schedule-list li[data-schedule="${SCHED}"]`)), "and the schedule no longer says no project carries it");
   // Turned on in Settings, from the page's own button: the page reads it again when the setting is saved.
-  execFileSync(path.resolve(process.argv[2]), ["config", "project", w.repo, "set", "intake", "letters"], { env: { ...process.env, WORKROOM_CONFIG: `${w.base}/settings.toml`, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py") } });
   await b.click("#schedules-settings");
   await b.until("!!document.querySelector('.settings-sec[data-section=general]:not([hidden]) [data-key=\"intake.schedules\"] button')", "Settings open on the schedules setting");
   ok(/Schedules/.test(await b.text('[data-key="intake.schedules"]')), "Open Settings opens Settings on the schedules setting, in words");
@@ -169,7 +178,9 @@ try {
   await post("/api/orgs", { name: "Elsewhere desk" });
   await post("/api/hooks", { id: "moved", project_id: w.project.id });
   await post(`/api/projects/${w.project.id}/settings`, { key: "org", value: "elsewhere-desk" });
-  // A list read between the two requests above shows the hook with no word of the move: the page is read again.
+  // A list read between the two requests above shows the hook with no word of the move: the page is read again. The
+  // browser looks at the built-in organization, where the hook is (with none chosen it would follow the project).
+  await b.evaluate("localStorage.setItem('workroom.org', 'default')");
   await b.reload();
   await w.open("triggers");
   await b.until("/its project is in/.test(document.querySelector('#hook-list li[data-hook=moved]')?.textContent || '')",
@@ -177,6 +188,8 @@ try {
   const movedRow = await b.text("#hook-list li[data-hook=moved]");
   ok(/No key yet/.test(movedRow) && /its project is in "elsewhere-desk" now/.test(movedRow),
     "a hook with no key whose project moved says what is wrong, beside the missing key", movedRow);
+  // A tap lands where the control is on the screen: the schedule's row above it is tall, so it is brought into view.
+  await b.evaluate(`document.querySelector("#hook-list li[data-hook=moved] button[aria-label^='More for']").scrollIntoView({ block: "center" })`);
   await b.tap("#hook-list li[data-hook=moved] button[aria-label^='More for']");
   await b.click("#hook-edit-moved"); await b.wait("#hook-form");
   ok(/Choose a project/.test(await b.text("#hook-form button[aria-label=Project]")) && !!(await b.evaluate("!!document.querySelector('[data-hook-project-lost]')")),

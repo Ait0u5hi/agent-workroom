@@ -4,8 +4,13 @@ use super::*;
 use std::sync::atomic::AtomicU64;
 
 /// In plan mode the author changes no file, whatever the rules and grants say: the request is refused before them.
-pub(super) fn plan_refuses(ctx: &TurnCtx, tool: &str) -> Option<&'static str> {
-    (ctx.mode == "plan" && rules::Kind::of(tool) == rules::Kind::Edits).then_some(
+/// Once the person approved the agent's plan in this turn (`Live::plan_approved`), the task has left plan mode and
+/// its requests go to the rules and grants as in the mode it is in now.
+pub(super) fn plan_refuses(ctx: &TurnCtx, live: &Live, tool: &str) -> Option<&'static str> {
+    (ctx.mode == "plan"
+        && !live.plan_approved.load(Ordering::SeqCst)
+        && rules::Kind::of(tool) == rules::Kind::Edits)
+        .then_some(
         "The task is in plan mode: no file is changed until the person switches the mode. Propose the change instead.",
     )
 }
@@ -30,6 +35,8 @@ pub(super) fn reading_refuses(
 const TOKENS_NOT_KEPT: &str = "these files hold what looks like a sign-in token and were not kept";
 
 const OFFER_REQUEST: &str = "workroom-offer";
+/// How much of a plan the person is shown with the request to start work on it.
+const PLAN_SHOWN: usize = 60_000;
 /// After its answer Claude Code is asked how full the conversation is, measured as it measures it itself: against
 /// the point where it compacts the conversation, which on a model with a 1M window is well before 1M.
 const CONTEXT_REQUEST: &str = "workroom-context";
@@ -240,6 +247,7 @@ impl Engine {
         let live = self.live_for(sid, &task, read_only).map_err(give_back)?;
         live.stop_asked.store(false, Ordering::SeqCst);
         live.lingered.store(false, Ordering::SeqCst);
+        live.plan_approved.store(false, Ordering::SeqCst);
         let login = self.home.join("login").join(format!("s{sid}"));
         self.keep_login_link(&login, &agent);
         self.drop_agent_settings(&login, &agent, task_id, sid);
@@ -336,7 +344,9 @@ impl Engine {
             task_id,
             sid,
             "prompt",
-            json!({"text": text, "by": by, "role": role, "turn": turn_id, "attachments": attached, "mentions": ctx.extra.mentions}),
+            // Who answers it, as the person reads it: the conversation names the turn's words after it.
+            json!({"text": text, "by": by, "role": role, "turn": turn_id, "attachments": attached, "mentions": ctx.extra.mentions,
+                "agent": self.speaker(task_id)}),
         );
         self.note(
             task_id,
@@ -511,7 +521,7 @@ impl Engine {
                 ctx.sid,
                 "prompt",
                 json!({"text": text, "by": "person", "role": ctx.role, "turn": ctx.turn_id, "attachments": attached,
-                    "mentions": extra.mentions, "steered": true}),
+                    "mentions": extra.mentions, "steered": true, "agent": self.speaker(ctx.task_id)}),
             );
             self.note(
                 ctx.task_id,
@@ -980,12 +990,27 @@ impl Engine {
                 } else {
                     "its conversation resumed"
                 };
+                // Named as the person named it ("Qwen 4 on this machine"), with the program that runs it.
+                let who = self.account_name(&self.agent_id(task_id));
+                let program = format!(
+                    "{} {}",
+                    AgentKind::Claude.name(),
+                    v["claude_code_version"].as_str().unwrap_or("")
+                );
+                let program = program.trim_end();
+                let who = if who == AgentKind::Claude.name() {
+                    program.to_string()
+                } else {
+                    format!("{who} ({program})")
+                };
                 self.emit(
                     task_id,
                     sid,
                     "note",
-                    json!({"text": format!("Agent started: {} {}, model {}, {how}.", self.agent_id(task_id),
-                        v["claude_code_version"].as_str().unwrap_or(""), v["model"].as_str().unwrap_or("?"))}),
+                    // The program has started and asks its model next: until a word of the model's comes, the turn
+                    // waits for the model (on a server of the person's own, that server), which is all Workroom knows.
+                    json!({"text": format!("Agent started: {who}, model {}, {how}.", v["model"].as_str().unwrap_or("?")),
+                        "waiting": if self.agent_of_task(task_id).is_ok_and(|a| a.server.as_ref().is_some_and(|s| s.key.is_none())) { "server" } else { "model" }}),
                 );
             }
             "rate_limit_event" => {
@@ -1184,7 +1209,7 @@ impl Engine {
                 )
             }
         };
-        if let Some(why) = plan_refuses(ctx, &tool) {
+        if let Some(why) = plan_refuses(ctx, live, &tool) {
             return auto(false, why);
         }
         let command = rules::command_of(&tool, &input);
@@ -1200,7 +1225,15 @@ impl Engine {
             Decision::Allow(why) => auto(true, why),
             Decision::Deny(why) => auto(false, why),
             Decision::Ask => {
-                let shown = clip_value(&input, 6000);
+                // A plan is read whole before it is approved; other input shows its start.
+                let shown = clip_value(
+                    &input,
+                    if tool == rules::PLAN_TOOL {
+                        PLAN_SHOWN
+                    } else {
+                        6000
+                    },
+                );
                 let stored = shown.to_string();
                 let Ok(perm_id) = self.db(|c| {
                     db::insert(
@@ -1501,9 +1534,12 @@ impl Engine {
                             let step = super::workflows::step_of(&parsed, id)?;
                             Some(step["name"].as_str().unwrap_or(id).to_string())
                         });
+                    // A merged item that a message reopened does new work: named after that message.
+                    let again = self.flow_kept(task_id, "reopened");
                     commit_message(
                         task_id,
                         task["title"].as_str().unwrap_or(""),
+                        again["message"].as_str(),
                         step.as_deref(),
                         ctx.turn_no,
                     )
@@ -1881,14 +1917,19 @@ impl Engine {
 
 /// The message of the commit Workroom makes of a turn's work: the item's title, then the step of its workflow
 /// the turn ran in (an item on the built-in workflow has none to name) and the turn's number in the item's
-/// session. The item's number is in the body, so the first line reads as what the work is.
+/// session. The item's number is in the body, so the first line reads as what the work is. An item that was merged
+/// and reopened by a message (`again`) does new work on top of what was merged: its first line is that message's,
+/// and the body names the item it adds to.
 pub(super) fn commit_message(
     task_id: i64,
     title_in: &str,
+    again: Option<&str>,
     step: Option<&str>,
     turn_no: i64,
 ) -> String {
-    let title = match subject_line(title_in, 60) {
+    let again = again.map(str::trim).filter(|a| !a.is_empty());
+    let named = again.unwrap_or(title_in);
+    let title = match subject_line(named, 60) {
         t if t.is_empty() => format!("Item T{task_id}"),
         t => t,
     };
@@ -1898,12 +1939,23 @@ pub(super) fn commit_message(
         None => format!("turn {turn_no}"),
     };
     // A title cut for the first line is in the body whole, so the log keeps what the item is called.
-    let whole = title_whole(title_in);
-    let full = if whole != title.trim_end_matches('…') && !whole.is_empty() {
+    let whole = title_whole(named);
+    let mut full = if whole != title.trim_end_matches('…') && !whole.is_empty() {
         format!("{whole}\n\n")
     } else {
         String::new()
     };
+    if again.is_some() {
+        let item = title_whole(title_in);
+        full.push_str(&format!(
+            "More work on {}, after it was merged.\n\n",
+            if item.is_empty() {
+                format!("item T{task_id}")
+            } else {
+                format!("\"{item}\"")
+            }
+        ));
+    }
     format!("{title} ({at})\n\n{full}Workroom item T{task_id}, turn {turn_no}.")
 }
 
@@ -2302,20 +2354,20 @@ mod tests {
     #[test]
     fn a_turns_commit_is_named_after_the_item_and_its_step() {
         assert_eq!(
-            commit_message(7, "Add a dark mode", Some("Building"), 2),
+            commit_message(7, "Add a dark mode", None, Some("Building"), 2),
             "Add a dark mode (Building, turn 2)\n\nWorkroom item T7, turn 2."
         );
         // An item on the built-in workflow has no step of the person's to name.
         assert_eq!(
-            commit_message(7, "Add a dark mode\nand more", None, 1),
+            commit_message(7, "Add a dark mode\nand more", None, None, 1),
             "Add a dark mode (turn 1)\n\nWorkroom item T7, turn 1."
         );
         // A long title is cut, so the first line stays one line of a log; an empty one names the item.
-        let long = commit_message(3, &"x".repeat(200), Some("Review"), 1);
+        let long = commit_message(3, &"x".repeat(200), None, Some("Review"), 1);
         assert!(long.lines().next().unwrap().chars().count() < 80, "{long}");
         // It is cut between words, never inside one, and the body has it whole.
         let title = "Write the named-agent docs so a person can make one from the page without reading code";
-        let made = commit_message(4, title, None, 1);
+        let made = commit_message(4, title, None, None, 1);
         let first = made.lines().next().unwrap();
         assert_eq!(
             first,
@@ -2327,10 +2379,39 @@ mod tests {
         );
         // A title that fits is not said twice.
         assert_eq!(
-            commit_message(5, "Short", None, 1).matches("Short").count(),
+            commit_message(5, "Short", None, None, 1)
+                .matches("Short")
+                .count(),
             1
         );
-        assert!(commit_message(3, " ", None, 1).starts_with("Item T3 (turn 1)"));
+        assert!(commit_message(3, " ", None, None, 1).starts_with("Item T3 (turn 1)"));
+    }
+
+    #[test]
+    fn a_reopened_items_commit_is_named_after_the_message_that_reopened_it() {
+        // Seen in a run: a docstring asked for after the merge was committed as "Fix slugify trailing dash".
+        let made = commit_message(
+            7,
+            "Fix slugify trailing dash",
+            Some("Add a docstring to slugify"),
+            Some("Building"),
+            3,
+        );
+        assert_eq!(
+            made,
+            "Add a docstring to slugify (Building, turn 3)\n\nMore work on \"Fix slugify trailing dash\", after it was \
+             merged.\n\nWorkroom item T7, turn 3."
+        );
+        // A long message is cut on the first line and whole in the body; an empty one leaves the title.
+        let long = "Also handle the case where the input is nothing but dashes and spaces and say so in the docs";
+        let made = commit_message(7, "Fix slugify", Some(long), None, 4);
+        assert!(made.lines().next().unwrap().chars().count() < 80, "{made}");
+        assert!(
+            made.contains(&format!("\n\n{long}\n\nMore work on \"Fix slugify\"")),
+            "{made}"
+        );
+        assert!(commit_message(7, "Fix slugify", Some("  "), None, 4)
+            .starts_with("Fix slugify (turn 4)"));
     }
 
     #[test]

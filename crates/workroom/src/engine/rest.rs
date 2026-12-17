@@ -149,7 +149,8 @@ impl Engine {
             task_id,
             sid,
             "note",
-            json!({"text": format!("The account {from} rests until {} after its usage limit, so this item goes on as {to} (agent.fallback), in a new conversation in the same work.", when(until)),
+            json!({"text": format!("The account {} rests until {} after its usage limit, so this item goes on as {} (agent.fallback), in a new conversation in the same work.",
+                    self.account_name(&from), when(until), self.account_name(&to)),
                 "fallback": {"from": from, "to": to}}),
         );
         Ok(Some(format!(
@@ -191,7 +192,8 @@ impl Engine {
             format!(" ({kind})")
         };
         let text = format!(
-            "the account {account} reached its usage limit{window} and rests until {}. Start this again after that, or give the item another account",
+            "the account {} reached its usage limit{window} and rests until {}. Start this again after that, or give the item another account",
+            self.account_name(account),
             when(until)
         );
         self.emit(
@@ -237,7 +239,8 @@ impl Engine {
             json!({"account": account, "kind": limit.kind, "until": until, "said_until": limit.until, "session": sid}),
         );
         format!(
-            "The account {account} reached its usage limit{}. It rests until {}, and Workroom starts this turn again by itself then. Send a message to take it over sooner.",
+            "The account {} reached its usage limit{}. It rests until {}, and Workroom starts this turn again by itself then. Send a message to take it over sooner.",
+            self.account_name(account),
             if limit.kind.is_empty() { String::new() } else { format!(" ({})", limit.kind) },
             when(until)
         )

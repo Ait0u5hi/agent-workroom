@@ -15,7 +15,8 @@ import { api, send } from "../lib/api";
 import { Field, FormDialog, NAME_FIRST, Refusal, TextInput } from "@/components/app/form";
 import { useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
-import { useOrgPlace } from "../lib/org";
+import { useOrgPlace, type Org } from "../lib/org";
+import { OtherOrgs, useOtherWorkflows } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
 import { readiness, signedIn } from "../lib/accounts";
@@ -27,7 +28,8 @@ import {
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
-  apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, freeWord, newId, workflowId, type Model, type Op, type Step,
+  apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, FOLLOWS, freeWord, idleSteps, newId, renamable, STARTS, workflowId,
+  type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
 import { GAP_X, GAP_Y, Graph, placeMissing, type Positions } from "./workflows/Graph";
@@ -57,7 +59,7 @@ export default function WorkflowsPage() {
     <>
       {open
         ? <Editor key={`${org}/${open}`} org={org} id={open} onBack={() => openOne(null)} onCopy={(from) => setMaking({ from })} />
-        : <List org={org} orgName={o?.name ?? org} onOpen={openOne} onNew={(from) => setMaking({ from })} />}
+        : <List org={org} orgName={o?.name ?? org} orgs={orgs} onOpen={openOne} onNew={(from) => setMaking({ from })} />}
       <NewWorkflow org={org} from={making?.from ?? null} open={making !== null} onClose={() => setMaking(null)} onMade={(id) => { setMaking(null); openOne(id); }} />
     </>
   );
@@ -66,8 +68,9 @@ export default function WorkflowsPage() {
 // ---------------------------------------------------------------------------------------------------------------
 // The list.
 
-function List({ org, orgName, onOpen, onNew }: { org: string; orgName: string; onOpen: (id: string) => void; onNew: (from: string) => void }) {
+function List({ org, orgName, orgs, onOpen, onNew }: { org: string; orgName: string; orgs: Org[]; onOpen: (id: string) => void; onNew: (from: string) => void }) {
   const q = useWorkflows(org);
+  const elsewhere = useOtherWorkflows(org, orgs);
   const projects = useOrgProjects(org);
   const uses = useProjectWorkflows(org, projects);
   const [dialog, confirm] = useConfirm();
@@ -89,6 +92,7 @@ function List({ org, orgName, onOpen, onNew }: { org: string; orgName: string; o
       actions={<Button id="wf-new" className="wb-press wb-glow h-10 rounded-full px-4 md:ml-auto" onClick={() => onNew("")}><Plus />New workflow</Button>}
     >
       {dialog}
+      <OtherOrgs id="wf-elsewhere" org={org} orgs={orgs} count={elsewhere} />
       <section className="overflow-hidden rounded-2xl border bg-card wb-lift" aria-label={`Workflows of ${orgName}`}>
         {q.isLoading ? <LoadingRows rows={3} label="Reading the workflows" />
           : q.isError ? <ErrorState name="workflows" title="The workflows didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
@@ -170,10 +174,14 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const [source, setSource] = useState("");
   const [why, setWhy] = useState("");
   const [busy, setBusy] = useState(false);
+  // The command that tests the work, for an example that takes one: what this organization's projects already check
+  // with, until the person writes another (null: not touched).
+  const [check, setCheck] = useState<string | null>(null);
+  const st = useAppState();
   const examples = useWorkflowExamples().data?.examples ?? [];
   const agentsQ = useOrgAgents(org);
   // Read the agents afresh each time: what the example would add depends on them, and one may be made elsewhere.
-  useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); setRunsAs(""); void agentsQ.refetch(); } }, [open, from]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (open) { setName(""); setSource(from ?? ""); setWhy(""); setRunsAs(""); setCheck(null); void agentsQ.refetch(); } }, [open, from]); // eslint-disable-line react-hooks/exhaustive-deps
   const ids = (q.data?.workflows ?? []).map((w) => w.id);
   const options: PickOption[] = [
     { value: "", label: "Blank", description: "one step, nothing else" },
@@ -186,6 +194,9 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const sourceQ = useQuery<WorkflowView>({ queryKey: ["workflow", org, source], enabled: open && copying,
     queryFn: () => api("GET", `/api/orgs/${enc(org)}/workflows/${enc(source)}`) });
   const schedules = copying ? sourceQ.data?.workflow?.schedules?.length ?? 0 : 0;
+  const projectCheck = ((st?.projects ?? []) as { org?: string; check_command?: string }[])
+    .find((p) => (p.org || "default") === org && (p.check_command ?? "").trim())?.check_command?.trim() ?? "";
+  const checkText = check ?? projectCheck;
   // What choosing the example adds besides the workflow: the agents and prompt files the organization has not got.
   const have = new Set((agentsQ.data?.agents ?? []).map((a) => a.id));
   const newAgents = example ? example.agents.filter((a) => !have.has(a.id)) : [];
@@ -215,7 +226,8 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
     let text = blankText(id, n);
     try {
       if (example) {
-        const r = await api("POST", `/api/orgs/${enc(org)}/workflow-examples/${enc(example.id)}`, { id, name: n, ...(chosen && newAgents.length ? { account: chosen.id } : {}) });
+        const r = await api("POST", `/api/orgs/${enc(org)}/workflow-examples/${enc(example.id)}`, { id, name: n, ...(chosen && newAgents.length ? { account: chosen.id } : {}),
+          ...(example.takes_check && checkText.trim() ? { check: checkText.trim() } : {}) });
         const made = [...(r.agents ?? []).filter((a: { made: boolean }) => a.made).map((a: { id: string }) => `agent ${a.id}`),
           ...(r.prompts ?? []).filter((p: { made: boolean }) => p.made).map((p: { path: string }) => p.path)];
         toast(made.length ? `Made ${n}, with ${made.join(", ")}.` : `Made ${n}.`);
@@ -255,6 +267,14 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
           </p>
         )}
       </div>
+      {example?.takes_check && (
+        <Field id="wf-new-check" label="Command that tests the work" optional
+          hint={checkText.trim()
+            ? "A step of its own runs it after each build. If it passes, the reviewer is shown its output; if it fails, the work goes back to the builder with what it printed."
+            : "Optional, and you can add it later. Without one, nothing runs the tests, and the reviewer, which only reads, is shown no test results."}>
+          {(p) => <TextInput {...p} name="check" mono value={checkText} placeholder="make test" onChange={(e) => { setCheck(e.target.value); setWhy(""); }} />}
+        </Field>
+      )}
       {schedules > 0 && (
         <p id="wf-new-schedules" className="text-xs text-muted-foreground">
           {`Its ${schedules === 1 ? "schedule is" : `${schedules} schedules are`} copied as comments, off: each would fire from both files. Take the # off in the copy to fire ${schedules === 1 ? "it" : "them"} from there instead.`}
@@ -332,6 +352,11 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     }, 350);
     return () => { current = false; clearTimeout(t); };
   }, [text, dirty, org]);
+  // A step picked that is not in the steps any more (removed here or in the text, or a link to one that is gone) is
+  // not left in the address.
+  useEffect(() => {
+    if (model && sel && !model.steps.some((s) => s.id === sel)) setSel(null);
+  }, [model, sel]); // eslint-disable-line react-hooks/exhaustive-deps
   const problems = dirty ? checked?.problems ?? [] : v?.problems ?? [];
   const warnings = dirty ? checked?.warnings ?? [] : v?.warnings ?? [];
 
@@ -346,13 +371,24 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     }, 400);
   };
 
-  const change = (o: Op) => {
-    if (readOnly || !model) return;
-    try { setDraft(edit(text, o)); setOwn(apply(model, o)); }
-    catch (e) { toast(e instanceof FlowForm ? `Not changed here: ${e.message}.` : (e as Error).message, true); }
+  // One change, or several made as one (a new step's name and the id it gives, an agent and the actions that start
+  // it): all of them or none.
+  const change = (o: Op | Op[]) => {
+    if (readOnly || !model) return false;
+    const ops = Array.isArray(o) ? o : [o];
+    try { setDraft(ops.reduce((t, x) => edit(t, x), text)); setOwn(ops.reduce((m, x) => apply(m, x), model)); return true; }
+    catch (e) { toast(e instanceof FlowForm ? `Not changed here: ${e.message}.` : (e as Error).message, true); return false; }
   };
   const save = async () => {
     if (!v) return;
+    // A step with an agent or a prompt that nothing starts does nothing when an item comes in. It is the person's
+    // workflow, so it is saved if they say so; they are told first, by the step.
+    const idle = idleSteps(model?.steps ?? []);
+    if (idle.length && !(await confirm({
+      name: "workflow-idle-agents", yes: "Save anyway", no: "Go back",
+      title: idle.length === 1 ? `${idle[0].name || idle[0].id} never starts its agent` : `${idle.length} steps never start their agent`,
+      body: <span id="wf-idle-save">{`${idle.map((s) => s.name || s.id).join(", ")}: nothing starts ${idle.length === 1 ? "its" : "their"} agent when an item comes in, so the item waits there until you write to it. To start it, pick the step and turn on “Start … when an item comes in”.`}</span>,
+    }))) return;
     setSaving(true);
     const { r } = await send(`/api/orgs/${enc(org)}/workflows/${enc(id)}`, { text, base_sha: from ?? v.sha }, WORKFLOW_KEYS);
     if (r) {
@@ -415,12 +451,32 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
     setSel(null);
   };
 
+  // A name given to a step the file was not saved with gives it its id too (Add step's new-step becomes planning).
+  const saved = (v.workflow?.steps ?? []).map((s) => s.id);
+  const named = (s: Step, n: string) => {
+    if (!renamable(s, s.name, saved)) { change({ op: "key", step: s.id, key: "name", value: n }); return; }
+    const to = newId(n, steps.filter((x) => x.id !== s.id).map((x) => x.id));
+    if (to === s.id) { change({ op: "key", step: s.id, key: "name", value: n }); return; }
+    if (!change([{ op: "key", step: s.id, key: "name", value: n }, { op: "rename-step", step: s.id, to }])) return;
+    if (positions[s.id]) { const { [s.id]: at, ...rest } = positions; setPositions({ ...rest, [to]: at }); }
+    setSel(to);
+  };
+  // An agent or a prompt given to a step that has no actions yet: the agent starts when an item comes in and its
+  // outcome is followed, which is what a box with an agent and arrows out of it is drawn to do. The switches in the
+  // panel show it, and turn either off.
+  const keyed = (s: Step, k: string, val: string | boolean | undefined) => {
+    const set: Op = { op: "key", step: s.id, key: k, value: val };
+    const first = (k === "agent" || k === "prompt") && !!val && !Object.keys(s.on ?? {}).length;
+    change(first ? [set, { op: "action", step: s.id, ...STARTS, on: true }, { op: "action", step: s.id, ...FOLLOWS, on: true }] : set);
+  };
+
   const panel = step ? (
     <StepPanel
       org={org} workflow={id} step={step} steps={steps} start={start} agents={agents} readOnly={readOnly}
       problems={problems.filter((p) => p.step === step.id)}
-      onName={(n) => n && change({ op: "key", step: step.id, key: "name", value: n })}
-      onKey={(k, val) => change({ op: "key", step: step.id, key: k, value: val as string | boolean | undefined })}
+      onName={(n) => n && named(step, n)}
+      onKey={(k, val) => keyed(step, k, val as string | boolean | undefined)}
+      onAction={(a, on) => change({ op: "action", step: step.id, ...a, on })}
       onStart={() => change({ op: "top", key: "start", value: step.id })}
       onOutcome={(w, to) => change({ op: "outcome", step: step.id, word: w, to })}
       onRename={(w, to) => {

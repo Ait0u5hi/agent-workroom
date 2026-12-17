@@ -9,8 +9,9 @@
 //!   to. Everything else, such as the account, is dropped unread ([`parse_agy_usage`]). The shape of that answer
 //!   was not seen from a real program when this was written, so the reader goes by the names of the fields, wherever
 //!   they are, and says "unknown" when it finds none.
-//! - A local-model account: whether its server answers `GET /v1/models` within three seconds ([`server_answers`]).
-//!   Only that and the status are kept, not the list. An HTTPS server is not asked: this check speaks no TLS.
+//! - A local-model account: whether its server answers `GET /v1/models` within three seconds ([`server_answers`]),
+//!   its status, and, from a list in its answer, the names of the models it offers and whether the account's model is
+//!   one of them. An HTTPS server is not asked: this check speaks no TLS.
 //! - Anything else is unknown, and shown as unknown.
 
 use std::io::{Read, Write};
@@ -26,6 +27,9 @@ use super::*;
 const AGY_USAGE_SINCE: (u64, u64, u64) = (1, 5, 22);
 /// How long a model server is given to answer.
 const SERVER_TIME: Duration = Duration::from_secs(3);
+/// The most of a model server's answer that is read, and the most model names kept from it.
+const MAX_MODELS_ANSWER: usize = 256 << 10;
+const MAX_MODELS_LISTED: usize = 50;
 /// How long `agy usage --json` is given.
 const USAGE_TIME: Duration = Duration::from_secs(15);
 /// The most quotas kept from one answer, and how deep the answer is read.
@@ -224,7 +228,9 @@ pub(super) fn key_usage(server: &ModelServer) -> Value {
 }
 
 /// Does the person's model server answer? One `GET /v1/models`, from this machine, outside any sandbox, with the
-/// placeholder for a token; the whole of it is given [`SERVER_TIME`]. Only the status of the answer is read.
+/// placeholder for a token; the whole of it is given [`SERVER_TIME`]. The status of the answer is read and, for an
+/// answer of 2xx, the names of the models it lists (`models`, at most [`MAX_MODELS_LISTED`]) and whether the account's
+/// model is one of them (`model_listed`); both are left out when the answer holds no list.
 pub(super) fn server_answers(server: &ModelServer) -> Value {
     let place = server.place();
     let source = format!("GET {}/v1/models", server.base_url());
@@ -279,15 +285,106 @@ pub(super) fn server_answers(server: &ModelServer) -> Value {
         }
     }
     match status_of(&head) {
-        Some(status) => json!({
-            "known": true, "source": source, "server_answers": true, "status": status,
-            "ok": (200..300).contains(&status),
-        }),
+        Some(status) => {
+            let mut v = json!({
+                "known": true, "source": source, "server_answers": true, "status": status,
+                "ok": (200..300).contains(&status),
+            });
+            if (200..300).contains(&status) {
+                // The rest of the answer, until the server ends it, it is whole, or the time is up.
+                while head.len() < MAX_MODELS_ANSWER && !whole(&head) {
+                    let wait = left();
+                    if wait.is_zero() || conn.set_read_timeout(Some(wait)).is_err() {
+                        break;
+                    }
+                    match conn.read(&mut buf) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => head.extend_from_slice(&buf[..n]),
+                    }
+                }
+                if let Some(models) = models_in(&head) {
+                    v["model_listed"] = json!(models.contains(&server.model));
+                    v["models"] = json!(models
+                        .into_iter()
+                        .take(MAX_MODELS_LISTED)
+                        .collect::<Vec<_>>());
+                }
+            }
+            v
+        }
         None => no(format!(
             "{place} gave no HTTP answer within {} seconds",
             SERVER_TIME.as_secs()
         )),
     }
+}
+
+/// An HTTP answer's head and body, when the head has ended.
+fn split_answer(answer: &[u8]) -> Option<(String, &[u8])> {
+    let at = answer.windows(4).position(|w| w == b"\r\n\r\n")?;
+    Some((
+        String::from_utf8_lossy(&answer[..at]).to_lowercase(),
+        &answer[at + 4..],
+    ))
+}
+
+fn header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+    head.lines()
+        .filter_map(|l| l.split_once(':'))
+        .find(|(k, _)| k.trim() == name)
+        .map(|(_, v)| v.trim())
+}
+
+/// Whether an answer is all there: its body as long as its `Content-Length`, or a chunked body's last chunk read.
+fn whole(answer: &[u8]) -> bool {
+    let Some((head, body)) = split_answer(answer) else {
+        return false;
+    };
+    if let Some(n) = header(&head, "content-length").and_then(|n| n.parse::<usize>().ok()) {
+        return body.len() >= n;
+    }
+    header(&head, "transfer-encoding").is_some_and(|t| t.contains("chunked"))
+        && body.windows(5).any(|w| w == b"0\r\n\r\n")
+}
+
+/// The body of an answer whose body comes in chunks, put together; what cannot be read ends it.
+fn unchunk(mut body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    while let Some(eol) = body.windows(2).position(|w| w == b"\r\n") {
+        let size = String::from_utf8_lossy(&body[..eol]);
+        let Ok(n) = usize::from_str_radix(size.split(';').next().unwrap_or("").trim(), 16) else {
+            break;
+        };
+        let start = eol + 2;
+        if n == 0 || body.len() < start + n {
+            break;
+        }
+        out.extend_from_slice(&body[start..start + n]);
+        body = body.get(start + n + 2..).unwrap_or(&[]);
+    }
+    out
+}
+
+/// The names of the models a `/v1/models` answer lists: the OpenAI shape's `data[].id` (what llama.cpp, vLLM and
+/// Ollama answer), else a `models[]` list's `id`, `model` or `name`. None when the answer holds no such list.
+fn models_in(answer: &[u8]) -> Option<Vec<String>> {
+    let (head, body) = split_answer(answer)?;
+    let body = if header(&head, "transfer-encoding").is_some_and(|t| t.contains("chunked")) {
+        unchunk(body)
+    } else {
+        body.to_vec()
+    };
+    let v: Value = serde_json::from_slice(&body).ok()?;
+    let named = |list: &Value, keys: &[&str]| -> Option<Vec<String>> {
+        let list = list.as_array()?;
+        Some(
+            list.iter()
+                .filter_map(|m| keys.iter().find_map(|k| m[*k].as_str()))
+                .map(str::to_string)
+                .collect(),
+        )
+    };
+    named(&v["data"], &["id"]).or_else(|| named(&v["models"], &["id", "model", "name"]))
 }
 
 /// The status of an HTTP answer, from its first line.
@@ -435,6 +532,50 @@ mod tests {
             }
         });
         ModelServer::parse(&format!("http://127.0.0.1:{port}"), "m").unwrap()
+    }
+
+    fn serve_model(answer: &'static str, model: &str) -> ModelServer {
+        let mut s = serve(Some(answer));
+        s.model = model.to_string();
+        s
+    }
+
+    #[test]
+    fn a_model_servers_list_says_whether_it_offers_the_accounts_model() {
+        // As llama.cpp's server answers (the shape of its answer, written for this test).
+        let llama = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 105\r\n\r\n\
+            {\"models\":[{\"name\":\"qwen3-coder\",\"model\":\"qwen3-coder\"}],\"object\":\"list\",\"data\":[{\"id\":\"qwen3-coder\"}]}";
+        let here = server_answers(&serve_model(llama, "qwen3-coder"));
+        assert_eq!(
+            (&here["model_listed"], &here["models"]),
+            (&json!(true), &json!(["qwen3-coder"])),
+            "{here}"
+        );
+        let typo = server_answers(&serve_model(llama, "qwen-4"));
+        assert_eq!(
+            (&typo["ok"], &typo["model_listed"], &typo["models"]),
+            (&json!(true), &json!(false), &json!(["qwen3-coder"])),
+            "{typo}"
+        );
+        // In chunks, as a server that does not say the length sends it.
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
+            10\r\n{\"data\":[{\"id\":\"\r\n\
+            10\r\na\"},{\"id\":\"b\"}]}\r\n0\r\n\r\n";
+        let two = server_answers(&serve_model(chunked, "b"));
+        assert_eq!(
+            (&two["model_listed"], &two["models"]),
+            (&json!(true), &json!(["a", "b"])),
+            "{two}"
+        );
+        // No list in the answer: nothing is said of the model.
+        let bare = server_answers(&serve_model(
+            "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}",
+            "m",
+        ));
+        assert!(
+            bare.get("model_listed").is_none() && bare.get("models").is_none(),
+            "{bare}"
+        );
     }
 
     #[test]

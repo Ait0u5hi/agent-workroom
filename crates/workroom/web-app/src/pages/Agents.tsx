@@ -31,6 +31,7 @@ import { Pill } from "@/components/app/pill";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { useOrgPlace } from "../lib/org";
+import { OtherOrgs } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, agentsPath, useAccounts, useAgentPrograms, useBudgets, useOrgAgents, useTools, type NamedAgent } from "../lib/queries";
 import { go, place } from "../lib/route";
@@ -171,6 +172,20 @@ function Fact({ icon: Ic, children }: { icon: typeof Bot; children: ReactNode })
   return <li className="flex min-w-0 items-start gap-2 text-sm"><Ic className="mt-0.5 size-4 flex-none text-muted-foreground" aria-hidden /><span className="min-w-0 break-words">{children}</span></li>;
 }
 
+// The file a new agent gets, by its name, as the server names it (agent_files::id_from): "Careful reviewer" is
+// careful-reviewer.md, and careful-reviewer-2.md when the organization has that one already.
+function fileOf(name: string, taken: string[]): string {
+  let out = "";
+  for (const c of name.toLowerCase()) {
+    if (/^[a-z0-9]$/.test(c)) out += c;
+    else if (out && !out.endsWith("-")) out += "-";
+  }
+  const stem = out.replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || "agent";
+  let id = stem;
+  for (let n = 2; taken.includes(id); n++) id = `${stem.slice(0, 36).replace(/-+$/, "")}-${n}`;
+  return `${id}.md`;
+}
+
 function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClose, onSaved }: {
   org: string; orgName: string; start: Agent | null; kinds: any[]; choices: Choices; messagesKnown: boolean; onClose: () => void; onSaved: (id: string) => void;
 }) {
@@ -180,6 +195,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   const accounts: any[] | undefined = accountsQ.data?.accounts;
   const toolsQ = useTools({ staleTime: 10_000 });
   const budgetsQ = useBudgets({ staleTime: 10_000 });
+  const taken = (useOrgAgents(org).data?.agents ?? []).map((a) => a.id);
   const defaultKind: string | undefined = programs.find((p) => p.default)?.kind;
   // A new agent runs as what new work runs as when nobody chooses (agent.default), until the person picks another.
   // (The agent every project runs is the default with nothing set: that is the machine's default program below.)
@@ -259,7 +275,8 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
   const project = projectOf(st, org);
 
   return (
-    <form id="ag-form" className="flex flex-col gap-5" aria-label={start ? `${start.name}` : "New agent"} onSubmit={(e) => { e.preventDefault(); void save(); }}>
+    // A field that takes focus is scrolled clear of the bar of buttons that sticks to the bottom, not left under it.
+    <form id="ag-form" className="flex flex-col gap-5 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28" aria-label={start ? `${start.name}` : "New agent"} onSubmit={(e) => { e.preventDefault(); void save(); }}>
       <PanelHead name={d.name || (start ? start.name : "New agent")} sub={start ? (d.about || "No line yet on what it is for") : `A new agent of ${orgName}`} onClose={onClose}
         ready={start ? readyOf(d, accounts) : null}>
         {start ? (
@@ -281,7 +298,7 @@ function AgentPanel({ org, orgName, start, kinds, choices, messagesKnown, onClos
           <Input id="ag-about" value={d.about} maxLength={300} autoComplete="off" placeholder="One line: when to pick this agent" onChange={(e) => set("about", e.target.value)} />
         </Row>
         <Row label="Its file" help={start ? "A text editor changes the same file; a change made there is not in the record." : "Made when you add it, in the organization’s agents folder."}>
-          <span className="pt-2 font-mono text-xs break-all text-muted-foreground">{start?.file ?? `${orgName}: agents/…md`}</span>
+          <span id="ag-file" className="pt-2 font-mono text-xs break-all text-muted-foreground">{start?.file ?? `${orgName}: agents/${fileOf(d.name, taken)}`}</span>
         </Row>
       </Section>
 
@@ -447,7 +464,15 @@ function Programs() {
                     <span className="min-w-0 flex-1 truncate font-semibold">{p.name}</span>
                     <ReadyChip r={s} />
                   </div>
-                  <p className="truncate font-mono text-xs text-muted-foreground" title={p.version ?? p.version_error ?? ""}>{p.found ? (p.version ?? p.version_error ?? "") : "Not found on this machine’s PATH"}</p>
+                  {p.found && !p.version && p.version_error
+                    ? <p className="ag-start-error text-xs text-destructive">{p.version_error}</p>
+                    : <p className="truncate font-mono text-xs text-muted-foreground" title={p.version ?? ""}>{p.found ? (p.version ?? "") : "Not found on this machine’s PATH"}</p>}
+                  {p.found && p.version_output ? (
+                    <details className="ag-start-output text-xs text-muted-foreground">
+                      <summary className="cursor-pointer select-none">What it printed</summary>
+                      <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words rounded-md bg-muted p-2 font-mono text-[11px]">{p.version_output}</pre>
+                    </details>
+                  ) : null}
                   {!p.found ? (p.install ?? []).filter((x: string) => /^(curl|npm|or:)/.test(x)).slice(0, 1).map((x: string) => <CopyText key={x} className="py-0.5" text={x.replace(/^or: /, "")} />) : null}
                   {!p.found && !(p.install ?? []).some((x: string) => /^(curl|npm|or:)/.test(x)) && p.docs ? <a className="text-xs text-primary underline-offset-4 hover:underline" href={p.docs} target="_blank" rel="noreferrer">How to install it</a> : null}
                   {signIn ? <><p className="text-xs text-muted-foreground">Sign in: run this in a terminal on this machine, then check again.</p><CopyText className="py-0.5" text={p.sign_in_command} /></> : null}
@@ -501,6 +526,7 @@ export default function AgentsPage() {
     <Page title="Agents"
       purpose={<>The agents of <span className="font-semibold text-foreground">{orgName}</span>. Each one is a program with its account, model, tools and standing instructions chosen once, and a name. Your rules still decide what any of them may do.</>}
       actions={<Button id="ag-new" className="wb-glow wb-press h-9 rounded-full px-4" onClick={() => show("")}><Plus />New agent</Button>}>
+      <OtherOrgs id="ag-elsewhere" org={org} orgs={orgs} count={(o) => o.agents.length} />
       <div className={cn("grid items-start gap-5", panelOpen && !isMobile && "lg:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)]")}>
         <div id="named-agents" className="flex min-w-0 flex-col gap-3">
           {q.isError ? <div className="rounded-2xl border bg-card"><ErrorState name="agents" title="The agents didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>

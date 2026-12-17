@@ -26,13 +26,17 @@ export function local(text: unknown): string {
   if (!home) return text;
   return text.replaceAll(new RegExp(`${home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/sessions/s\\d+/work/?`, "g"), "");
 }
-// `reviewer` is the role of a session in which an earlier version ran a review: its messages are still in the task.
-export const agentName = (role?: string) => (role === "reviewer" ? "Reviewer" : capital(getAppState()?.agent?.id ?? "agent"));
+// Who speaks for an agent: the name the server gives (`speaker`: the named agent, else its account's label or its
+// program's name), never a word of the page's own. `reviewer` is the role of a session in which an earlier version ran
+// a review: its messages are still in the task.
+export const agentName = (role?: string, speaker?: string | null) => (role === "reviewer" ? "Reviewer" : speaker?.trim() || "The agent");
 
 // Where a task stands. A task whose agent asks something waits on the person, whatever its state says; a turn that
 // failed leaves the task waiting too, with nothing new to finish.
 // A quick chat that answered is not waiting on the person as a task's work is.
 export const CHAT_IDLE: [string, string] = ["answered", ""];
+// The last turn, stopped by the person before it ended: not an answer.
+export const STOPPED: [string, string] = ["stopped", "warn"];
 // The states Workroom keeps for a task, as the server stores and sends them (TaskState in task_state.rs, whose test
 // reads this line), and each in the page's words. A task is ready for the person when its turn has ended (idle).
 export const TASK_STATES = ["new", "working", "idle", "merged", "discarded"] as const;
@@ -51,6 +55,17 @@ export function flowOf(t: any): { waiting?: string; why?: string } {
 }
 // An item that came from outside and waits to be let in: nothing of it runs until the person has read it.
 export const isHeld = (t: any) => t.state === "new" && flowOf(t).waiting === "held";
+// An item whose own workflow ended in a final step of the done kind, its work neither merged nor discarded: what is left
+// is the person's Finish, which merges it (docs/workflows.md: no step merges). With no change on its branch there is
+// nothing to finish (`endedDone`). `ended_in` is what the state sends; an item's own view has it from `endedInOf`.
+const endedDone = (t: any) => t?.state === "idle" && !t.chat && t.ended_in?.category === "done";
+export const finishLeft = (t: any) => endedDone(t) && t.ended_in.changed !== false;
+export const doneNothingLeft = (t: any) => endedDone(t) && t.ended_in.changed === false;
+export const endedInOf = (v: any) => (v?.workflow && !v.workflow.builtin && v.workflow.step?.final && !["merged", "discarded"].includes(v.task?.state)
+  ? { step: v.workflow.step.id, name: v.workflow.step.name, category: v.workflow.step.category,
+    changed: !!v.task?.head_sha && v.task.head_sha !== v.task.base_sha } : null);
+export const finishWords = (t: any, base?: string) =>
+  `Done in its workflow${t?.ended_in?.name ? ` (${t.ended_in.name})` : ""}: finish it to merge its work into ${base || "the base branch"}.`;
 export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
   if (isHeld(t)) return "held";
@@ -63,6 +78,9 @@ export function stageOf(t: any) {
   if (turnFailed(t)) return "failed";
   // A quick chat that answered waits on nothing: it is read when the person comes back to it.
   if (t.chat && t.state === "idle") return "chat";
+  if (finishLeft(t)) return "finish";
+  // Done in its workflow with nothing on its branch: nothing waits on the person.
+  if (doneNothingLeft(t)) return "ended";
   if (t.state === "idle") return "yours";
   if (t.state === "merged") return "finished";
   return "other";

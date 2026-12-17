@@ -2,12 +2,12 @@
 // step uses the first. A sign-in is the person's own, in their own terminal: the form shows the command and never asks
 // for a password. A key goes to /key and is never shown back.
 import { useMemo, useState } from "react";
-import { KeyRound, LogIn, Server } from "lucide-react";
+import { CircleAlert, KeyRound, LogIn, Server } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Picker, type PickOption } from "@/components/workbench";
 import { choiceLabel, settingWords, useSettingWords } from "@/lib/settingWords";
 import { useAccounts, type Program } from "@/lib/queries";
-import { kindsFor, programOption, signedIn, wayOf, type Account, type KindFacts, type Way } from "@/lib/accounts";
+import { kindsFor, modelNotListed, programOption, signedIn, wayOf, type Account, type KindFacts, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { dateTime } from "@/lib/time";
 import { CopyText } from "@/components/app/copy";
@@ -93,7 +93,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   const [tried, setTried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const [done, setDone] = useState<{ id: string; command: string | null; said: string; keyNote: string | null; offered: boolean } | null>(null);
+  const [done, setDone] = useState<{ id: string; command: string | null; said: string; keyNote: string | null; offered: boolean; modelNote: string | null } | null>(null);
   // A new account is offered for new tasks unless the person says not: what most tools do once a login is added.
   const [offer, setOffer] = useState(true);
   // New work runs as it when what it runs as now cannot run: no account yet, or one that is not signed in for agents.
@@ -110,7 +110,8 @@ export function AccountDialog({ account, programs, current, onClose }: { account
     if (Object.keys(missingIn(f, kinds)).length) return;
     setBusy(true);
     const body = bodyOf(f, kinds);
-    let r: { said?: string; account?: { id: string; sign_in_command: string | null } } | null, error: string | null;
+    type Check = { model: string; listed: boolean; offers: string[] } | null;
+    let r: { said?: string; account?: { id: string; sign_in_command: string | null }; model_check?: Check } | null, error: string | null;
     if (editing) {
       const before = bodyOf(start, kinds);
       const changed = Object.fromEntries(Object.entries(body).filter(([k, v]) => v !== before[k]));
@@ -129,16 +130,24 @@ export function AccountDialog({ account, programs, current, onClose }: { account
       keyNote = k.r ? "Its key is kept outside every sandbox." : `The account is saved, but its key was not kept: ${k.error}`;
     }
     setBusy(false);
-    if (editing) { onClose(); return; }
-    setDone({ id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote, offered: offer });
+    // The server was asked for its models: a model it does not list is said, and the account is kept as typed.
+    const check = r.model_check;
+    const modelNote = check && !check.listed ? modelNotListed(check.model, check.offers) : null;
+    if (editing && !modelNote) { onClose(); return; }
+    setDone({ id, command: r.account?.sign_in_command ?? null, said: r.said ?? "", keyNote, offered: offer, modelNote });
   };
 
   if (done) {
     return (
-      <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} title="Account added" submit="Done" onSubmit={onClose}
-        description={<>Saved as <span className="font-mono">{done.id}</span>. {done.offered
+      <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} title={editing ? "Account saved" : "Account added"} submit="Done" onSubmit={onClose}
+        description={editing ? <>Saved. Its tasks ask for the model it names from their next turn.</> : <>Saved as <span className="font-mono">{done.id}</span>. {done.offered
           ? <>New task offers it now; “Before you start” asks you again before an agent starts.</>
           : <>New task does not offer it until you switch on “Offered for new tasks” in its row.</>}</>}>
+        {done.modelNote && (
+          <p id="account-model-note" role="alert" className="flex gap-2 rounded-lg bg-wb-s-amber/10 px-3 py-2 text-sm text-foreground">
+            <CircleAlert className="mt-0.5 size-4 shrink-0 text-wb-s-amber" aria-hidden />{done.modelNote} Edit the account to change it.
+          </p>
+        )}
         {done.command && (
           <div className="grid gap-2">
             <p className="text-sm font-semibold">Now sign it in</p>

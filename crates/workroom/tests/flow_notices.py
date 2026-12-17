@@ -1,7 +1,7 @@
 """The flow check's `notices` part, in a Workroom of its own: `flow.py WORKROOM --only notices` runs it alone.
 What the parts share is in flowlib.py."""
 import time
-from flowlib import check, idle, new_repo, until, Workroom
+from flowlib import check, idle, new_repo, rested, step_yaml, until, workflow_yaml, Workroom
 
 
 def notices(base, others):
@@ -98,3 +98,47 @@ def notices(base, others):
     h.kill(); h.start()
     time.sleep(1)
     check(listed()["notices"] == [], "a restart tells nothing again")
+
+    # A workflow that ends in a final step of the done kind leaves the person's Finish to do, and every place says so.
+    h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("ship", "todo",
+        step_yaml("todo", "To do", "backlog"),
+        step_yaml("build", "Building", "active", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]},
+                  outcomes={"done": "approve", "ship": "finished"}),
+        step_yaml("approve", "Waiting for me", "waiting", on={"enter": ["wait_for_person"]},
+                  outcomes={"approve": "finished", "changes": "build"}),
+        step_yaml("finished", "Done", "done"))})
+    at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
+    in_state = lambda tid: [t for t in h.ok("GET", "/api/state")["tasks"] if t["id"] == tid][0]
+    # By the person's choice: the notice that said it waits for them says, once Done, that Finish is left.
+    chosen = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Fix the parser", "prompt": "writenow p.txt fixed\nsay OUTCOME: done", "workflow": "ship"})["id"]
+    h.ok("POST", f"/api/tasks/{chosen}/move", {"step": "build"})
+    h.wait(chosen, at("approve"))
+    told = wait_notice(lambda n: n["task_id"] == chosen and n["kind"] == "ready", "the item waits for the person's choice")
+    check(told["title"] == "Fix the parser is ready for you" and told["now"] is None and in_state(chosen)["ended_in"] is None,
+          "an item that waits in a step that is not final is ready for the person, nothing more", str(told))
+    h.ok("POST", f"/api/tasks/{chosen}/outcome", {"word": "approve"})
+    h.wait(chosen, at("finished"))
+    told = [n for n in listed()["notices"] if n["id"] == told["id"]][0]
+    check(told["now"] == "finish" and told["into"] == "main", "once its workflow ends in Done, the item's notice says Finish is left, and into which branch", str(told))
+    check(in_state(chosen)["ended_in"] == {"step": "finished", "name": "Done", "category": "done", "changed": True} and in_state(chosen)["state"] == "idle",
+          "the state says which final step the item's workflow ended in, while its work is not merged", str(in_state(chosen)))
+    check(h.finish(chosen)[0] == 200, "Finish merges it")
+    told = [n for n in listed()["notices"] if n["id"] == told["id"]][0]
+    check(told["now"] == "merged" and in_state(chosen)["ended_in"] is None, "once merged, the notice says so, and nothing is left to finish", str(told))
+    # By the workflow itself: the notice of the turn says it is done in its workflow, and what is left.
+    shipped = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Ship the parser", "prompt": "writenow q.txt shipped\nsay OUTCOME: ship", "workflow": "ship"})["id"]
+    h.ok("POST", f"/api/tasks/{shipped}/move", {"step": "build"})
+    h.wait(shipped, at("finished"))
+    done = wait_notice(lambda n: n["task_id"] == shipped and n["kind"] == "ready", "the item is done in its workflow")
+    check(done["title"] == "Ship the parser is done in its workflow" and done["body"] == "Finish it to merge its work into main." and done["now"] == "finish",
+          "an item its workflow brings to Done is told as done in its workflow, with Finish left to do", str(done))
+    h.ok("POST", f"/api/tasks/{shipped}/discard")
+    done = [n for n in listed()["notices"] if n["id"] == done["id"]][0]
+    check(done["now"] == "discarded", "a discarded item's notice says it was discarded", str(done))
+    # With nothing on its branch, there is nothing to finish, and the notice says that instead.
+    empty = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Look at the parser", "prompt": "say OUTCOME: ship", "workflow": "ship"})["id"]
+    h.ok("POST", f"/api/tasks/{empty}/move", {"step": "build"})
+    h.wait(empty, at("finished"))
+    told = wait_notice(lambda n: n["task_id"] == empty and n["kind"] == "ready", "the item with no change is done in its workflow")
+    check(told["title"] == "Look at the parser is done in its workflow" and told["body"] == "Its branch has no change to merge." and told["now"] is None
+          and in_state(empty)["ended_in"]["changed"] is False, "an item done in its workflow with no change on its branch has nothing to finish, and is told so", str(told))

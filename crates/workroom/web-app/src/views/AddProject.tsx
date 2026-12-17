@@ -38,9 +38,10 @@ type PickTab = "found" | "browse" | "clone" | "new";
 // The first tab's label is shortened to "Found" on a phone.
 const PICK_TABS: [PickTab, React.ReactNode][] = [["found", <>Found<span className="wide-only"> on this machine</span></>], ["browse", "Browse"], ["clone", "Clone"], ["new", "New folder"]];
 
-function Item({ main, sub, pills, onClick, disabled, title }: { main: string; sub?: string | null; pills: React.ReactNode; onClick: () => void; disabled?: boolean; title?: string | null }) {
+// `picked`: the folder being checked now, marked so the person sees which row they chose.
+function Item({ main, sub, pills, onClick, disabled, title, picked }: { main: string; sub?: string | null; pills: React.ReactNode; onClick: () => void; disabled?: boolean; title?: string | null; picked?: boolean }) {
   return (
-    <button className="ap-item" type="button" disabled={disabled} onClick={onClick} title={title ?? undefined}>
+    <button className="ap-item" type="button" disabled={disabled} onClick={onClick} title={title ?? undefined} aria-pressed={picked === undefined ? undefined : picked}>
       <span className="ap-main"><b>{main}</b>{sub ? <span className="mono dim ap-sub">{sub}</span> : null}</span>
       <span className="ap-pills">{pills}</span>
     </button>
@@ -52,7 +53,7 @@ const Field = ({ label, children, note }: { label: string; children: React.React
 
 // `open` counts the openings: each one starts from what was found, looked for afresh, so a project added meanwhile is
 // marked. Nothing is looked for before the first.
-export function Picker({ id, className, onPick, open }: { id: string; className: string; onPick: (path: string) => void; open: number }) {
+export function Picker({ id, className, onPick, open, picked }: { id: string; className: string; onPick: (path: string) => void; open: number; picked?: string }) {
   const [tab, setTab] = useState<PickTab>("found");
   const [home, setHome] = useState<string | null>(null);
   // Found on this machine.
@@ -135,7 +136,7 @@ export function Picker({ id, className, onPick, open }: { id: string; className:
         </div>
         <div className="dim small ap-status">{status}</div>
         <div className="ap-list" id={`${id}-found`}>
-          {rows.length ? rows.map((f) => <Item key={f.path} main={f.name} sub={f.path} disabled={!!f.project} title={f.origin ? `origin: ${f.origin}` : null} onClick={() => onPick(f.path)}
+          {rows.length ? rows.map((f) => <Item key={f.path} main={f.name} sub={f.path} disabled={!!f.project} title={f.origin ? `origin: ${f.origin}` : null} picked={picked === undefined ? undefined : picked === f.path} onClick={() => onPick(f.path)}
             pills={<>{f.branch ? <span className="pill"><Icon name="branch" />{f.branch}</span> : <span className="pill warn">no branch</span>}
               {f.project ? <span className="pill ok">added</span> : null}<span className="dim small">{lastWorked(f.last)}</span></>} />)
             : <div className="empty-note">{all.length ? "Nothing matches the filter." : "No git repositories here. Browse to a folder, clone one, or start a new folder."}</div>}

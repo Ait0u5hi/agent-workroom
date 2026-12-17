@@ -2,10 +2,11 @@
 // API, see a refusal in the server's own words, keep a key that no page then shows, add a budget, add and remove a
 // tool, and a phone's width with nothing pushed out sideways.
 //   node pages-accounts.mjs WORKROOM [PICTURE-FOLDER]
+import http from "node:http";
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-accounts");
-const { b, ok, get, post, answer, dialogText, noDialog, press } = w;
+const { b, ok, get, post, answer, choose, dialogText, noDialog, press } = w;
 // A button by the words on it, inside what `within` names (the open dialog by default).
 // The menu's Allow more turns, by its words.
 const ALLOW_ITEM = "[...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.trim() === 'Allow more turns')";
@@ -115,6 +116,29 @@ try {
   await b.until("!document.querySelector('#account-list li[data-account=work-plan]')", "the removed account to go");
   ok(!(await get("/api/accounts")).accounts.some((a) => a.id === "work-plan"), "an account removed through the page is gone from the API");
 
+  // A model the server does not list: said when the account is added, with the models the server offers, and on
+  // its row. The account is kept as typed.
+  const models = http.createServer((req, res) => {
+    res.writeHead(req.url === "/v1/models" ? 200 : 404, { "content-type": "application/json" });
+    res.end(JSON.stringify(req.url === "/v1/models" ? { object: "list", data: [{ id: "qwen3-coder" }] } : {}));
+  });
+  await new Promise((r) => models.listen(0, "127.0.0.1", r));
+  await b.click("#account-add");
+  await b.wait("#account-form");
+  await b.click("[data-way=server]");
+  await b.type("#account-form input[name=label]", "Qwen typo");
+  await b.type("#account-form input[name=base_url]", `http://127.0.0.1:${models.address().port}`);
+  await b.type("#account-form input[name=model]", "qwen-4");
+  await b.click("#account-form-save");
+  await b.until("!!document.querySelector('#account-model-note')", "the note on the model");
+  ok(/does not list qwen-4; it offers qwen3-coder/.test(await b.text("#account-model-note")) && /Account added/.test(await dialogText()),
+    "an account whose model its server does not list is added with a note naming the models the server offers", await dialogText());
+  await press("Done"); await noDialog();
+  await b.until("/Model not listed/.test(document.querySelector('#account-list li[data-account=qwen-typo]')?.innerText ?? '')", "the row to say the model is not listed");
+  ok(/it offers qwen3-coder/.test(await b.text("#account-list li[data-account=qwen-typo]")), "its row says the server does not list its model, and what it offers", await b.text("#account-list li[data-account=qwen-typo]"));
+  await post("/api/accounts/qwen-typo/remove");
+  models.close();
+
   // ---------------------------------------------------------------------------------------------- usage
   await w.open("usage");
   ok((await b.text("#view-usage")).startsWith("Usage and budgets"), "the Usage page opens with its title");
@@ -160,6 +184,23 @@ try {
   ok(bud && bud.scope === "org:default" && bud.measure === "turns" && bud.limit === 25 && bud.period === "day", "a budget added through the page is in GET /api/budgets", JSON.stringify(bud));
   await b.wait("#budget-list li[data-budget=default-day]");
   ok(/Within limit/.test(await b.text("#budget-list li[data-budget=default-day]")), "the budget is listed with its meter and state");
+  // An account on a model server of one's own reports no cost: choosing it moves the form off dollars, and dollars
+  // chosen again says why they cannot count it; the server refuses such a budget in the same words.
+  await b.click("#budget-add"); await b.wait("#budget-form");
+  await b.type("#budget-form input[name=id]", "llama-month");
+  await b.click("#budget-form button[aria-label=Account]");
+  await choose("Llama on this machine");
+  await b.until("document.querySelector('[data-name=measure][data-value=turns]')?.getAttribute('aria-checked') === 'true'", "the measure to move to turns");
+  ok(!(await b.evaluate("!!document.querySelector('#budget-cannot')")), "for a model-server account the form starts on turns, which always count");
+  await b.click("[data-name=measure][data-value=usd]");
+  await b.wait("#budget-cannot");
+  ok(/cannot be counted in dollars/.test(await b.text("#budget-cannot")) && /model server of your own/.test(await b.text("#budget-cannot")),
+    "choosing dollars for it says they cannot count it, and why", await b.text("#budget-cannot"));
+  await b.type("#budget-form input[name=limit]", "5");
+  await b.click("#budget-form-save");
+  await b.until("/could never count a turn/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the server's refusal");
+  ok(!(await get("/api/budgets")).budgets.some((x) => x.id === "llama-month"), "a dollar budget for it is refused and not saved");
+  await press("Cancel"); await noDialog();
   // Allow more turns on a budget of each item: an item must be chosen, and nothing is sent until it is.
   await budgetMenu("each-item");
   await b.until(`!!${ALLOW_ITEM}`, "Allow more turns in the menu");

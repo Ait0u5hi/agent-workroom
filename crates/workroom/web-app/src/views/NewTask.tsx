@@ -24,7 +24,7 @@ const MODEL_OPTIONS: Option[] = [["", "Agent's default", "Whatever the agent pro
 const editsRuleOf = (st: any, projectId: string) => st?.projects?.find((p: any) => String(p.id) === projectId)?.agent?.rules?.edits ?? st?.agent?.rules?.edits ?? "ask";
 // The agents a task on this project can run: what it runs when nobody chooses first (agent.default, else the project's
 // own), then the others agent.kinds adds. An agent's id is its kind's word or an account's id.
-function kindsOf(st: any, projectId: string): { word: string; name: string; default?: boolean; own?: boolean; server?: boolean }[] {
+function kindsOf(st: any, projectId: string): { word: string; name: string; default?: boolean; own?: boolean; server?: boolean; way?: string; model?: string | null }[] {
   if (projectId === CHAT && st?.chat_kinds?.length) return st.chat_kinds;
   const p = st?.projects?.find((x: any) => String(x.id) === projectId);
   if (p?.kinds?.length) return p.kinds;
@@ -32,17 +32,24 @@ function kindsOf(st: any, projectId: string): { word: string; name: string; defa
   return a ? [{ word: a.id ?? "", name: a.kind ?? "" }] : [];
 }
 // The agent menu: what runs when nobody chooses first, then the others, each said for what it is. A model server of
-// the person's own has no sign-in to speak of.
+// the person's own has no sign-in to speak of, nor has an API key.
+const WAY_WORDS: Record<string, string> = { server: ", on your model server, with no sign-in", key: ", with an API key you stored", signin: ", with its own sign-in and network list" };
 const kindOptionsFor = (st: any, projectId: string): Option[] => kindsOf(st, projectId).map((k, i): Option =>
   [k.word, k.name || k.word, i === 0 ? (k.own === false ? "New work runs this unless you choose another" : "What this project runs")
-    : `Instead, for this task only${k.server ? ", on your model server" : ", with its own sign-in and network list"}`]);
+    : `Instead, for this task only${WAY_WORDS[k.way ?? (k.server ? "server" : "signin")] ?? WAY_WORDS.signin}`]);
 // The models a new task can name: those its agent reported last, or Claude Code's usual ones before it has. The first
-// choice is the agent's default, named by the model it stands for when the agent said so ("Default (Opus 5.5)").
+// choice is the agent's default, named by the model it stands for when the agent said so ("Default (Opus 5.5)"). An
+// account that fixes its model (a model server, a key that names one) offers that one alone: another would change
+// nothing. A model listed twice is offered once.
 function modelOptionsFor(st: any, projectId: string, kind = ""): Option[] {
   const kinds = kindsOf(st, projectId);
   const k = kinds.find((x) => x.word === kind) ?? kinds[0];
   const report = st?.agent_reports?.[k?.word ?? ""];
-  const models = modelsOf(report);
+  if (k?.model) {
+    const said = (report?.models ?? []).find((m: any) => m.value === "default")?.description;
+    return [["", k.model, said || "The one model this account runs: no other can be chosen"]];
+  }
+  const models = modelsOf(report).filter((m: any, i: number, all: any[]) => all.findIndex((x: any) => x.value === m.value) === i);
   const claude = !k || k.word === "claude" || k.name === "Claude Code";
   const dflt = (report?.models ?? []).find((m: any) => m.value === "default");
   const first: Option = dflt ? ["", dflt.name ?? "Default", dflt.description || "What the agent uses when no model is named"]

@@ -186,9 +186,11 @@ context_tokens = 131072
 - No sign-in file is shown to it. Claude Code is started with `ANTHROPIC_BASE_URL`, a placeholder in
   `ANTHROPIC_AUTH_TOKEN` (`workroom-local-model-no-key`, which is no secret), and your model in `ANTHROPIC_MODEL`
   and in the names it maps its own model words to (`ANTHROPIC_DEFAULT_OPUS_MODEL`, `..._SONNET_MODEL`,
-  `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so whatever the Model menu says, the server is asked for the
-  one model: a model a task or its named agent chooses is not passed to Claude Code (`--model`) on such an account.
-  None of these is set for an account with a sign-in.
+  `..._HAIKU_MODEL`, and `ANTHROPIC_SMALL_FAST_MODEL`), so the server is asked for the one model: a model a task or
+  its named agent chooses is not passed to Claude Code (`--model`) on such an account. So the Model menus (New task's
+  and the reply box's) offer that one model alone, as the default, said as free on your own server, and not Claude
+  Code's own list with its prices; the same holds for a key account that names a model, billed to its key. None of
+  these is set for an account with a sign-in.
 - `context_tokens` says how many tokens your model takes, and is worth setting: Claude Code does not ask a server
   for that, and for a model it does not know it assumes a size of its own. Claude Code 2.1.346 assumed 1,000,000
   tokens for a model on a llama.cpp server that allowed 131,072, so it would send a long conversation whole, and
@@ -339,12 +341,17 @@ account either way. The list of accounts says `always_offered` for that one.
 |---|---|---|
 | Claude Code, with a sign-in | `claude auth status`, with the account's folder set | `signed_in`, `method`, `expires`. The program has no command that says how much of a plan is used |
 | Antigravity CLI | `agy usage --json`, from version 1.5.22 on; an older one is not asked | `quotas`: for each, its numbers (`used`, `limit`, `remaining`, or the same as a share), `resets`, and its short `name`. The account and everything else in the answer are dropped. The answer's shape was not seen from a real program yet: the reader goes by the names of its fields |
-| A local-model account | `GET /v1/models` on its server, from this machine, for at most 3 seconds | `server_answers`, and the `status` of the answer. An HTTPS server is not asked (this check speaks no TLS): only `connects`, whether its port takes a connection |
+| A local-model account | `GET /v1/models` on its server, from this machine, for at most 3 seconds | `server_answers`, and the `status` of the answer; from a list in an answer of 2xx, `models` (the names it lists, at most 50) and `model_listed` (whether the account's model is one of them). An HTTPS server is not asked (this check speaks no TLS): only `connects`, whether its port takes a connection |
 | An account with an API key | Nothing: no request says what is left of a key without spending from it | |
 | Copilot CLI, another ACP agent | Nothing: they have no such command | |
 
 No sign-in file or token is read for this, and Workroom does nothing with it by itself: a task stays on its account
 when a quota is used up.
+
+The same list is asked for when a local-model account is added, or its server or model is changed. A model the server
+does not list is said then, with the models it does list (`model_check` in the answer: `{"model", "listed": false,
+"offers"}`), and the row says "Model not listed". The account is saved as typed all the same: llama.cpp's server
+answers whatever model name it is asked for, and some servers load a model only when it is asked for.
 
 What your own turns used is another thing: Workroom keeps what each program reported for every turn (tokens, and a
 cost where the program names one), and you can set limits on it for an account, an organization, a workflow or
@@ -878,6 +885,14 @@ messages go one a turn, and Send now stops the turn first.
 
 In plan mode Workroom refuses every request to change a file (`Write`, `Edit` and an ACP `edit`, `delete` or `move`)
 before the rules and grants are read, whatever the agent's own mode. Commands follow the rules as in any mode.
+Claude Code writes its plan without asking, to `plans/NAME.md` in its own settings folder (the one file the wall lets
+its tools write there), and then asks with `ExitPlanMode` to start work on it. That request carries the plan (`plan`,
+the file's text, and `planFilePath`), and the page shows it as "wants to start work on this plan", drawn as Markdown,
+with Start work and Keep planning; Needs you shows its first lines and opens the task to read it. No rule or "always
+allow" answers it: like a question, it is the person's every time. A request without a plan says that no plan text
+was sent. Start work takes the task out of plan mode, to "asks before edits", as the program leaves its own plan mode:
+the rest of the turn's requests to change files go to the rules and grants, and the next turns start out of plan mode.
+Keep planning leaves the mode as it is.
 
 ## What is different from Claude Code
 
