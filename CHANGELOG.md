@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A workflow made from an example keeps the name you give it as written: "Ship #2" was saved as "Ship", and "Fix:
+  crash", "2025" or "true" were refused. A name with a line break is refused.
 - An item that came in by a webhook and waits to be let in can no longer be run with "Run this step again" (a move
   with `"again": true`): that ran its step on the request's text without Let it in. Its page did not offer the button,
   but the API took it.

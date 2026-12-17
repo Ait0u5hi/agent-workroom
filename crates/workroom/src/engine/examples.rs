@@ -60,6 +60,24 @@ fn agent_of(id: &str, text: &str) -> NamedAgent {
     NamedAgent::parse(id, text).expect("an example's named agent reads")
 }
 
+/// A name as one YAML scalar in double quotes, read back as exactly that text: `Ship #2`, `Fix: crash`, `2025`
+/// and `true` stay text. A name has no control characters (refused before this), so a backslash and `"` are all
+/// there is to escape.
+fn quoted(name: &str) -> String {
+    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+/// A workflow's name as a person gives it: one line of text.
+fn name_ok(name: &str) -> R<()> {
+    if name.chars().any(char::is_control) {
+        return Err(no(
+            400,
+            "a workflow's name is one line, with no control characters",
+        ));
+    }
+    Ok(())
+}
+
 /// The example's text with another id and name, for a second copy in one organization.
 fn renamed(text: &str, from: &Example, id: &str, name: &str) -> String {
     text.lines()
@@ -67,7 +85,7 @@ fn renamed(text: &str, from: &Example, id: &str, name: &str) -> String {
             if l == format!("id: {}", from.id) {
                 format!("id: {id}")
             } else if l == format!("name: {}", from.name) {
-                format!("name: {name}")
+                format!("name: {}", quoted(name))
             } else {
                 l.to_string()
             }
@@ -114,6 +132,7 @@ impl Engine {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .unwrap_or(e.name);
+        name_ok(name)?;
         if !workflows::word_ok(id) || id == workflows::BUILTIN {
             return Err(no(400, format!("{id:?} cannot be a workflow's id")));
         }
@@ -249,5 +268,34 @@ mod tests {
         let p = workflows::parse("build-and-review-2", &t).unwrap();
         assert_eq!(p.workflow.name, "Build and review 2");
         assert!(!t.contains(&format!("\nid: {}\n", e.id)));
+    }
+
+    #[test]
+    fn a_name_is_kept_as_written_whatever_yaml_would_make_of_it() {
+        let e = &EXAMPLES[0];
+        for name in [
+            "Ship #2",
+            "Fix: crash",
+            "2025",
+            "true",
+            "null",
+            "- a list",
+            "[x]",
+            "say \"hi\" \\ there",
+            "'single'",
+            "Ünïcödé — names",
+        ] {
+            let t = renamed(e.workflow, e, "copy", name);
+            let p = workflows::parse("copy", &t).unwrap_or_else(|w| panic!("{name:?}: {w:?}"));
+            assert_eq!(p.workflow.name, name, "{t}");
+        }
+    }
+
+    #[test]
+    fn a_name_with_a_new_line_is_refused() {
+        for name in ["Ship\nstart: other", "a\rb", "tab\there", "\u{1b}[31m"] {
+            assert_eq!(name_ok(name).unwrap_err().status, 400, "{name:?}");
+        }
+        assert!(name_ok("Ship #2: the fix").is_ok());
     }
 }
