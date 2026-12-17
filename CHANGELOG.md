@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An ACP agent's `execute` call that gives its command as a list of words is judged as the one program it runs.
+  Before, the words were joined with spaces and read as a shell line, so a `;` given as a word looked like the end of
+  a command: `["find", ".", ";", "ls", "-delete"]` went ahead as only reading, and `["find", ".", ";", "cargo",
+  "test", "-exec", "rm", "{}", "+"]` as covered by "cargo test", while what ran was `find` deleting files. Each word
+  is now quoted where the shell would read more into it, so the rules see `find . ';' ls -delete`, and ask.
 - "Always allow" by a command's words holds for what it was offered on. One command with a redirection this check
   reads through (`cargo test 2>&1`, `cargo test >/dev/null`, `make < in`) is now covered by the words it starts with;
   before, they were offered but the command asked again every time. Words are offered only when, allowed, they let

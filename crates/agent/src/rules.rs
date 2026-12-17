@@ -240,8 +240,11 @@ pub fn runs_command(tool: &str) -> bool {
     tool == "Bash" || tool == "acp:execute"
 }
 
-/// The command a request runs, when its tool runs one: Claude Code's `Bash` gives it as `command`, and an ACP agent's
-/// `execute` call as `command`, a string or a list of words.
+/// The command a request runs, when its tool runs one, as a shell line: Claude Code's `Bash` gives it as `command`,
+/// and an ACP agent's `execute` call as `command`, a string or a list of words. A list is one program and its words,
+/// run as they are: it becomes the line that runs exactly those words, each quoted where the shell would read more
+/// into it (`quote_word`). So a `;` or `|` given as a word of its own is a word, never the end of a command, and the
+/// rules judge the one program the list runs (`["find", ".", ";", "ls", "-delete"]` is `find . ';' ls -delete`).
 pub fn command_of(tool: &str, input: &serde_json::Value) -> Option<String> {
     if !runs_command(tool) {
         return None;
@@ -250,10 +253,32 @@ pub fn command_of(tool: &str, input: &serde_json::Value) -> Option<String> {
         serde_json::Value::String(s) => Some(s.clone()),
         serde_json::Value::Array(words) => words
             .iter()
-            .map(|w| w.as_str().map(str::to_string))
+            .enumerate()
+            .map(|(i, w)| w.as_str().map(|w| quote_word(w, i == 0)))
             .collect::<Option<Vec<_>>>()
             .map(|w| w.join(" ")),
         _ => None,
+    }
+}
+
+/// One word of a list as the shell would give it to the program unchanged: as it is when it is plain, else in single
+/// quotes, or in double quotes when it holds a single quote. A word that neither can hold as it is (both quotes, or a
+/// single quote with `$`, `` ` `` or `\`) is written with escapes, which no check here reads through: it asks. The
+/// first word, the program, is quoted when it holds `=`, as the shell would otherwise take it to set a variable.
+fn quote_word(word: &str, program: bool) -> String {
+    let plain = |c: char| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '-' | '_' | '.' | '/' | ':' | '@' | '%' | '+' | ',')
+            || (c == '=' && !program)
+    };
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_string()
+    } else if !word.contains('\'') {
+        format!("'{word}'")
+    } else if !word.contains(['"', '$', '`', '\\']) {
+        format!("\"{word}\"")
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
     }
 }
 
@@ -1051,6 +1076,92 @@ mod tests {
             command_of("acp:execute", &serde_json::json!({"command": 3})),
             None
         );
+    }
+
+    #[test]
+    fn a_command_given_as_words_is_one_program_whatever_its_words_say() {
+        let line = |words: &[&str]| {
+            command_of("acp:execute", &serde_json::json!({ "command": words })).unwrap()
+        };
+        let g = Grant {
+            tool: "acp:execute".into(),
+            prefix: "cargo test".into(),
+            project: false,
+        };
+        let r = Rules::default();
+        // A `;` given as a word is a word `find` gets: the list runs `find`, with `-exec rm` and `-delete`.
+        let exec = line(&["find", ".", ";", "cargo", "test", "-exec", "rm", "{}", "+"]);
+        assert_eq!(
+            decide("acp:execute", Some(&exec), std::slice::from_ref(&g), &r),
+            Decision::Ask,
+            "{exec:?}"
+        );
+        let delete = line(&["find", ".", ";", "ls", "-delete"]);
+        assert_eq!(decide("acp:execute", Some(&delete), &[], &r), Decision::Ask);
+        assert!(read_only_refuses("acp:execute", Some(&delete)).is_some());
+        for words in [&["sort", "in", "|", "-o", "out"][..], &["A=1", "ls"]] {
+            let l = line(words);
+            assert_eq!(
+                decide("acp:execute", Some(&l), &[], &r),
+                Decision::Ask,
+                "{l:?}"
+            );
+        }
+        // And `&&` given as a word is a file `cat` reads, as is `rm`: no second command runs.
+        assert_eq!(
+            line(&["cat", "a", "&&", "rm", "-rf", "x"]),
+            "cat a '&&' rm -rf x"
+        );
+        // What a list runs is what the shell reads from its line: each word as it was given, one command.
+        for words in [
+            &["cargo", "test", "-p", "x"][..],
+            &["find", ".", ";", "ls", "-delete"],
+            &["grep", "-rn", "fn main", "src"],
+            &[
+                "cargo", "run", "--", "{}", "*", "~", "#x", "a b", "", ">out", "a\nb",
+            ],
+            &[
+                "cargo",
+                "run",
+                "--",
+                "it's",
+                "say \"hi\"",
+                "$HOME",
+                "`id`",
+                "--x=1",
+            ],
+            &["A=1", "ls"],
+        ] {
+            let l = line(words);
+            let parts = crate::reading::parts(&l).unwrap_or_else(|| panic!("{l:?}"));
+            assert_eq!(parts.len(), 1, "{l:?}");
+            assert_eq!(parts[0].plain_words().as_deref(), Some(words), "{l:?}");
+        }
+        assert_eq!(line(&["cargo", "test", "-p", "x"]), "cargo test -p x");
+        assert_eq!(line(&["A=1", "ls"]), "'A=1' ls");
+        // Still allowed: a list that only reads, and one a grant's words cover.
+        assert_eq!(
+            decide(
+                "acp:execute",
+                Some(&line(&["grep", "-rn", "fn main", "src"])),
+                &[],
+                &r
+            ),
+            Decision::Allow(READS)
+        );
+        assert!(matches!(
+            decide(
+                "acp:execute",
+                Some(&line(&["cargo", "test", "--", "it's", "{}"])),
+                std::slice::from_ref(&g),
+                &r
+            ),
+            Decision::Allow(_)
+        ));
+        // A word no quote can hold as it is is written with an escape, which is not read through: it asks.
+        let odd = line(&["cat", "it's $HOME"]);
+        assert!(crate::reading::parts(&odd).is_none(), "{odd:?}");
+        assert_eq!(decide("acp:execute", Some(&odd), &[], &r), Decision::Ask);
     }
 
     #[test]
