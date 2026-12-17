@@ -16,7 +16,8 @@
 //!   its limit by what was reported refuses.
 //! - **A person lifts a stop, nobody else.** `POST /api/budgets/ID/allow {"turns": n}` lets `n` more turns
 //!   through in the period (`budget.allow`; each turn that uses one writes `budget.pass`), or the person raises
-//!   the limit. Workroom never raises one, and never moves work to another account because one is used up.
+//!   the limit. Workroom never raises one, and never moves work to another account because one is used up
+//!   (only an account's own usage limit can, and only with `agent.fallback`: `rest.rs`).
 //! - **A command of a workflow is not a turn**: `run_command` calls no model, so no budget counts it, not one in
 //!   `turns` either.
 //!

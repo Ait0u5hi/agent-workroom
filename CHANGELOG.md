@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `agent.fallback` lists accounts in order. An item whose account reaches its usage limit goes on at once with the
+  next account of the list that does not rest, in a new conversation in the same work, and the record and the item
+  say so. Off by default, when an item waits for its account's reset. This reverses "Workroom never moves work
+  between accounts" for that one case, which you set up.
 - A message to an item whose account rests after its usage limit waits in the item's line and goes by itself once
   the limit has reset, instead of being refused.
 - An account that reaches its usage limit rests until the limit resets, instead of failing turn after turn. The turn

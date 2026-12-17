@@ -107,9 +107,9 @@ that account's sign-in file, read-only, in the place where the default login's w
 login. What holds for the default sign-in holds for it: the wall and the rule that refuses a request naming the
 sign-in, taking it out before the prompt for a program without a wall. No tool folder (`agent.tools`) may hold or lie
 in any account's login folder, whichever account an agent runs as. An account whose sign-in file is not there runs
-with no sign-in, and the program says so; it is never given the default login in its stead. Workroom never moves a
-task from one account to another, for a limit that is used up or for any other reason, and spreads no work across
-accounts by itself. A task made for an account that is no longer in the settings, or no longer named in
+with no sign-in, and the program says so; it is never given the default login in its stead. Workroom moves a task
+from one account to another in one case only, the one you set up: an account of `agent.fallback` that reached its
+usage limit (below). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
 `agent.kinds`, does not start, and its check does not run. An account takes its kind's network list, and the
 project's tool folders, other folders and rules.
 
@@ -127,7 +127,13 @@ resets; paid overage does not count). The turn ends, and Workroom:
   once. Until then nothing that follows a turn runs for it (the check, the workflow's outcome, a message that waits).
   A turn started on the item meanwhile, on another account, takes over from it.
 
-It still never moves the item to another account.
+**Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
+An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that
+does not rest and that `agent.kinds` offers for its project, going round from its own. Its cut turn starts again at
+once, not at the reset. The move is in the record (`task.account_fallback`, from and to) and on the item, and the
+item stays on the new account afterwards. A conversation is kept by the account it was had with, so the other
+account starts a new one, in the same work copy and branch, and its agent is told it was moved and should look at
+what is there first. With no list, or no account free, the item waits for its own account's reset, as above.
 
 ### Local models
 

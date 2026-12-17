@@ -107,7 +107,7 @@ use agent::mcp::McpServer;
 use toml_edit::{value, Array, DocumentMut, InlineTable, Item, Table};
 
 /// Every setting: its key in the file, the environment variable that wins over it, and what it is.
-pub const KEYS: [(&str, &str, &str); 19] = [
+pub const KEYS: [(&str, &str, &str); 20] = [
     (
         "home",
         "WORKROOM_HOME",
@@ -162,6 +162,11 @@ pub const KEYS: [(&str, &str, &str); 19] = [
         "agent.extra_ro",
         "WORKROOM_AGENT_EXTRA_RO",
         "more read-only binds, SRC=DST,...",
+    ),
+    (
+        FALLBACK,
+        "WORKROOM_AGENT_FALLBACK",
+        "accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas (default none: an item waits for the reset)",
     ),
     (
         QUIET_MINUTES,
@@ -221,6 +226,10 @@ pub const CHOICES: [(&str, &[&str]); 8] = [
 /// project (`project`, the default), of its item's family only (`family`), or none (`off`). A message from one agent
 /// can start another's turn, so this is one of the settings that ask "Before you start" again.
 pub const MESSAGES_REACH: &str = "messages.reach";
+
+/// The accounts an item moves along, in order, when its account reaches its usage limit ([`Settings::fallback`],
+/// `engine::rest`). None by default: an item waits for its own account's reset.
+pub const FALLBACK: &str = "agent.fallback";
 
 /// How long a turn may go without a line from its agent program before it is ended ([`Settings::quiet_secs`]).
 pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
@@ -324,6 +333,38 @@ pub const ACCOUNT_KEYS: [&str; 9] = [
     "key_header",
     CONTEXT_TOKENS,
 ];
+
+/// The words of [`FALLBACK`]: each account's id or kind word, blanks around it dropped.
+fn fallback_words(v: &str) -> Vec<String> {
+    v.split(',')
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// A list of [`FALLBACK`] is two or more names of accounts, none twice. Whether each is an account of the file is
+/// looked at when an item moves: one that is not, or that `agent.kinds` does not offer, is passed over.
+fn fallback_ok(v: &str) -> Result<(), String> {
+    let words = fallback_words(v);
+    if words.len() < 2 {
+        return Err("name two accounts or more, in the order an item moves along them".into());
+    }
+    for (i, w) in words.iter().enumerate() {
+        let slug = w.len() <= 64
+            && w.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-');
+        if !slug {
+            return Err(format!(
+                "{w:?} is not the name of an account (lower-case letters, digits and dashes)"
+            ));
+        }
+        if words[..i].contains(w) {
+            return Err(format!("{w} is named twice"));
+        }
+    }
+    Ok(())
+}
 
 /// The account key that says how many tokens the model takes. In the file it is a number; one in quotes is read too.
 const CONTEXT_TOKENS: &str = "context_tokens";
@@ -1106,6 +1147,14 @@ impl Settings {
         self.get(INTAKE_SCHEDULES).is_some_and(|(v, _)| v == "on")
     }
 
+    /// The accounts of [`FALLBACK`], in order. A list the file check would refuse reads as none.
+    pub fn fallback(&self) -> Vec<String> {
+        match self.get(FALLBACK).map(|(v, _)| v) {
+            Some(v) if fallback_ok(&v).is_ok() => fallback_words(&v),
+            _ => Vec::new(),
+        }
+    }
+
     /// How many seconds a turn may go without a line from its agent program before it is ended, 0 for never
     /// ([`QUIET_MINUTES`]). A value the file check would refuse reads as the default.
     pub fn quiet_secs(&self) -> u64 {
@@ -1611,6 +1660,9 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
         p.parse::<u16>()
             .map_err(|_| format!("port is not a port number: {p}"))?;
     }
+    if let Some(f) = pick(FALLBACK).filter(|f| !f.is_empty()) {
+        fallback_ok(&f).map_err(|why| format!("{FALLBACK}: {why}"))?;
+    }
     if let Some(m) = pick(QUIET_MINUTES).filter(|m| !m.is_empty()) {
         m.parse::<u64>()
             .ok()
@@ -1935,6 +1987,8 @@ pub struct Agents {
     pub messages_reach: &'static str,
     /// `agent.quiet_minutes`, in seconds: how long a turn may go without a line from its agent; 0 for never.
     pub quiet_secs: u64,
+    /// The accounts an item moves along when its account reaches its usage limit ([`FALLBACK`]).
+    pub fallback: Vec<String>,
     /// The tools (MCP servers) of the settings file, which a named agent names by their ids.
     pub mcp: Vec<McpServer>,
     /// The settings say the agent's sign-in file is none (`agent.login_file`, or WORKROOM_AGENT_LOGIN_FILE): a
@@ -1980,6 +2034,7 @@ impl Agents {
             hooks_run: settings.hooks_run(),
             messages_reach: settings.messages_reach(),
             quiet_secs: settings.quiet_secs(),
+            fallback: settings.fallback(),
             orgs,
             every,
             projects,
@@ -4053,6 +4108,7 @@ mod tests {
             hooks_run: false,
             messages_reach: "project",
             quiet_secs: QUIET_MINUTES_DEFAULT * 60,
+            fallback: Vec::new(),
             mcp: vec![],
             sign_in_none: false,
         };
