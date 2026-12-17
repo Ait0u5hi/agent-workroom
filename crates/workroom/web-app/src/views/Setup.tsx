@@ -2,7 +2,7 @@
 // may reach, "Before you start", a first project and a first task. Each step uses what the rest of the page uses (the
 // same endpoints, the same settings file, the same record), so skipping it loses nothing.
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { Fragment, useEffect, useState, useSyncExternalStore } from "react";
 import { act, api } from "../lib/api";
 import { loadState, useAppState } from "../lib/appState";
 import { acceptConsent, getConsent, loadConsent, showConsent, useConsent } from "../lib/consent";
@@ -123,6 +123,11 @@ function Network({ v, setV }: StepProps) {
       {v.said && r.by !== "environment" ? <div className="banner info">Saved. Agents use it from their next turn. "Before you start", the next step, shows it.</div> : null}
     </div>
   );
+}
+
+// A path that wraps after its slashes, not in the middle of a folder's name: a break is offered after each "/".
+function pathBreaks(path: string) {
+  return path.split("/").map((part, i, all) => <Fragment key={i}>{part}{i < all.length - 1 ? <>/<wbr /></> : null}</Fragment>);
 }
 
 function ProjectStep({ n }: { n: number }) {
@@ -295,7 +300,7 @@ export function Setup() {
           </div>
         </div>
         <aside className="box su-file">
-          <div className="row"><b id="su-file-name" className="mono small">{v ? v.file ?? "no settings file" : ""}</b><span className="grow"></span><span className="dim small">live</span></div>
+          <div className="row"><b id="su-file-name" className="mono small">{v ? (v.file ? pathBreaks(v.file) : "no settings file") : ""}</b><span className="grow"></span><span className="dim small">live</span></div>
           <pre id="su-file" className="mono small">
             {fileRows.length ? fileRows.map((r: any) => <div key={r.key} className={marked(r.key) ? "mark" : undefined}>{`${r.key} = ${JSON.stringify(r.file_value)}`}</div>)
               : <div className="dim"># nothing set yet: every setting has its default</div>}

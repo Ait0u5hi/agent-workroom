@@ -714,7 +714,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .su-file { position:sticky; top:20px; }
 .su-file pre { margin:10px 0; line-height:1.6; }
 .su-file .row { flex-wrap:nowrap; align-items:flex-start; }
-.su-file .row b { flex:1; min-width:0; overflow-wrap:anywhere; }
+.su-file .row b { flex:1; min-width:0; overflow-wrap:break-word; }
 .su-file .mark { background:var(--wb-tint); color:var(--wb-highlight); border-radius:3px; }
 @media (max-width: 1100px) { .su-body { grid-template-columns:180px minmax(0, 1fr); } .su-file { grid-column:2; position:static; } }
 @media (max-width: 700px) { .su-body { grid-template-columns:minmax(0, 1fr); padding:16px; } .su-steps { display:none; } .su-file { grid-column:1; } .su-ideas { grid-template-columns:1fr; } }
