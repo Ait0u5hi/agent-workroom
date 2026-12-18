@@ -168,6 +168,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // when the check runs by itself: empty or `turn`, after each turn that moved the task's commit; `asked`, only
         // when the person asks for it
         ("projects", "check_when"),
+        // a command of the person's that Workroom runs in the project folder, outside the sandbox, after a task of the
+        // project is finished (merged); empty is none
+        ("projects", "after_finish"),
         // what the agent's conversation said it had cost so far, at the end of its last turn; empty is unknown
         ("sessions", "agent_cost"),
         // for a command tool: the words a command must start with for an "always allow" to cover it; empty is all

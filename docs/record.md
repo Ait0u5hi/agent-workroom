@@ -34,6 +34,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.track` | started tracking a folder with git | Workroom |
 | `project.base_update` | moved the project's {base} forward to {upstream} ({commits} commits) | Workroom |
 | `project.check_command` | set the check command to {command} | Workroom |
+| `project.after_finish` | set the command for after Finish to {command} | Workroom |
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |
 | `project.check_carry` | set what the check carries in to {carry} | Workroom |
 | `project.check_when` | set when the check runs to {when} | Workroom |
@@ -67,6 +68,8 @@ prints it as it is. Another document that names an action names one of these.
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |
+| `task.after_finish_start` | started the command for after Finish: {command} | Workroom |
+| `task.after_finish` | the command for after Finish ended: {result} | Workroom |
 | `task.push` | pushed {branch} to {remote} | Workroom |
 | `task.draft_pr` | opened a draft pull request of {branch} into {into} | Workroom |
 | `task.discard` | discarded | Workroom |

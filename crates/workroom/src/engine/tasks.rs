@@ -745,14 +745,30 @@ impl Engine {
             json!({"branch": branch, "into": base, "merge_commit": sha, "head": head,
                 "worktree_removed": tidied.worktree_removed, "branch_removed": tidied.branch_removed}),
         );
+        // Workroom's own source with no command for after Finish: the person is told how to run the new version.
+        let after = project["after_finish"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let own_source = if after.is_empty() {
+            std::env::current_exe()
+                .ok()
+                .and_then(|exe| {
+                    own_source_words(&exe, Path::new(project["path"].as_str().unwrap_or("")))
+                })
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         self.emit(
             task_id,
             0,
             "note",
-            json!({"text": format!("Merged {branch} into {base} in the project folder: {}.{}{}", &sha[..sha.len().min(10)], tidied.words(branch, base),
-                std::env::current_exe().ok().and_then(|exe| own_source_words(&exe, Path::new(project["path"].as_str().unwrap_or("")))).unwrap_or_default())}),
+            json!({"text": format!("Merged {branch} into {base} in the project folder: {}.{}{own_source}", &sha[..sha.len().min(10)], tidied.words(branch, base))}),
         );
         self.set_task(task_id, TaskState::Merged, "merged");
+        self.after_finish_start(&task, &project, &sha);
         recorded.map_err(|e| {
             no(
                 500,

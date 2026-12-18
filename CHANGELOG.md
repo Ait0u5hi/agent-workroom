@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- After Finish: a project's settings take one command of the person's own (a build and a restart, a deploy) that
+  Workroom runs in the project folder, outside the sandbox, once a task of that project is finished. Finish's confirm
+  names it before anything is merged; it is given `WORKROOM_TASK`, `WORKROOM_BRANCH`, `WORKROOM_BASE`,
+  `WORKROOM_MERGE_COMMIT` and `WORKROOM_PROJECT`; it runs outside Workroom's own process (a systemd user unit where
+  there is one), so a command that restarts Workroom is not cut off, and the Workroom running when it ends says how it
+  ended in the task's conversation. Ended after an hour. Empty for every project until set. The record has
+  `project.after_finish`, `task.after_finish_start` and `task.after_finish`.
 - A task that started on an old copy is brought up to date where it is, without stopping it or starting a new task:
   Update from main is offered while a turn runs too, waits for the turn to end and is made then, before a message
   written meanwhile goes (also after a restart of Workroom). Update main on the "behind" note does the same for a task

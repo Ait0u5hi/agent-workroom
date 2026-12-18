@@ -97,6 +97,16 @@ copy of your files. What it wrote comes back through one checked path, and you r
    workflow action or agent tool starts them, and an agent cannot reach the page. Each run is written to the record
    (`task.push`, `task.draft_pr`) with the commands, how they ended and the end of what they printed. Nothing asks a
    question (a sign-in that needs one fails), and a run is ended after 10 minutes.
+   A project may have a command for after Finish (`engine/after_finish.rs`), which only the person sets, in the
+   project's settings (`project.after_finish`): once a Finish has merged, Workroom runs it in the project folder, on
+   this machine, outside the sandbox, as the person, with Workroom's own environment and the task, branch, base, merge
+   commit and project in `WORKROOM_*` variables. Finish's confirm names it first; no workflow action or agent tool
+   starts it or sets it. It runs the merged work as it is (a Makefile the task changed runs as changed), which the
+   person read before pressing Finish. It runs outside Workroom's own processes (a `systemd-run --user` unit where the
+   user manager is there, else a process group of its own), writes what it prints and how it ended into a folder of
+   Workroom's data, and the Workroom running when it ends says it in the task's conversation and the record
+   (`task.after_finish_start`, `task.after_finish`), also when the command restarted Workroom itself. It is ended
+   after an hour. A test in `crates/workroom/tests/flow_after_finish.py` holds that it outlives a stop of Workroom.
    The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
    events a task's conversation is read from stay.
 

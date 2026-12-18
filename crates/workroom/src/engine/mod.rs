@@ -41,6 +41,7 @@ mod accounts;
 mod acp;
 mod actions;
 mod adding;
+mod after_finish;
 mod agents_page;
 mod asking;
 mod backups;
@@ -815,6 +816,7 @@ impl Engine {
         engine.flow_recover();
         engine.flow_recover_waiting();
         engine.rooms_after_restart();
+        engine.after_finish_resume();
         engine.drop_open_grants();
         engine.news_sync();
         engine.load_offers();
