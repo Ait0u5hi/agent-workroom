@@ -13,6 +13,19 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   settings, conversation), with its sandbox (`Update from main`, Finish, discard, a restart, the branch moved by hand),
   when its turn failed after all, after the minutes set unused, and past four kept at once. The record has
   `agent.kept_ready`, and `turn.end` says `kept_ready`.
+- A command for after Finish that did not end well has Run it again in the task's conversation: once the cause is
+  fixed, the project's command runs again on the merge of the task's last Finish, without finishing anything again.
+  Agents are now told that git reads the task's history read-only there (and not to commit, branch or push), and what
+  Finish does: it merges and runs the project's command for after Finish, and runs no check of its own.
+- Goals: what work across an organization's projects is for, one file each in its `goals/` folder (`name`, `about`,
+  `status` and notes; docs/goals.md). A task is put in a goal when it is made (`"goal"` in `POST /api/tasks`) or
+  later (`POST /api/tasks/N/goal`); an item a workflow made is in its maker's goal. Its agent is told the goal and its
+  notes as they were then. `GET /api/goals` lists every goal with how many of its tasks are open and finished. The new
+  `messages.reach` word `goal` lets an agent message the items of its goal in the organization's other projects too;
+  "Before you start" names it. The record has `goal.add`, `goal.change`, `goal.remove` and `task.goal`.
+- The page has a Goals page (Organization in the side column): each goal of the organization with what waits on you,
+  what runs, what is open and finished, in how many projects, and its open tasks; make, edit and remove goals there.
+  New task has a Goal menu with the active goals of the project's organization, and the Overview a Goals list.
 - Accounts and Agents say that GitHub Copilot CLI is signed in when `copilot login` kept its token in Copilot's own
   `config.json` (a machine with no keyring); before, the row said "Sign-in not known" whatever the file held. Only the
   file's shape is read: whether it names a signed-in account and whether a token entry for it is there. The token is
@@ -30,6 +43,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `make design` runs the kit's guard, which refuses a bare `crypto.randomUUID` or `navigator.clipboard`, a React root
   with no error boundary, and a kit file changed here. A page check (`pages-plain-http.mjs`) uses the page from such an
   address.
+- For contributors: the push hook no longer refuses an updated branch for commits the remote already has (a branch
+  brought up to date with `main`). It refuses a push that rewrites a branch, except an agent's own (`claude/`,
+  `workroom/`), and does not repeat the text check where the shared push check of gh-workflows has run it.
 - After Finish: a project's settings take one command of the person's own (a build and a restart, a deploy) that
   Workroom runs in the project folder, outside the sandbox, once a task of that project is finished. Finish's confirm
   names it before anything is merged; it is given `WORKROOM_TASK`, `WORKROOM_BRANCH`, `WORKROOM_BASE`,

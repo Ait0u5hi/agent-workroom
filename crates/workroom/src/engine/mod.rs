@@ -3,8 +3,9 @@
 //! A task belongs to a project (a git repository on this machine). Starting it makes a git worktree on a branch of
 //! its own and an author session. A session is one conversation of the agent program; each prompt is a turn, and
 //! each turn is one run of the program behind the session's fence (`workroom-fence`), resumed by the program's own
-//! conversation id. The agent works on a copy of the worktree that has no git metadata in it; when a turn ends
-//! the files come back through the fence's one way out and Workroom commits them on the task's branch. Every step is
+//! conversation id. The agent works on a copy of the worktree with no git metadata in it (git reads a view of the
+//! history kept outside it, read-only); when a turn ends the files come back through the fence's one way out and
+//! Workroom commits them on the task's branch. Every step is
 //! appended to the record. Nothing here reviews a change: a second agent that reads one is a step of a workflow the
 //! person wrote (`actions/`).
 
@@ -54,6 +55,7 @@ mod copilot_login;
 mod examples;
 mod gate;
 mod git_view;
+mod goals;
 mod health;
 mod intake;
 mod mcp;
@@ -112,8 +114,10 @@ const MAX_VIEW_EVENTS: usize = 3000;
 
 /// What the agent is told about where it runs, added to its own system prompt.
 const AUTHOR_NOTE: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the task's git \
-worktree with no git metadata in it: do not run git. When your turn ends Workroom brings your files back, commits them on \
-the task's branch and shows the person the diff. The network is closed except for your own model. Work only inside \
+worktree. Git there reads the project's history read-only (git status, diff and log work); do not commit, branch or \
+push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the person the \
+diff. Finishing is the person's step: Finish merges the task's branch into the project's base branch and then runs the \
+project's own command for after Finish, if it has one; Finish runs no check of its own. The network is closed except for your own model. Work only inside \
 the working folder. A person answers your permission requests and questions in Workroom's page; when you need a decision \
 from them, ask with the AskUserQuestion tool. Create and change files with your file tools (Edit, Write), not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
@@ -125,8 +129,10 @@ refused, and so is every command that does more than read. Read what you need, a
 /// The same for an agent spoken to over the Agent Client Protocol, which asks the person through its permission
 /// requests and has no question tool of Workroom's.
 const AUTHOR_NOTE_ACP: &str = "You are running inside Workroom, in a sandbox. Your working folder is a copy of the \
-task's git worktree with no git metadata in it: do not run git. When your turn ends Workroom brings your files back, \
-commits them on the task's branch and shows the person the diff. The network is closed except for your own model. Work \
+task's git worktree. Git there reads the project's history read-only (git status, diff and log work); do not commit, \
+branch or push: when your turn ends Workroom brings your files back, commits them on the task's branch and shows the \
+person the diff. Finishing is the person's step: Finish merges the task's branch into the project's base branch and \
+then runs the project's own command for after Finish, if it has one; Finish runs no check of its own. The network is closed except for your own model. Work \
 only inside the working folder. A person answers your permission requests in Workroom's page; when you need a decision \
 from them, say so in your reply and end your turn. Create and change files with your file editing tool, not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \

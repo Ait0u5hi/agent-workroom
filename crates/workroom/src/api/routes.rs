@@ -111,6 +111,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
         ("POST", ["api", "tasks", id, "merge"]) => engine.merge(id_of(id)?, body["head"].as_str()),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
+        // Run the project's command for after Finish again, on the merge of the task's last Finish.
+        ("POST", ["api", "tasks", id, "after-finish"]) => engine.after_finish_again(id_of(id)?),
         // Push branch and Open draft PR (`engine::publish`): what would run, then what the person read and pressed.
         ("GET", ["api", "tasks", id, "publish"]) => engine.publish_view(id_of(id)?),
         ("POST", ["api", "tasks", id, "publish"]) => engine.publish(id_of(id)?, &body),
@@ -150,6 +152,13 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "orgs", org, "agents", id, "remove"]) => {
             engine.remove_named_agent(org, id)
         }
+        // Goals: files of an organization that group work across its projects (`crate::goals`), and a task's goal.
+        ("GET", ["api", "goals"]) => engine.all_goals(),
+        ("GET", ["api", "orgs", org, "goals"]) => engine.goals_view(org),
+        ("POST", ["api", "orgs", org, "goals"]) => engine.add_goal(org, &body),
+        ("POST", ["api", "orgs", org, "goals", id]) => engine.change_goal(org, id, &body),
+        ("POST", ["api", "orgs", org, "goals", id, "remove"]) => engine.remove_goal(org, id),
+        ("POST", ["api", "tasks", id, "goal"]) => engine.set_task_goal(id_of(id)?, &body),
         // Workflows: files of an organization, a person's move of a task, and a project's board. The workflow a
         // project's new tasks get is a key of its settings.
         ("GET", ["api", "orgs", org, "workflows"]) => engine.workflows_view(org),

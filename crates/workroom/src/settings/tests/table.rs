@@ -114,7 +114,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             ("rules.other_tools", vec!["allow", "ask", "deny"]),
             (INTAKE_SCHEDULES, vec!["off", "on"]),
             (INTAKE_HOOKS_START, vec!["wait", "run"]),
-            (MESSAGES_REACH, vec!["project", "family", "off"]),
+            (MESSAGES_REACH, vec!["project", "goal", "family", "off"]),
         ]
     );
     // Hermes Agent is a kind agent.kind takes, but runs only as an account: the page does not offer it.
@@ -187,9 +187,9 @@ fn messages_reach_is_one_of_its_words_and_another_is_refused() {
     s.put(MESSAGES_REACH, Some("everyone"));
     assert_eq!(
         check_all(&s, Some(MESSAGES_REACH)).unwrap_err(),
-        "messages.reach is project, family or off, not \"everyone\""
+        "messages.reach is project, goal, family or off, not \"everyone\""
     );
-    for word in ["project", "family", "off", ""] {
+    for word in ["project", "goal", "family", "off", ""] {
         let mut s = t.settings();
         s.put(MESSAGES_REACH, Some(word));
         check_all(&s, Some(MESSAGES_REACH)).unwrap();
@@ -223,7 +223,7 @@ fn a_word_none_of_its_settings_refuses_only_its_own_save_and_reads_as_the_narrow
     assert_eq!(
         word_warnings(&s).as_deref(),
         Some(
-            "A setting holds a word it does not take: messages.reach is project, family or off, not \"none\", \
+            "A setting holds a word it does not take: messages.reach is project, goal, family or off, not \"none\", \
              so it reads as off."
         )
     );

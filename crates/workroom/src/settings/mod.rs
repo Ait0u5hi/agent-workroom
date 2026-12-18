@@ -456,7 +456,7 @@ impl Settings {
         setting(key).and_then(|s| s.word_of(v.as_deref()))
     }
 
-    /// Which agents an agent may message: `project`, `family` or `off` ([`MESSAGES_REACH`]). A word that is not one
+    /// Which agents an agent may message: `project`, `goal`, `family` or `off` ([`MESSAGES_REACH`]). A word that is not one
     /// of them is refused where the file is checked ([`check_all`]); one written into the file by hand reads as
     /// `off`, the narrowest.
     pub fn messages_reach(&self) -> &'static str {

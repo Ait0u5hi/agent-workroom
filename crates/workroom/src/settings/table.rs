@@ -273,6 +273,11 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 4] = [
                 "The agent of every other open item of the same project",
             ),
             (
+                "goal",
+                "Same project and goal",
+                "Those, and the agent of every open item of the same goal in your other projects",
+            ),
+            (
                 "family",
                 "Same family",
                 "Only the item that made this one, the items it made, and the items made beside it",
@@ -624,8 +629,8 @@ pub const SETTINGS: [Setting; 24] = [
     Setting::new(
         MESSAGES_REACH,
         "WORKROOM_MESSAGES_REACH",
-        Shape::Word(&["project", "family", "off"]),
-        "which other items' agents an agent may message: project (every item of its project), family (the items its item made, made it, or were made beside it) or off (default project)",
+        Shape::Word(&["project", "goal", "family", "off"]),
+        "which other items' agents an agent may message: project (every item of its project), goal (those, and every item of its goal in the organization's other projects), family (the items its item made, made it, or were made beside it) or off (default project)",
     )
     .default("project")
     .page(
