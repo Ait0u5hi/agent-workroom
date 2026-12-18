@@ -52,6 +52,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `/v1/models`) is kept a short while and asked again in the background, where every visit waited some 2 seconds for
   the programs. "Check again" on Accounts and Agents asks every program again now.
 
+- Prevented `drop_task_copies` from deleting a task's check copy while a check is running for that task (fixes
+  `os error 2` during `fence.hand_in` when a reopened finished task ends a no-change turn or is discarded/tidied
+  mid-check).
 - Removed the unused `shell/ErrorBoundary.tsx` (superseded by `@/components/workbench/error-boundary`), applied
   `composer::pin_models` in `probe.rs`'s legacy `agent_report` backfill, and split `engine/composer.rs` into
   `engine/composer/{mod,attachments,offers,queue}.rs` with no behaviour changes.

@@ -301,9 +301,7 @@ impl Engine {
             })?;
             for t in tasks {
                 let id = t["id"].as_i64().unwrap_or(0);
-                if !lock(&self.checking).contains_key(&id) {
-                    self.drop_check_copy(&format!("t{id}"));
-                }
+                self.drop_task_check_copy(id);
             }
             self.emit(0, 0, "state", json!({"project": project_id}));
         }
@@ -968,10 +966,20 @@ impl Engine {
 
     /// Remove the copies a task's work was run on, when the task ends: its check's (`tN`), and its workflow's
     /// commands' (`actions::command_copy`). Every way a task ends (merged, discarded, finished again with nothing
-    /// new) removes both.
+    /// new) calls this; a check copy whose check is running right now is left alone so `hand_in` never loses files
+    /// mid-copy.
     pub(super) fn drop_task_copies(&self, task_id: i64) {
-        self.drop_check_copy(&format!("t{task_id}"));
+        self.drop_task_check_copy(task_id);
         self.drop_check_copy(&super::actions::command_copy(task_id));
+    }
+
+    /// Remove a task's check copy unless a check is currently running for it. Holds `checking` across the check and
+    /// removal so a new check cannot start reading the copy while it is being emptied.
+    fn drop_task_check_copy(&self, task_id: i64) {
+        let checking = lock(&self.checking);
+        if !checking.contains_key(&task_id) {
+            self.drop_check_copy(&format!("t{task_id}"));
+        }
     }
 
     /// Remove a check copy and its index: when it is not to be used again, and when its task ends.

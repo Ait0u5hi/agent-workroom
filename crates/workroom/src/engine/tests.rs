@@ -314,3 +314,42 @@ fn the_agent_is_told_git_reads_and_what_finish_does_so_it_does_not_guess() {
         );
     }
 }
+
+#[test]
+fn drop_task_copies_keeps_copy_while_check_runs() {
+    let dir = testdir::TestDir::new("wr", "drop-copy-busy");
+    let home = dir.join("home");
+    let cfg_file = dir.join("settings.toml");
+    std::fs::write(&cfg_file, "[agent]\nprogram = \"/bin/true\"\n").unwrap();
+    let settings = crate::settings::Settings::load_from(Some(cfg_file)).unwrap();
+    let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
+    let eng = Engine::open(
+        home.clone(),
+        Config {
+            fence_bin: PathBuf::from("/bin/true"),
+            program_bin: PathBuf::from("/bin/true"),
+            agents,
+            flags: Vec::new(),
+            settings_at_start: Vec::new(),
+        },
+    )
+    .unwrap();
+    let copy = home.join("check-copies/t7");
+    let index = home.join("check-copies/t7.index");
+    let artifact = copy.join("target/debug/incremental/a.o");
+    std::fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+    std::fs::write(&artifact, "obj").unwrap();
+    std::fs::write(&index, "idx").unwrap();
+
+    // While a check is running for task 7, dropping task copies leaves its check copy intact.
+    lock(&eng.checking).insert(7, None);
+    eng.drop_task_copies(7);
+    assert!(artifact.is_file(), "running check copy must not be removed");
+    assert!(index.is_file(), "running check index must not be removed");
+
+    // Once the check finishes, dropping task copies removes both.
+    lock(&eng.checking).remove(&7);
+    eng.drop_task_copies(7);
+    assert!(!copy.exists(), "idle check copy should be removed");
+    assert!(!index.exists(), "idle check index should be removed");
+}
