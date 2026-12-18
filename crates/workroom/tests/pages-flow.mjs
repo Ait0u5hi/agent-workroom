@@ -103,21 +103,21 @@ try {
   await b.until("!!document.querySelector('#t-flow-finish')", "Finish in the bar", 15000).catch(() => {});
   ok((await b.text("#t-state")) === "done: finish to merge" && /Done in its workflow \(Finished\): finish it to merge its work into main\./.test(await b.text("#t-note")),
     "once its workflow ends with the work not merged, the head and the note say Finish is left, and into which branch", `${await b.text("#t-state")} | ${await b.text("#t-note")}`);
-  ok(/The workflow ended in Finished\. What is left is yours/.test(await b.text("#t-flow-why")) && /Finish: merge into main/.test(await b.text("#t-flow-finish")),
+  ok(/The workflow ended in Finished\. What is left is yours/.test(await b.text("#t-flow-why")) && /Finish: add to main/.test(await b.text("#t-flow-finish")),
     "the workflow bar says what is left, and offers Finish", await b.text("#t-flow"));
   await w.shot?.("flow-finish-left.png");
   await b.click("#t-flow-finish");
   await b.wait("[data-slot=alert-dialog-content]", 10000);
   const asked = await b.text("[data-slot=alert-dialog-content]");
   const branch = (await get(`/api/tasks/${work}`)).task.branch;
-  ok(asked.includes(`Merge ${branch} into main?`) && /1 commit, 1 file changed/.test(asked) && /merge commit on main/.test(asked),
+  ok(asked.includes("Add this task's work to main?") && asked.includes(`(${branch} at `) && /1 file changed\. In git words: 1 commit, a merge/.test(asked) && /merge commit on main/.test(asked),
     "Finish asks first, naming the branch, the base branch, and how many commits and files it brings", asked);
   await w.shot?.("flow-finish-confirm.png");
   await answer("Not yet");
   await sleep(500);
   ok((await get(`/api/tasks/${work}`)).task.state === "idle", "Not yet merges nothing");
   await b.click("#t-flow-finish");
-  await answer("Merge into main");
+  await answer("Add to main");
   await waitFor(async () => (await get(`/api/tasks/${work}`)).task.state === "merged", "the merge");
   await b.until("/finished/.test(document.querySelector('#t-state')?.innerText ?? '')", "the head to say finished", 10000).catch(() => {});
   ok((await b.text("#t-state")) === "finished" && !(await b.evaluate("!!document.querySelector('#t-flow-finish')")), "once merged, it is finished and nothing is left to finish", await b.text("#t-state"));

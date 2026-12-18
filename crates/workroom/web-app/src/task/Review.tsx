@@ -104,7 +104,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
       </div> : <div className="box finish-bar">
         <div className="fb-text">
           {cut && show.merge ? <div id="fin-cut" className="warn-text">{CUT_FINISH}</div> : null}
-          <div>Finishing takes <b>the commit you read</b>, not whatever the branch is at later.</div>
+          <div>Finishing takes <b>the version you read</b> (its commit), not whatever comes after it.</div>
           <div id="fin-what" className="small dim">
             <div><b>{words.update}</b>{`: brings what changed in ${project.base_branch} since this task started into the task's work copy. Your project folder is not changed.`}</div>
             <div><b>Finish</b>{`: puts the task's work into ${project.base_branch} in your project folder (a git merge), and the task is done.`}</div>

@@ -336,7 +336,7 @@ try {
   ok(await b.evaluate("!document.querySelector('#fin-merge').hidden && !document.querySelector('#act-merge').hidden && ['act-review', 'act-anyway', 'fin-anyway', 'fin-sendback', 'act-sendback', 'sendback-note', 'rv-verdict', 'review-body'].every((id) => !document.getElementById(id))")
     && !/review|second agent|send back/i.test(await b.text(".rv-review")) && !/Ask for review|Send back/.test(await b.text("#task")),
     "work that rests can be finished at once: there is one Finish, and no button, field or word of a review by a second agent", await b.text(".rv-review"));
-  await b.click("#act-merge"); await confirmWith("Merge into main"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
+  await b.click("#act-merge"); await confirmWith("Add to main"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
   ok(!fs.existsSync(`${repo}/a.txt`), "a merge is refused when the change moved on after the person looked at it");
 
   // The base branch moves on in the project folder too: Review & finish says where a finish puts the work now.
@@ -359,13 +359,13 @@ try {
   // Finish asks first, in the page's own confirm, naming what it merges; Not yet merges nothing.
   await b.click("#fin-merge"); await b.wait("[data-slot=alert-dialog-content]", 10000);
   const asked = await b.text("[data-slot=alert-dialog-content]");
-  ok(/^Merge \S+ into main\?/.test(asked) && /at [0-9a-f]{7} goes into main in the project folder: \d+ commits?, 2 files changed, with a merge commit on main/.test(asked)
+  ok(/^Add this task's work to main\?/.test(asked) && /\(\S+ at [0-9a-f]{7}\) goes into main in the project folder: 2 files changed\. In git words: \d+ commits?, a merge of the branch with a merge commit on main/.test(asked)
     && await b.evaluate("document.querySelector('#fin-merge').textContent.endsWith(document.querySelector('[data-slot=alert-dialog-content]').innerText.match(/at ([0-9a-f]{7})/)[1])"),
     "Finish asks first, naming the branch, the commit read, the base branch, and how many commits and files", asked);
   await shot("finish-confirm.png");
   await confirmWith("Not yet");
   ok(!fs.existsSync(`${repo}/later.txt`), "Not yet merges nothing");
-  await b.click("#fin-merge"); await confirmWith("Merge into main"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
+  await b.click("#fin-merge"); await confirmWith("Add to main"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
   ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`) && fs.existsSync(`${repo}/other.txt`), "looked at again, it is merged, onto the base branch as it is now");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");
@@ -817,7 +817,7 @@ try {
   };
   await b.until("!document.querySelector('#act-discard').hidden", "Discard to be offered", 10000);
   await b.click("#act-discard"); await b.wait(DLG, 5000);
-  ok(/Discard this task\?/.test(await b.text(DLG)) && /branch stays in the project/.test(await b.text(DLG)) && /Keep it/.test(await b.text(DLG)),
+  ok(/Discard this task\?/.test(await b.text(DLG)) && /work copy is removed\. Its work stays in the project, on the task's branch/.test(await b.text(DLG)) && /Keep it/.test(await b.text(DLG)),
     "Discard asks first in the page's own dialog, says what is removed and what stays, and offers to keep it", await b.text(DLG));
   await shot("discard-confirm.png");
   await answer("Keep it");

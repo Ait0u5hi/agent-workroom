@@ -10,7 +10,7 @@ import { later, reread } from "../lib/soon";
 import { go } from "../lib/route";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { cutWords, failWords, finishWords, flowOf, local, stageOf, turnCut } from "../lib/words";
+import { cutWords, failWords, finishLabel, finishWords, flowOf, local, stageOf, turnCut } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
 import { actionWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
@@ -136,7 +136,7 @@ function FinishCard({ t, st, head, open }: { t: Task; st: any; head: (tag: strin
     <div className="need" data-task={t.id} data-finish-left>{dialog}{head("finish it", "ok")}<h3 className="text-balance">{t.title}</h3>
       <div className="what">{finishWords(t, base)}</div>
       <div className="row">
-        <button className="primary need-finish" type="button" onClick={() => void finish(t.id, base)}>{`Finish: merge into ${base}`}</button>
+        <button className="primary need-finish" type="button" onClick={() => void finish(t.id, base)}>{finishLabel(base)}</button>
         {open("Review", "changes")}
       </div>
     </div>
