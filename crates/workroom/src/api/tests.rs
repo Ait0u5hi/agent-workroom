@@ -455,6 +455,14 @@ fn a_browser_that_has_not_signed_in_may_send_only_a_small_body() {
     );
 }
 
+#[test]
+fn max_body_fits_all_allowed_attachments() {
+    const {
+        assert!(MAX_BODY >= crate::engine::MAX_ATTACHMENTS_B64 + 128 * 1024);
+        assert!(MAX_BODY_SIGNED_OUT == 16 * 1024);
+    }
+}
+
 /// The large body is this user's own request's alone, by the same rule that lets it in without a password
 /// ([`own`]): not this user's program passing on another's (a proxy), nor one addressed to another name.
 #[test]

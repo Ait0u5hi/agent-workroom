@@ -267,7 +267,7 @@ function ScheduleSwitch({ s }: { s: Schedules }) {
     );
   }
   return (
-    <div id="schedules-state" data-on="false" className="mx-5 mb-4 grid gap-3 rounded-xl bg-wb-s-amber/10 p-4 text-sm">
+    <div id="schedules-state" data-on="false" className="mx-5 mb-4 grid grid-cols-1 gap-3 rounded-xl bg-wb-s-amber/10 p-4 text-sm">
       <div className="flex items-start gap-3">
         <AlarmClock className="mt-0.5 size-4 shrink-0 text-wb-s-amber" />
         <div className="grid gap-1">
@@ -283,7 +283,7 @@ function ScheduleSwitch({ s }: { s: Schedules }) {
           <SettingsIcon className="size-4" /> Open Settings
         </Button>
         <span className="text-xs text-muted-foreground">or in a terminal:</span>
-        <CopyText text={`workroom config set ${s.setting} on`} className="min-w-0 max-w-full flex-1 sm:max-w-sm" />
+        <CopyText text={`workroom config set ${s.setting} on`} className="min-w-0 max-w-full flex-1 @min-[36rem]/main:max-w-sm" />
       </div>
     </div>
   );
@@ -296,7 +296,7 @@ function ScheduleRow({ s, on, now, showOrg, orgName, project, onRun, onOpen, can
   const live = s.fires && s.next_ts !== null;
   const [pick, setPick] = useState("");
   return (
-    <li data-schedule={schedKey(s)} className="grid gap-3 px-5 py-4 md:grid-cols-[minmax(0,1fr)_14rem_auto] md:items-start md:gap-5">
+    <li data-schedule={schedKey(s)} className="grid grid-cols-1 gap-3 px-5 py-4 @min-[46rem]/main:grid-cols-[minmax(0,1fr)_14rem_auto] @min-[46rem]/main:items-start @min-[46rem]/main:gap-5">
       <div className="flex min-w-0 items-start gap-3">
         <span className={cn("grid size-10 shrink-0 place-items-center rounded-xl", live ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground")}><Clock className="size-4" /></span>
         <div className="min-w-0 grid gap-1">
@@ -348,7 +348,7 @@ function ScheduleRow({ s, on, now, showOrg, orgName, project, onRun, onOpen, can
           </>
         ) : <span className="text-sm text-muted-foreground">No time: see what is wrong.</span>}
       </div>
-      <div className="flex flex-wrap gap-2 md:justify-end">
+      <div className="flex flex-wrap gap-2 @min-[46rem]/main:justify-end">
         <Button variant="outline" data-fire={schedKey(s)} className="wb-press h-10 rounded-full px-4" onClick={onRun}><Play className="size-4" /> Run now</Button>
         <Button variant="ghost" className="h-10 rounded-full px-4" onClick={onOpen}><WorkflowIcon className="size-4" /> Open workflow</Button>
       </div>
@@ -442,7 +442,7 @@ function HookRow({ h, now, project, orgName, onEdit, onKey, onRemove }: {
           { label: "Remove", icon: Trash2, run: onRemove, danger: true, id: `hook-remove-${h.id}` },
         ]} />
       </div>
-      <div className="grid gap-3 md:pl-[3.25rem]">
+      <div className="grid gap-3 @min-[46rem]/main:pl-[3.25rem]">
         <div className="grid gap-1">
           <span className="text-xs font-medium text-muted-foreground">Address to post to</span>
           <CopyText text={address} what="address" className="max-w-2xl" />
@@ -480,17 +480,17 @@ function HowToSend() {
         How to send a request
       </button>
       {open && (
-        <div id="hooks-how-body" className="grid gap-3 px-5 pb-5 text-sm text-muted-foreground md:pl-11">
+        <div id="hooks-how-body" className="grid gap-3 px-5 pb-5 text-sm text-muted-foreground @min-[46rem]/main:pl-11">
           <p>
             A sender posts its body, as it is, to the hook’s address, signed the way of the Standard Webhooks spec: a sender
             or library that speaks it needs only the address and the key. Each request carries three headers:
           </p>
-          <dl className="grid gap-2 sm:grid-cols-[11rem_minmax(0,1fr)]">
-            <dt className="font-mono text-xs text-foreground sm:pt-0.5">webhook-id</dt>
+          <dl className="grid gap-2 @min-[36rem]/main:grid-cols-[11rem_minmax(0,1fr)]">
+            <dt className="font-mono text-xs text-foreground @min-[36rem]/main:pt-0.5">webhook-id</dt>
             <dd>An id of the sender’s choosing, the same when it sends the same thing again: a second request with it makes nothing more.</dd>
-            <dt className="font-mono text-xs text-foreground sm:pt-0.5">webhook-timestamp</dt>
+            <dt className="font-mono text-xs text-foreground @min-[36rem]/main:pt-0.5">webhook-timestamp</dt>
             <dd>When it was sent, in seconds since 1970.</dd>
-            <dt className="font-mono text-xs text-foreground sm:pt-0.5">webhook-signature</dt>
+            <dt className="font-mono text-xs text-foreground @min-[36rem]/main:pt-0.5">webhook-signature</dt>
             <dd><span className="font-mono text-xs">v1,</span> and the base64 of an HMAC-SHA256 of the id, the time and the body, joined by dots, under the key’s bytes (what follows <span className="font-mono text-xs">whsec_</span>, read as base64).</dd>
           </dl>
           <p>

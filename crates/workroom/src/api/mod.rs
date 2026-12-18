@@ -43,7 +43,9 @@ use secure::*;
 
 pub const DEFAULT_PORT: u16 = 7480;
 const MAX_HEAD: usize = 64 * 1024;
-const MAX_BODY: usize = 2 * 1024 * 1024;
+/// The most a signed-in or local request may carry: enough for MAX_ATTACHMENTS (6) base64 images or documents plus
+/// JSON overhead. Unsigned requests stay capped at [`MAX_BODY_SIGNED_OUT`].
+const MAX_BODY: usize = 12 * 1024 * 1024;
 /// The most a request may carry from a browser that has not signed in, or come from this user: a password or a setup
 /// code, and nothing larger. A body is read before the request is answered, so without this anyone who reaches the
 /// port could have the server hold [`MAX_BODY`] for each of their connections.

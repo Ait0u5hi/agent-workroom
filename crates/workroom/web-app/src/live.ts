@@ -17,13 +17,16 @@ type LiveHandlers = {
   gap?: () => Promise<unknown>;
 };
 
-const RETRY_MS = 1500;
+const RETRY_MIN_MS = 1500;
+const RETRY_MAX_MS = 30_000;
 
 class Live {
   private last = 0;
   private source: EventSource | null = null;
   private listeners = new Set<LiveHandlers>();
   private started = false;
+  private retries = 0;
+  private hadError = false;
   status: LiveStatus = "connecting";
 
   /** Listen to every event, and to the connection going up and down. Returns the way to stop listening. */
@@ -57,7 +60,13 @@ class Live {
   private open() {
     const es = new EventSource(`/api/events?after=${this.last}`);
     this.source = es;
-    es.onopen = () => this.setStatus("live");
+    es.onopen = () => {
+      const recovered = this.hadError;
+      this.retries = 0;
+      this.hadError = false;
+      this.setStatus("live");
+      if (recovered) void this.catchUp();
+    };
     es.onmessage = (m) => {
       let e: LiveEvent;
       try { e = JSON.parse(m.data); } catch { return; } // not ours
@@ -74,11 +83,11 @@ class Live {
       es.close();
       if (this.source !== es) return;
       this.source = null;
+      this.hadError = true;
       this.setStatus("offline");
-      setTimeout(async () => {
-        await Promise.all([...this.listeners].map((h) => h.gap?.().catch(() => {})));
-        this.open();
-      }, RETRY_MS);
+      const base = Math.min(RETRY_MAX_MS, RETRY_MIN_MS * 2 ** Math.min(this.retries++, 5));
+      const delay = Math.round(base * (0.8 + Math.random() * 0.4));
+      setTimeout(() => this.open(), delay);
     };
   }
 }

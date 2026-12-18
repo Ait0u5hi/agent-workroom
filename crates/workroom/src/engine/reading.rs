@@ -9,16 +9,38 @@ impl Engine {
     pub fn state(&self) -> R<Value> {
         let agents = self.agents();
         let agent = &agents.every;
-        let (mut projects, mut tasks, pending, sessions, last, waiting, checks, granted) = self.db(|c| {
+        let (
+            mut projects,
+            mut tasks,
+            pending,
+            sessions,
+            last,
+            waiting,
+            checks,
+            granted,
+            state_events,
+            act_events,
+            ended_rows,
+            held_rows,
+            resumes_rows,
+        ) = self.db(|c| {
             Ok((
                 db::rows(c, "SELECT * FROM projects ORDER BY id", [])?,
-                db::rows(c, "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC", [])?,
+                db::rows(
+                    c,
+                    "SELECT * FROM tasks WHERE state != 'discarded' ORDER BY id DESC",
+                    [],
+                )?,
                 db::rows(
                     c,
                     "SELECT task_id, COUNT(*) AS n FROM permissions WHERE state = 'pending' GROUP BY task_id",
                     [],
                 )?,
-                db::rows(c, "SELECT task_id, cost_usd, no_cost FROM sessions ORDER BY id", [])?,
+                db::rows(
+                    c,
+                    "SELECT task_id, cost_usd, no_cost FROM sessions ORDER BY id",
+                    [],
+                )?,
                 db::one(c, "SELECT COALESCE(MAX(id), 0) AS id FROM events", [])?,
                 db::rows(
                     c,
@@ -32,43 +54,77 @@ impl Engine {
                     [],
                 )?,
                 db::rows(c, "SELECT * FROM project_rules ORDER BY id", [])?,
+                db::rows(
+                    c,
+                    "SELECT task_id, ts FROM events \
+                     WHERE id IN (SELECT MAX(id) FROM events WHERE kind = 'state' GROUP BY task_id)",
+                    [],
+                )?,
+                db::rows(
+                    c,
+                    "SELECT task_id, ts, kind, data FROM events \
+                     WHERE id IN (SELECT MAX(id) FROM events WHERE kind IN ('tool', 'say', 'ask') GROUP BY task_id)",
+                    [],
+                )?,
+                db::rows(
+                    c,
+                    "SELECT s.task_id, t.state, t.outcome, t.ended_ts FROM turns t JOIN sessions s ON s.id = t.session_id \
+                     WHERE t.id IN (SELECT MAX(t2.id) FROM turns t2 JOIN sessions s2 ON s2.id = t2.session_id \
+                     WHERE s2.role = 'author' GROUP BY s2.task_id) AND t.state != 'running'",
+                    [],
+                )?,
+                db::rows(
+                    c,
+                    "SELECT m.id, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
+                     t.title AS to_title, f.title AS from_title FROM messages m JOIN tasks t ON t.id = m.to_task \
+                     LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
+                    [],
+                )?,
+                db::rows(
+                    c,
+                    "SELECT task_id, MAX(at) AS at FROM resume_after_limit GROUP BY task_id",
+                    [],
+                )?,
             ))
         })?;
-        // For the Overview: when each task came to its state, and the last thing its agent did, cut short. One look back
-        // along each task's events, newest first, so a long task costs no more than a short one.
-        let ids: Vec<i64> = tasks
-            .iter()
-            .map(|t| t["id"].as_i64().unwrap_or(0))
+        // For the Overview: when each task came to its state, and the last thing its agent did, cut short. Fetched in
+        // the same DB snapshot above instead of separate queries per task.
+        let state_ts_by_task: HashMap<i64, Value> = state_events
+            .into_iter()
+            .map(|r| (r["task_id"].as_i64().unwrap_or(0), r["ts"].clone()))
             .collect();
-        let lately = self.db(|c| {
-            ids.iter()
-                .map(|id| {
-                    let since = db::one(
-                        c,
-                        "SELECT ts FROM events WHERE task_id = ?1 AND kind = 'state' ORDER BY id DESC LIMIT 1",
-                        params![id],
-                    )?;
-                    let act = db::one(
-                        c,
-                        "SELECT ts, kind, data FROM events WHERE task_id = ?1 AND kind IN ('tool', 'say', 'ask') \
-                         ORDER BY id DESC LIMIT 1",
-                        params![id],
-                    )?;
-                    Ok((since, act))
-                })
-                .collect::<Result<Vec<_>, String>>()
-        })?;
-        let ended = self.last_author_turns()?;
-        for (task, (since, act)) in tasks.iter_mut().zip(lately) {
-            task["last_turn"] = ended
-                .get(&task["id"].as_i64().unwrap_or(0))
+        let act_by_task: HashMap<i64, Value> = act_events
+            .into_iter()
+            .map(|a| {
+                let id = a["task_id"].as_i64().unwrap_or(0);
+                let data = a["data"]
+                    .as_str()
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok());
+                (
+                    id,
+                    json!({"ts": a["ts"], "kind": a["kind"], "data": clip_value(&data.unwrap_or(Value::Null), 200)}),
+                )
+            })
+            .collect();
+        let ended: HashMap<i64, Value> = ended_rows
+            .into_iter()
+            .map(|r| {
+                let id = r["task_id"].as_i64().unwrap_or(0);
+                let outcome = clip_ends(r["outcome"].as_str().unwrap_or(""), 600);
+                (
+                    id,
+                    json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"]}),
+                )
+            })
+            .collect();
+        for task in tasks.iter_mut() {
+            let tid = task["id"].as_i64().unwrap_or(0);
+            task["last_turn"] = ended.get(&tid).cloned().unwrap_or(Value::Null);
+            task["state_ts"] = state_ts_by_task
+                .get(&tid)
                 .cloned()
-                .unwrap_or(Value::Null);
-            task["state_ts"] = since.map_or(task["created_ts"].clone(), |s| s["ts"].clone());
-            task["activity"] = act.map_or(Value::Null, |a| {
-                let data = a["data"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok());
-                json!({"ts": a["ts"], "kind": a["kind"], "data": clip_value(&data.unwrap_or(Value::Null), 200)})
-            });
+                .unwrap_or_else(|| task["created_ts"].clone());
+            task["activity"] = act_by_task.get(&tid).cloned().unwrap_or(Value::Null);
         }
         // Every request and question that waits on the person, oldest first, with one line on what it is about, and
         // the words offered for "always allow" under its task's rules.
@@ -98,16 +154,7 @@ impl Engine {
             .collect();
         // Messages between agents that are held for the person (`messages/`), oldest first: Needs you lists them, and
         // each task counts its own.
-        let held: Vec<Value> = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT m.id, m.from_task, m.from_name, m.to_task, m.text, m.needs_reply, m.why, m.created_ts, \
-                     t.title AS to_title, f.title AS from_title FROM messages m JOIN tasks t ON t.id = m.to_task \
-                     LEFT JOIN tasks f ON f.id = m.from_task WHERE m.state = 'held' AND t.state != 'discarded' ORDER BY m.id",
-                    [],
-                )
-            })?
+        let held: Vec<Value> = held_rows
             .into_iter()
             .map(|mut m| {
                 m["text"] = json!(clip(m["text"].as_str().unwrap_or(""), 600));
@@ -155,36 +202,51 @@ impl Engine {
             });
         }
         // Items whose last turn its account's usage limit cut: Workroom starts it again by itself at this time.
-        let resumes = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT task_id, MAX(at) AS at FROM resume_after_limit GROUP BY task_id",
-                    [],
+        let resumes_by_task: HashMap<i64, Value> = resumes_rows
+            .into_iter()
+            .map(|r| (r["task_id"].as_i64().unwrap_or(0), r["at"].clone()))
+            .collect();
+        let pending_by_task: HashMap<i64, i64> = pending
+            .into_iter()
+            .map(|p| {
+                (
+                    p["task_id"].as_i64().unwrap_or(0),
+                    p["n"].as_i64().unwrap_or(0),
                 )
             })
-            .unwrap_or_default();
+            .collect();
+        let mut sessions_by_task: HashMap<i64, Vec<Value>> = HashMap::new();
+        for s in sessions {
+            sessions_by_task
+                .entry(s["task_id"].as_i64().unwrap_or(0))
+                .or_default()
+                .push(s);
+        }
+        let mut held_by_task: HashMap<i64, usize> = HashMap::new();
+        for m in &held {
+            *held_by_task
+                .entry(m["to_task"].as_i64().unwrap_or(0))
+                .or_default() += 1;
+        }
+        let checks_by_task: HashMap<i64, Value> = checks
+            .into_iter()
+            .map(|c| (c["task_id"].as_i64().unwrap_or(0), c))
+            .collect();
         let mut versions = HashMap::new();
         for task in tasks.iter_mut() {
-            let id = task["id"].clone();
+            let tid = task["id"].as_i64().unwrap_or(0);
             // The final step of its own workflow it has come to, its work not merged yet: Finish is left to do.
             task["ended_in"] = self.ended_in_flow(task, &mut versions);
-            task["resumes_at"] = resumes
-                .iter()
-                .find(|r| r["task_id"] == id)
-                .map_or(Value::Null, |r| r["at"].clone());
-            let n = pending
-                .iter()
-                .find(|p| p["task_id"] == id)
-                .map_or(0, |p| p["n"].as_i64().unwrap_or(0));
-            let mine: Vec<&Value> = sessions.iter().filter(|s| s["task_id"] == id).collect();
+            task["resumes_at"] = resumes_by_task.get(&tid).cloned().unwrap_or(Value::Null);
+            let n = pending_by_task.get(&tid).copied().unwrap_or(0);
+            let mine = sessions_by_task.get(&tid).map(Vec::as_slice).unwrap_or(&[]);
             let cost: f64 = mine
                 .iter()
                 .map(|s| s["cost_usd"].as_f64().unwrap_or(0.0))
                 .sum();
             actions::show_own_agent(task);
             task["pending"] = json!(n);
-            task["messages_held"] = json!(held.iter().filter(|m| m["to_task"] == id).count());
+            task["messages_held"] = json!(held_by_task.get(&tid).copied().unwrap_or(0));
             task["chat"] = json!(chats_id.as_ref() == Some(&task["project_id"]));
             // What its turns reported, added up. Where none reported a cost and one said why not, the total is
             // unknown (null) with that reason: a turn on a model server of the person's own has no cost to show.
@@ -198,12 +260,13 @@ impl Engine {
             };
             task["no_cost"] = json!(no_cost.unwrap_or(""));
             // The task's latest check, and whether it ran on the commit the task is at.
-            task["check"] = checks
-                .iter()
-                .find(|c| c["task_id"] == id)
-                .map_or(Value::Null, |c| {
-                    json!({"state": c["state"], "current": c["head"] != "" && c["head"] == task["head_sha"]})
-                });
+            task["check"] = checks_by_task.get(&tid).map_or(Value::Null, |c| {
+                json!({"state": c["state"], "current": c["head"] != "" && c["head"] == task["head_sha"]})
+            });
+            // `/api/state` carries the per-agent report map at top level; omit the raw blob from each task row.
+            if let Some(o) = task.as_object_mut() {
+                o.remove("agent_report");
+            }
         }
         Ok(json!({
             "product": "Workroom",
@@ -261,37 +324,27 @@ impl Engine {
             .collect()
     }
 
-    /// How the last turn of each task's author ended: `state` (`done`, `failed`, `stopped`) and `outcome`, the words
-    /// that say why. A failed turn leaves the task waiting on the person, as a finished one does, but with nothing new to
-    /// finish: the page tells the two apart by this. A turn still running is left out.
-    pub(super) fn last_author_turns(&self) -> R<HashMap<i64, Value>> {
-        let rows = self.db(|c| {
-            db::rows(
+    pub(super) fn last_author_turn(&self, task_id: i64) -> R<Value> {
+        let row = self.db(|c| {
+            db::one(
                 c,
-                "SELECT s.task_id, t.state, t.outcome, t.ended_ts FROM turns t JOIN sessions s ON s.id = t.session_id \
-                 WHERE t.id IN (SELECT MAX(t2.id) FROM turns t2 JOIN sessions s2 ON s2.id = t2.session_id \
-                 WHERE s2.role = 'author' GROUP BY s2.task_id) AND t.state != 'running'",
-                [],
+                "SELECT t.state, t.outcome, t.ended_ts FROM turns t JOIN sessions s ON s.id = t.session_id \
+                 WHERE s.task_id = ?1 AND s.role = 'author' AND t.state != 'running' \
+                 ORDER BY t.id DESC LIMIT 1",
+                params![task_id],
             )
         })?;
-        Ok(rows
-            .into_iter()
-            .map(|r| {
-                let id = r["task_id"].as_i64().unwrap_or(0);
-                let outcome = clip_ends(r["outcome"].as_str().unwrap_or(""), 600);
-                (
-                    id,
-                    json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"]}),
-                )
-            })
-            .collect())
+        Ok(row.map_or(Value::Null, |r| {
+            let outcome = clip_ends(r["outcome"].as_str().unwrap_or(""), 600);
+            json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"]})
+        }))
     }
 
     pub fn task_view(&self, task_id: i64) -> R<Value> {
         // The task, its turns and the messages that wait in it are read in one go, as they are written (a waiting
         // message leaves the line as its turn begins and the task works): a view never shows a turn running in a task
         // read a moment before as idle, with the message it sends gone from the line.
-        let (task, sessions, turns, mut perms, events, queued) = self.db(|c| {
+        let (task, sessions, turns, mut perms, events, queued, resumes_row, attached_row, last_turn_row) = self.db(|c| {
             Ok((
                 db::one(c, "SELECT * FROM tasks WHERE id = ?1", params![task_id])?,
                 db::rows(c, "SELECT * FROM sessions WHERE task_id = ?1 ORDER BY id", params![task_id])?,
@@ -314,27 +367,37 @@ impl Engine {
                     params![task_id],
                 )?,
                 composer::queued_in(c, task_id)?,
+                db::one(
+                    c,
+                    "SELECT MAX(at) AS at FROM resume_after_limit WHERE task_id = ?1",
+                    params![task_id],
+                )?,
+                db::one(
+                    c,
+                    "SELECT extra FROM task_attachments WHERE task_id = ?1",
+                    params![task_id],
+                )?,
+                db::one(
+                    c,
+                    "SELECT t.state, t.outcome, t.ended_ts FROM turns t JOIN sessions s ON s.id = t.session_id \
+                     WHERE s.task_id = ?1 AND s.role = 'author' AND t.state != 'running' \
+                     ORDER BY t.id DESC LIMIT 1",
+                    params![task_id],
+                )?,
             ))
         })?;
         let mut task = task.ok_or_else(|| not_found("task", task_id))?;
         // A turn its account's usage limit cut starts again by itself at this time; the page says so, not "failed".
-        task["resumes_at"] = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT MAX(at) AS at FROM resume_after_limit WHERE task_id = ?1",
-                    params![task_id],
-                )
-            })
-            .ok()
-            .and_then(|r| r.first().map(|r| r["at"].clone()))
-            .unwrap_or(Value::Null);
+        task["resumes_at"] = resumes_row.map_or(Value::Null, |r| r["at"].clone());
         // What the person attached to the task's own prompt, by name and size.
-        task["prompt_attachments"] = self.task_attached(task_id).shown();
-        task["last_turn"] = self
-            .last_author_turns()?
-            .remove(&task_id)
-            .unwrap_or(Value::Null);
+        task["prompt_attachments"] = attached_row
+            .map(|row| composer::Extra::stored_in(&row))
+            .unwrap_or_default()
+            .shown();
+        task["last_turn"] = last_turn_row.map_or(Value::Null, |r| {
+            let outcome = clip_ends(r["outcome"].as_str().unwrap_or(""), 600);
+            json!({"state": r["state"], "outcome": outcome, "ended_ts": r["ended_ts"]})
+        });
         let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
         // The words offered for "always allow" are those that would cover the command, with what the task allows.
         let allowed = if perms.is_empty() {

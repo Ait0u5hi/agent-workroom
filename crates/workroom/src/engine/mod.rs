@@ -87,11 +87,17 @@ mod tidy;
 mod turn;
 mod update_waits;
 mod usage;
+mod warm;
 mod workflows;
 use proxy::Proxy;
 
 /// The longest line taken from the agent. A longer one ends the turn.
 const MAX_LINE: usize = 16 << 20;
+/// How much of an agent's reply or result text is kept in its conversation event.
+pub(super) const MAX_SAY_BYTES: usize = 100_000;
+/// Worst-case base64 payload for one message's attachments (excluding JSON framing).
+#[cfg(test)]
+pub(crate) const MAX_ATTACHMENTS_B64: usize = composer::MAX_ATTACHMENTS * composer::MAX_IMAGE_B64;
 /// How much patch text the page is given.
 const MAX_PATCH: usize = 400_000;
 /// Words by which the agent program says its sign-in did not work. A fenced agent cannot renew its sign-in
@@ -123,7 +129,7 @@ project's own command for after Finish, if it has one; Finish runs no check of i
 the working folder. A person answers your permission requests and questions in Workroom's page; when you need a decision \
 from them, ask with the AskUserQuestion tool. Create and change files with your file tools (Edit, Write), not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
-rule for edits applies to it, while every shell command waits for their answer.";
+rule for edits applies to it, while shell commands follow their rule for commands.";
 /// Added to either note in a turn that may only read the work (a step with `access: read`).
 const READER_NOTE: &str = "\n\nThis turn only reads. Your working folder is read-only in it: you cannot change, add or \
 remove a file there, nothing you write anywhere is brought back, and nothing is committed. Requests to change files are \
@@ -138,7 +144,7 @@ then runs the project's own command for after Finish, if it has one; Finish runs
 only inside the working folder. A person answers your permission requests in Workroom's page; when you need a decision \
 from them, say so in your reply and end your turn. Create and change files with your file editing tool, not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
-rule for edits applies to it, while every shell command waits for their answer.";
+rule for edits applies to it, while shell commands follow their rule for commands.";
 
 /// Why a request was not carried out, with the HTTP status that fits.
 #[derive(Debug)]
@@ -569,6 +575,14 @@ pub struct Live {
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
     /// since is made anew before the next turn.
     handed_from: Mutex<String>,
+    /// The program kept ready after the last turn, held still (`warm.rs`); none when programs are not kept.
+    warm: Mutex<Option<warm::Kept>>,
+    /// The turn whose program may be kept after its answer: its answer asks for that ([`Live::park`]) instead of
+    /// closing the program's input. 0: none.
+    may_park: AtomicI64,
+    /// The last turn whose answer asked for its program to be kept. A late ask of an earlier turn's, in the same
+    /// program kept since, is lower than the turn that runs and ends nothing.
+    park: AtomicI64,
 }
 
 #[derive(Clone)]
@@ -617,6 +631,38 @@ struct TurnCtx {
     principal: Option<String>,
 }
 
+#[cfg(test)]
+impl TurnCtx {
+    /// A turn's context with nothing in it, for tests of what reads one.
+    fn for_tests() -> TurnCtx {
+        TurnCtx {
+            rules: agent::rules::Rules::default(),
+            sid: 1,
+            task_id: 1,
+            turn_id: 1,
+            turn_no: 1,
+            role: "author".into(),
+            prompt: String::new(),
+            resume: String::new(),
+            cost_before: 0.0,
+            kind: AgentKind::Claude,
+            own_server: false,
+            server_url: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            mode: "ask".into(),
+            read_only: false,
+            head: String::new(),
+            worktree: PathBuf::new(),
+            extra: composer::Extra::default(),
+            allowed: Vec::new(),
+            switch_told: String::new(),
+            by: "person".into(),
+            principal: None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct TurnEnd {
     outcome: Option<Outcome>,
@@ -637,14 +683,28 @@ struct TurnEnd {
     acp: acp::AcpTurn,
     /// The program said its account's usage limit refused it (`rest.rs`).
     limit: Option<rest::Limit>,
+    /// The program was kept ready after its answer, held still (`warm.rs`), instead of being ended.
+    parked: bool,
 }
 
+/// Shared state and locks for the running Workroom server.
+///
+/// Lock ordering (audited: no cycles; never acquire an outer lock while holding an inner one):
+/// - `starting` is the outermost lifecycle gate (turn start, merge, update, reopen, discard,
+///   restart). It may acquire any lock below; none below may acquire `starting`.
+/// - `hub`, `offers`, and `awaiting` may call `self.db(...)` while held (`emit`, `keep_offer`,
+///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
+/// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
+/// - `seeding`, `firing`, `flowing`, and `checking` are independent operation gates.
+/// - `db`, `record`, `live`, `retried`, `consent_word`, `agents`, `commands`, `intake`,
+///   `backup_next`, and `tidied` are leaf locks.
+/// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 pub struct Engine {
     pub home: PathBuf,
     pub cfg: Config,
     db: Mutex<Connection>,
     record: Mutex<(Record, Store)>,
-    hub: Mutex<Vec<SyncSender<String>>>,
+    hub: Mutex<Vec<SyncSender<(i64, String)>>>,
     live: Mutex<HashMap<i64, Arc<Live>>>,
     starting: Mutex<()>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
@@ -923,7 +983,7 @@ impl Engine {
         let line = json!({"id": id, "ts": ts, "task_id": task_id, "session_id": session_id, "kind": kind, "data": data})
             .to_string();
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
-        hub.retain(|tx| tx.try_send(line.clone()).is_ok());
+        hub.retain(|tx| tx.try_send((id, line.clone())).is_ok());
         drop(hub);
         // An ask answered or cancelled, an item that moved on: what the bell told of it is settled, and read.
         if task_id != 0 && matches!(kind, "state" | "answer") {
@@ -932,7 +992,7 @@ impl Engine {
         id
     }
 
-    pub fn subscribe(&self) -> Receiver<String> {
+    pub fn subscribe(&self) -> Receiver<(i64, String)> {
         let (tx, rx) = sync_channel(20_000);
         lock(&self.hub).push(tx);
         rx

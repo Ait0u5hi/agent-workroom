@@ -81,3 +81,14 @@ def attachments(base, others):
     check(status == 400 and "larger than 1 MB" in said.get("error", "") and status2 == 400
           and len(h.ok("GET", "/api/state")["tasks"]) == count,
           "a file larger than 1 MB, or more than six files, is refused, and no task is made", f"{status} {said} {status2}")
+
+    # Two ~900 KB PDFs exceed the old 2 MB HTTP body cap once base64-encoded, and now succeed.
+    chunk = b64(b"\0" * (900 * 1024))
+    multi_status, multi_task = h.call("POST", "/api/tasks", {
+        "project_id": project["id"], "title": "Two large PDFs", "prompt": "read both",
+        "attachments": [
+            {"name": "one.pdf", "type": "application/pdf", "data": chunk},
+            {"name": "two.pdf", "type": "application/pdf", "data": chunk},
+        ]})
+    check(multi_status == 200 and len(h.task(multi_task["id"])["task"].get("prompt_attachments") or []) == 2,
+          "two 900 KB attachments (>2 MB JSON body) are accepted", f"{multi_status} {str(multi_task)[:200]}")

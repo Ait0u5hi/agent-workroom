@@ -301,7 +301,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 4] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 27] = [
+pub const SETTINGS: [Setting; 28] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -537,6 +537,25 @@ pub const SETTINGS: [Setting; 27] = [
         "How many minutes an agent's turn may go without a word from its program before Workroom ends it. Time it waits for your answer does not count. 0: never.",
     )
     .empty_is_default(),
+    // Off by default: between turns nothing of an agent runs, which is what a person expects who never asked. An
+    // hour at most: a held program keeps its memory.
+    Setting::new(
+        WARM_MINUTES,
+        "WORKROOM_AGENT_WARM_MINUTES",
+        Shape::Count {
+            most: 60,
+            unit: "minutes",
+            zero: "off",
+        },
+        "how many minutes an agent's program is kept ready after its turn, held still in its sandbox, so that the next message in the same task goes on in it instead of starting it again; it is ended sooner when the task's settings, account, model or base change, or the task is finished (default 0: off)",
+    )
+    .default("0")
+    .page(
+        "agent",
+        "Keep agents ready between turns for",
+        "Minutes an agent's program is kept after its turn, held still in its sandbox (nothing in it runs), so that your next message in the task is answered without starting it again. It ends sooner when the task's settings, account, model or base change, or the task is finished. 0: off, every turn starts the program afresh.",
+    )
+    .empty_is_default(),
     // A week by default; a year of days at most.
     Setting::new(
         BACKUP_KEEP,
@@ -718,7 +737,7 @@ pub const PROJECT_KEYS: [&str; 10] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 17] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 18] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

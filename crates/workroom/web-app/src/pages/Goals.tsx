@@ -198,7 +198,7 @@ export default function GoalsPage() {
             action={<Button className="wb-press h-9 rounded-full" onClick={add}><Plus />New goal</Button>} />
         </div>
       ) : (
-        <div id="goal-list" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div id="goal-list" className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {sorted.map((g, i) => (
             <GoalCard key={g.id} g={g} org={org} st={st} delay={Math.min(i, 6) * 40}
               onEdit={() => setDraft({ id: g.id, name: g.name, about: g.about, status: g.status, notes: g.notes })}

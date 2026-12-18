@@ -118,7 +118,7 @@ function KindsControl({ items, options, own, label, fid, busy, save }: { items: 
 function savedWhen(r: any): string {
   if (r.at_start) return "";
   if (typeof r.used === "string") return r.used ? `, ${r.used}` : "";
-  if (r.key.startsWith("rules.")) return ", used now";
+  if (r.key.startsWith("rules.")) return ", stricter now, looser next turn";
   return ", used from the next turn";
 }
 
