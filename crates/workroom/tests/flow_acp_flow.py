@@ -18,7 +18,7 @@ def acp_flow(base, others):
     token.write_text("not a real sign-in\n")
     rel = ".gemini/antigravity-cli/antigravity-oauth-token"
     home, repo = base / "h-acp", new_repo(base / "repo-acp")
-    env = {"WORKROOM_AGENT_KIND": "antigravity", "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": f"acp --sign-in {rel}",
+    env = {"WORKROOM_AGENT_KIND": "antigravity", "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": f"acp --sign-in {rel} --empty-mcp-config",
            "WORKROOM_AGENT_LOGIN_FILE": str(token), "WORKROOM_AGENT_EGRESS": "", "WORKROOM_CONFIG": str(base / "acp-settings" / "config.toml")}
     h = Workroom(home, env).start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})
@@ -92,8 +92,16 @@ def acp_flow(base, others):
         v = h.wait(t, idle)
         check((wt / "third.txt").exists() and any(e["kind"] == "answer" and e["data"]["by"] == "rule" and e["data"]["tool"] == "acp:edit" for e in v["events"]),
               "an edit allowed for the rest of the task is not asked about again")
-        check(not planted.exists() and any("settings file the agent had written" in n for n in (e["data"].get("text", "") for e in v["events"] if e["kind"] == "note")),
-              "a settings file the agent wrote for itself in its home folder is removed before the next turn")
+        notes = [e["data"] for e in v["events"] if e["kind"] == "note"]
+        check(not planted.exists() and any("settings file the agent had written" in n.get("text", "") and "settings.json" in n.get("text", "") and n.get("error")
+                                           for n in notes),
+              "a settings file the agent wrote for itself in its home folder is removed before the next turn, with a warning", str(notes)[-600:])
+        # Antigravity writes an empty mcp_config.json each time it starts (the stand-in does with --empty-mcp-config):
+        # it is removed before every turn and written to the record, with no warning, since it allows nothing.
+        removed = [r for r in record_of(h, t, "session.settings_removed") if r.get("file") == ".gemini/config/mcp_config.json"]
+        check(len(removed) >= 2 and all(r.get("empty") is True for r in removed) and not any("mcp_config.json" in n.get("text", "") for n in notes),
+              "an empty settings file the agent leaves at each start is removed before each turn and recorded, with no warning in the conversation",
+              f"{removed} {[n.get('text') for n in notes if 'settings file' in n.get('text', '')]}")
         # A review the person set up as a step of a workflow of their own: what an ACP agent reports there is read
         # as any agent's is.
         h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("acp-review", "todo",

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The empty `.gemini/config/mcp_config.json` Antigravity writes each time it starts is still removed before every
+  turn and written to the record (`session.settings_removed`, now with `empty`), but no longer shows a red note in the
+  conversation each turn (#235). A settings file with anything in it still does.
 - An ACP agent's turn (Antigravity, Copilot) now refreshes what the agent offers to tasks that have not run: the New
   task form and their reply boxes get its models, thinking levels and commands, and lose the "Authentication required"
   left from the ask at start. An update of one part (only its commands) no longer empties the others.
