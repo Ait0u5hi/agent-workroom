@@ -105,6 +105,8 @@ try {
   await b.until("!!document.querySelector('#t-flow-finish')", "Finish in the bar", 15000).catch(() => {});
   ok((await b.text("#t-state")) === "done: finish to merge" && /Done in its workflow \(Finished\): finish it to merge its work into main\./.test(await b.text("#t-note")),
     "once its workflow ends with the work not merged, the head and the note say Finish is left, and into which branch", `${await b.text("#t-state")} | ${await b.text("#t-note")}`);
+  // The bar's note can come a moment after Finish, once the workflow has let go of the item.
+  await b.until("/What is left is yours/.test(document.querySelector('#t-flow-why')?.innerText ?? '')", "the bar's note on what is left", 15000).catch(() => {});
   ok(/The workflow ended in Finished\. What is left is yours/.test(await b.text("#t-flow-why")) && /Finish: merge into main/.test(await b.text("#t-flow-finish")),
     "the workflow bar says what is left, and offers Finish", await b.text("#t-flow"));
   await w.shot?.("flow-finish-left.png");
