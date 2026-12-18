@@ -328,7 +328,8 @@ impl Engine {
                             "sign_in_command": row.sign_in_command,
                             // Whether a task can run as it now: it is the agent of the settings, or agent.kinds names it.
                             "offered": row.offered,
-                            // The agent every project runs: offered always, so it has no switch.
+                            // The default login (the one of `agent.kind`): offered always, so it has no switch. New
+                            // work runs as it only when `agent.default` names no other account.
                             "always_offered": row.always,
                             // What new work runs as when nobody chooses (`agent.default`).
                             "new_work_default": new_work,

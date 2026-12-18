@@ -121,7 +121,9 @@ an API key (billed to that key's account). When new work runs as one of those ac
 first, as what a task, quick chat or item that names no other runs as, with the one place it reaches; the program's own
 sign-in and network list are then said as what a task gets when it is chosen for it. That changes the words, not what an
 agent can reach, so picking another account that is already offered does not ask again: what was accepted still holds,
-and the page says so.
+and the page says so. The picture above the text draws the same: its door goes to the places new work reaches (a model
+server of your own: that server alone), and each other account a task can run is named under it with its own places.
+The picture is drawn from what the details already say, so it is not part of the hash of the text.
 
 How it is kept:
 

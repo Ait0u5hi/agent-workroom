@@ -28,7 +28,7 @@ export type Account = {
   key_header: string | null; context_tokens: number | null; key: Key | null; usage: AccountUsage; sign_in_method: string | null;
   expires: string | null; sign_in_unknown_why: string | null; sign_in_command: string | null; offered: boolean;
   always_offered: boolean;
-  /** What new work runs as when nobody chooses (agent.default, else the agent every project runs). */
+  /** What new work runs as when nobody chooses (agent.default, else the default login). */
   new_work_default?: boolean;
   /** Agents get no sign-in of it (agent.login_file is none), whatever its program says of this machine. */
   sign_in_hidden?: boolean;
@@ -95,8 +95,9 @@ export function programOption(kind: string, name: string, p: { found: boolean; v
 // ------------------------------------------------------------------ what new work runs as
 
 /** Makes new work run as it when nobody chooses (agent.default), from Accounts' "Use for new work" and setup's account
- *  step alike. Only an offered account can be the default, so one that is not is offered first. The agent every project
- *  runs is the default with nothing set: the setting is taken out rather than naming it. */
+ *  step alike. Only an offered account can be the default, so one that is not is offered first. The default login (of
+ *  the default login's program, agent.kind) is the default with nothing set: the setting is taken out rather than
+ *  naming it. */
 export async function runNewWorkAs(a: Pick<Account, "id" | "offered" | "always_offered">): Promise<boolean> {
   const keys = [["accounts"], ["agent-programs"], ["settings"]];
   if (!a.offered && !a.always_offered) {

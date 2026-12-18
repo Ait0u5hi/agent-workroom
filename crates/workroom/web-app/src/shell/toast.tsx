@@ -1,30 +1,39 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { CircleAlert, CircleCheck } from "lucide-react";
-import { useRoute } from "../lib/route";
+import { getRoute, useRoute } from "../lib/route";
+import { toastPlaced } from "./viewport";
 
 // What the program says back: one short line in a strip at the bottom of the window (#toast, a row of the frame), which
 // pushes the page up instead of covering it. A note goes after 4 seconds, a refusal or an error, which says what to do
-// next, after 15; either waits while the pointer or focus is on it. It is about the place it was said in: going to
-// another view puts it away, unless it came with that move (Discard, then the Overview). An action
+// next, after 15; either waits while the pointer or focus is on it. It is about the view it was said in: going to
+// another view puts it away, however soon the person goes, unless the action that said it moves the page there itself
+// and says so (`carry`: Discard, then the Overview). An action
 // ({ label, run }) adds one button, such as Open, Undo or Try again. Each one slides in (unless motion is reduced) and is
 // read out by a screen reader: a note politely, a refusal at once.
 //
 // A note that says something is under way ("The agent is starting in its sandbox.") is a progress note: it goes as a
 // note does, and also as soon as what it reports is over (`settle`).
 type ToastAction = { label: string; run: () => void } | null;
-type Shown = { n: number; text: string; bad: boolean; action: ToastAction; at: number; progress: boolean; gone: boolean };
+// `where`: the view it was said in, which it is about (`carry` makes it the next one).
+type Shown = { n: number; text: string; bad: boolean; action: ToastAction; at: number; progress: boolean; gone: boolean; where: string | null };
 let shown: Shown | null = null;
 let n = 0;
 const fns = new Set<() => void>();
 const say = (next: Shown) => { shown = next; for (const fn of fns) fn(); return next.n; };
+const whereOf = (r: ReturnType<typeof getRoute>) => (r.view === "task" ? `task-${r.task}` : r.view);
 /** Show a note, or a refusal with `bad`. Its number is returned. */
 export function toast(text: string, bad = false, action: ToastAction = null): number {
-  return say({ n: ++n, text, bad, action, at: Date.now(), progress: false, gone: false });
+  return say({ n: ++n, text, bad, action, at: Date.now(), progress: false, gone: false, where: whereOf(getRoute()) });
 }
 /** Show a progress note: what is under way. Its number is what `settle` takes. */
 export function progress(text: string): number {
-  return say({ n: ++n, text, bad: false, action: null, at: Date.now(), progress: true, gone: false });
+  return say({ n: ++n, text, bad: false, action: null, at: Date.now(), progress: true, gone: false, where: whereOf(getRoute()) });
+}
+/** The note shown now is about the view the page goes to next, by the action that said it (Discard, then the
+ *  Overview): it stays there. Called just before that action moves the page. */
+export function carry() {
+  if (shown) shown = { ...shown, where: null };
 }
 /** What progress note `id` reported is over: it goes, if it is still the one shown. */
 export function settle(id: number) {
@@ -37,14 +46,14 @@ if (typeof window !== "undefined") window.addEventListener("pointermove", (e) =>
 const useShown = () => useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => shown);
 const NOTE_MS = 4000;
 const BAD_MS = 15000;
-// A toast said this long before the view changed is about the view left; one said with the move is about the new one.
-const WITH_MOVE_MS = 1500;
 
 // The strip's element is the page's own (its place in the frame is set in page.css); this fills it and shows it. Who
 // hides it (its close button, the time running out, a test putting it away) only hides it: the next one shows again.
 export function Toast({ el }: { el: HTMLElement }) {
   const t = useShown();
   const [held, setHeld] = useState(false);
+  // Dialogs and sheets end where the strip begins (--toast-room), so it is never under one.
+  useLayoutEffect(() => toastPlaced(el), [el]);
   // Where the pointer rested when this note came in, and whether the person has pointed at it since.
   const rest = useRef(pointer);
   const pointed = useRef(false);
@@ -80,14 +89,15 @@ export function Toast({ el }: { el: HTMLElement }) {
     const timer = setTimeout(() => (el.hidden = true), t.bad ? BAD_MS : NOTE_MS);
     return () => clearTimeout(timer);
   }, [el, t, held]);
-  // Another view: what was said about the one left is put away.
-  const route = useRoute();
-  const where = route.view === "task" ? `task-${route.task}` : route.view;
+  // Another view: what was said about the one left is put away. A note carried there is about it from now on.
+  const where = whereOf(useRoute());
   const was = useRef(where);
   useEffect(() => {
     if (was.current === where) return;
     was.current = where;
-    if (shown && Date.now() - shown.at > WITH_MOVE_MS) { el.hidden = true; setHeld(false); }
+    if (!shown) return;
+    if (shown.where === null) shown = { ...shown, where };
+    else if (shown.where !== where) { el.hidden = true; setHeld(false); }
   }, [el, where]);
   // What a screen reader says: one live region that is always there (the strip itself is hidden between toasts, and a
   // region that appears with its words already in it is often not read).

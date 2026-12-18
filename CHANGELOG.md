@@ -4,6 +4,35 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task's Runtime in its details counts up with the working line under the conversation, by the same clock, instead
+  of keeping the time it had when the panel was last drawn. The details' Network takes the whole row and keeps each
+  address whole, so a host and its port are no longer split across lines.
+- A note is about the view it was said in: going to another view puts it away however soon you go, so "Moved to
+  Planning." no longer follows you to the next page. Only an action that moves the page itself keeps its note there
+  (Discard, then the Overview).
+- A refusal said while a sheet or dialog is open (a Finish refused from a board card's panel) is read above it, not
+  under its blurred backdrop: sheets and dialogs end where the note strip begins, the strip is cut out of their
+  backdrops, and its × puts it away without closing the panel. The room kept for the strip had not been measured
+  since the strip moved into the page's program.
+- An item opened again by a link within the page shows where it is now: one whose workflow stopped for you while its
+  page was not open no longer says its agent is working with no choices until a reload. Every event of a task marks
+  what the page read of it out of date, and the item's page reads its workflow's events too.
+- Accounts no longer says "Every project runs it" of the default login when new work runs as another account: the row
+  says the default login runs only where a task or project chooses it, and "Default login, offered always" when new
+  work runs as it. An offered account that cannot run a turn yet says why beside "Offered for new tasks" ("though not
+  signed in", "though not answering").
+- The picture in "Before you start" draws where new work connects: with new work on a model server of your own, its
+  door goes to that server, not to the program's own network list (api.anthropic.com), and each other account a task
+  can run is named under it with the places it reaches, as the text says. The consent text adds `picture`; it is not
+  part of the hash, so nobody is asked again.
+- A request for permission says where the asking agent works and what it reaches from that agent's own account: a
+  team chat's agent on a model server of your own reaches that server, not api.anthropic.com, and a chat (a quick
+  chat, or a team chat agent's) works in its scratch folder, not on "this task's own copy of the project". A team
+  chat shows an agent's plan request as the plan card, as its own chat does.
+- A step that only reads the work (`access: read`) no longer starts its agent in plan mode: there is nothing it could
+  carry out there, so it reads and reports, and the task keeps plan mode for the next step that writes. A plan request
+  that comes in such a step all the same says the agent can only read here ("Go on, reading only"), not that it will
+  make changes, and letting it go on switches no mode.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
   whether there is work to finish.
 - `cargo test` leaves no folders behind in the temp folder.

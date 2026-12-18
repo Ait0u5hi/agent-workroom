@@ -4,7 +4,6 @@ import { CHAT_WORDS } from "../lib/chats";
 import { Markdown } from "../lib/Markdown";
 import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
-import { getAppState } from "../lib/appState";
 import { agentName, capital, local, ordinal } from "../lib/words";
 import { toast } from "../shell/toast";
 import { ago, useNow } from "../lib/time";
@@ -39,6 +38,18 @@ function askTitle(p: any): [string, string] {
 }
 const diffLines = (mark: "-" | "+", text: string) => text.split("\n").map((l) => `${mark} ${l}`);
 const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).join(", ");
+// Where the asking agent works and what it reaches, as the server made its sandbox: its own account's places (the
+// task view's `network`, from its account, not what new work runs as), and a quick chat's scratch folder, or a team
+// chat agent's (its chat is a quick chat), not a copy of a project. `network` null: the settings no longer offer what
+// it runs as, and its sandbox is not made again, so nothing is said about it.
+export type Place = { chat: boolean; network: string[] | null };
+export const placeOf = (v: any): Place => ({ chat: !!v?.chat, network: Array.isArray(v?.network) ? v.network : null });
+const reachWords = (net: string[] | null) => (net === null ? "" : `, and can reach ${net.length ? `only ${placesWords(net)}` : "no network"}`);
+const workIn = (chat: boolean) => (chat ? "in this chat's own scratch folder, not in a project" : "on this task's own copy of the project");
+const changesWhere = (chat: boolean) => (chat ? "Only this chat's own scratch folder changes: a chat has no project of yours to change."
+  : "Only this task's own copy of the project changes. Your project changes when you finish the task.");
+// The turn a request came from only reads the work (`access: read` on its step when it started).
+export const askedReading = (v: any, p: any) => !!(v?.turns ?? []).find((t: any) => t.id === p.turn_id)?.read_only;
 
 // A command that writes files asks every time; one the agent's file tool makes shows as a diff and follows the rule
 // for edits.
@@ -66,7 +77,7 @@ export function AskWrites({ p, busy, ans }: { p: any; busy: boolean; ans: (body:
 
 // One request, one card: what the agent wants and why (its own words, when it gave some), what exactly would run or
 // change, and three answers. "Always allow…" opens the standing answers; "Say no, and why" opens a note for the agent.
-export function PermissionCard({ p, projectName, speaker }: { p: any; projectName: string; speaker?: string | null }) {
+export function PermissionCard({ p, projectName, speaker, place }: { p: any; projectName: string; speaker?: string | null; place: Place }) {
   const [open, setOpen] = useState<"" | "always" | "deny">("");
   const [note, setNote] = useState("");
   const [busy, ans] = useAnswer(p.id);
@@ -86,9 +97,8 @@ export function PermissionCard({ p, projectName, speaker }: { p: any; projectNam
   } else lines.push(JSON.stringify(i, null, 2));
   const [title] = askTitle(p);
   const why = command && i.description ? capital(i.description) : p.description && p.description !== p.tool ? p.description : "";
-  const net: string[] = getAppState()?.agent?.network ?? [];
-  const where = command ? `It runs in the sandbox, on this task's own copy of the project, and can reach ${net.length ? `only ${placesWords(net)}` : "no network"}.`
-    : CHANGE_TOOLS.includes(p.tool) ? "Only this task's own copy of the project changes. Your project changes when you finish the task." : "";
+  const where = command ? `It runs in the sandbox, ${workIn(place.chat)}${reachWords(place.network)}.`
+    : CHANGE_TOOLS.includes(p.tool) ? changesWhere(place.chat) : "";
   return (
     <div className="ask-card perm" data-perm={p.id}>
       <div className="head"><h4>{`${agentName("author", speaker)} ${title}`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
@@ -147,11 +157,13 @@ function AlwaysRow({ p, hidden, projectName, speaker, busy, ans }: { p: any; hid
 
 // Plan mode's last step: the agent asks to start work on its plan (Claude Code's ExitPlanMode). The request carries
 // the plan, the text of the file the agent wrote it in, so the person reads what they approve. A request without one
-// (the agent could not write its plan, or an older program) says so instead of showing an empty request.
+// (the agent could not write its plan, or an older program) says so instead of showing an empty request. In a turn that
+// only reads the work (`access: read` on its step: `reads`) nothing can be carried out: the card says the agent goes on
+// reading and reports, and approving switches nothing, as the server does.
 export const PLAN_TOOL = "ExitPlanMode";
 export const planOf = (p: any): string => (typeof p?.input?.plan === "string" ? p.input.plan.trim() : "");
 const KEEP_PLANNING = "The person wants you to keep planning: change nothing yet.";
-export function PlanCard({ p }: { p: any }) {
+export function PlanCard({ p, place, reads = false }: { p: any; place: Place; reads?: boolean }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
   const [busy, ans] = useAnswer(p.id);
@@ -164,9 +176,11 @@ export function PlanCard({ p }: { p: any }) {
       <AskNew p={p} />
       {plan ? <div className="say md-say plan-text"><Markdown text={plan} /></div>
         : <div className="ask-why plan-none">No plan text was sent with this request. Read what the agent said above before you let it start, or ask it for its plan.</div>}
-      <div className="note">Start work: the task leaves plan mode and the agent goes on in this turn. Each change it makes then follows your rules for edits, and only this task's own copy of the project changes. Keep planning: it changes nothing yet, and hears what you write.</div>
+      {reads
+        ? <div className="note plan-reads">This step only reads the work, so the agent can read here and change no file: every change it tries is refused. Go on: it goes on in this turn, reading only, and reports what it found and what it would change. The task keeps its mode for the next step that changes the work. Keep planning: it hears what you write.</div>
+        : <div className="note">Start work: the task leaves plan mode and the agent goes on in this turn. Each change it makes then follows your rules for edits. {changesWhere(place.chat)} Keep planning: it changes nothing yet, and hears what you write.</div>}
       <div className="row ask-buttons">
-        <button className="primary perm-allow plan-start" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>Start work</button>
+        <button className="primary perm-allow plan-start" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>{reads ? "Go on, reading only" : "Start work"}</button>
         <button className="plan-keep" type="button" disabled={busy} aria-expanded={open} onClick={() => setOpen(!open)}>Keep planning…</button>
       </div>
       <div className="row deny-row" hidden={!open}>
