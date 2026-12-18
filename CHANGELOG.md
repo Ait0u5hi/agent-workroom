@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item that `agent.fallback` would move to an account that then refuses the turn (its budget is used up) is no
+  longer moved halfway: the record, its account and its conversation stay as they were, and the cut turn starts again
+  at its own account's reset. An item moved to another kind of agent leaves the first program's model and thinking
+  level to the new program's own.
 - A turn its account's usage limit cut starts again once, as promised: a start again that is cut too is not started a
   third time (nor bounced between the accounts of `agent.fallback`), and asks the request as it was first asked, not
   wrapped twice. It is in the record as asked by whoever asked the cut turn, and goes on along its chain of messages

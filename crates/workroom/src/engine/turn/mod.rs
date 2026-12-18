@@ -204,10 +204,12 @@ impl Engine {
         // starts after all (a budget or a resting account refuses it, say): the next turn that does start finds the
         // switch still to make, and its agent is told what it takes over. That the agent took the turn is said only
         // once the turn is there.
-        let before = (decides && Self::on_own_workflow(&task)).then(|| (task.clone(), s.clone()));
+        // A move to another account after a usage limit (below) is given back the same way.
+        let before = (task.clone(), s.clone());
+        let changed = std::cell::Cell::new(decides && Self::on_own_workflow(&task));
         let give_back = |e: Refusal| {
-            if let Some((task, session)) = &before {
-                self.agent_back(task, Some(session));
+            if changed.get() {
+                self.agent_back(&before.0, Some(&before.1));
             }
             e
         };
@@ -228,14 +230,23 @@ impl Engine {
         };
         // The item's account rests after its usage limit: where the person listed accounts to go on with
         // (`agent.fallback`), the item moves to the next one free, in a new conversation.
-        let (s, task) = match self.fall_back(task_id, sid)? {
-            Some(told) => {
+        // The move is made here, and given back with the rest when no turn starts; it is said once the turn is there.
+        let moved = self.fallback_to(task_id);
+        let mut other_kind = false;
+        let (s, task) = match &moved {
+            Some((from, to, _)) => {
+                changed.set(true);
+                other_kind = self.fall_back(task_id, sid, from, to).map_err(give_back)?;
+                let told = Self::fallback_told(from, to);
                 extra.preface = if extra.preface.is_empty() {
                     told
                 } else {
                     format!("{told}\n\n{}", extra.preface)
                 };
-                (self.row("sessions", sid)?, self.row("tasks", task_id)?)
+                (
+                    self.row("sessions", sid).map_err(give_back)?,
+                    self.row("tasks", task_id).map_err(give_back)?,
+                )
             }
             None => (s, task),
         };
@@ -299,9 +310,13 @@ impl Engine {
         };
         // The turn is there. It takes over from one its account's limit cut, which then does not start again.
         self.drop_resume(task_id);
-        // And the agent that takes it over from another is said, on the item and in the record.
+        // And the agent that takes it over from another is said, on the item and in the record, as is a move to
+        // another account.
         if let Some(sw) = &switch {
             self.agent_switch_said(task_id, sid, sw);
+        }
+        if let Some(m) = &moved {
+            self.fallback_said(task_id, sid, m, other_kind);
         }
         // A waiting message goes as it was when it left the line, with what the person changed in it until then.
         let text = match &taken {

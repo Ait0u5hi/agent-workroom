@@ -179,24 +179,23 @@ impl Engine {
         Some((from, to.clone(), until))
     }
 
-    /// Before a turn: an item whose account rests moves to the account `fallback_to` names, in a new conversation
-    /// in the same work, and the record says so (`task.account_fallback`). Returns what its agent is told first.
-    pub(super) fn fall_back(&self, task_id: i64, sid: i64) -> R<Option<String>> {
-        let Some((from, to, until)) = self.fallback_to(task_id) else {
-            return Ok(None);
-        };
-        self.rec(
-            "workroom",
-            "task.account_fallback",
-            &subject(task_id),
-            json!({"from": from, "to": to, "from_rests_until": until, "session": sid}),
-        )
-        .map_err(|e| no(500, format!("the move to another account could not be written to the record ({e}), so it was not made")))?;
+    /// Before a turn: an item whose account rests moves to the account `fallback_to` named, in a new conversation
+    /// in the same work. Only the item's row and its conversation change here, which the turn's start gives back as
+    /// they were when no turn starts after all (`agent_back`); the move is said (`fallback_said`) once the turn is
+    /// there. To an account of another kind of agent, the item's model and thinking level, which name the first
+    /// program's, are left to the new program's own. Returns whether the kind changed.
+    pub(super) fn fall_back(&self, task_id: i64, sid: i64, from: &str, to: &str) -> R<bool> {
+        let task = self.row("tasks", task_id)?;
+        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let path = project["path"].as_str().unwrap_or("");
+        let kind = |a: &str| self.agent_of_kind(path, a).map(|e| e.kind);
+        let other_kind = kind(from) != kind(to);
         self.db(|c| {
             db::exec(
                 c,
-                "UPDATE tasks SET kind = ?1 WHERE id = ?2",
-                params![to, task_id],
+                "UPDATE tasks SET kind = ?1, model = CASE WHEN ?3 THEN '' ELSE model END, \
+                 effort = CASE WHEN ?3 THEN '' ELSE effort END WHERE id = ?2",
+                params![to, task_id, other_kind],
             )?;
             // The conversation is kept by the account it was had with: the other account starts a new one.
             db::exec(
@@ -205,17 +204,44 @@ impl Engine {
                 params![sid],
             )
         })?;
+        Ok(other_kind)
+    }
+
+    /// What the agent of an item that moved to another account is told first.
+    pub(super) fn fallback_told(from: &str, to: &str) -> String {
+        format!(
+            "This item was moved from the account {from}, which reached its usage limit, to {to}. The conversation so far stayed with {from}: this is a new one, in the same work. Look at what is there before you go on."
+        )
+    }
+
+    /// The move of an item to another account (`fall_back`), said once its turn has begun: in the record
+    /// (`task.account_fallback`) and on the item.
+    pub(super) fn fallback_said(
+        &self,
+        task_id: i64,
+        sid: i64,
+        (from, to, until): &(String, String, i64),
+        other_kind: bool,
+    ) {
+        self.note(
+            task_id,
+            "workroom",
+            "task.account_fallback",
+            json!({"from": from, "to": to, "from_rests_until": until, "session": sid, "model_reset": other_kind}),
+        );
+        let reset = if other_kind {
+            " It is another kind of agent, so the item's model and thinking level are its own defaults."
+        } else {
+            ""
+        };
         self.emit(
             task_id,
             sid,
             "note",
-            json!({"text": format!("The account {} rests until {} after its usage limit, so this item goes on as {} (agent.fallback), in a new conversation in the same work.",
-                    self.account_name(&from), when(until), self.account_name(&to)),
+            json!({"text": format!("The account {} rests until {} after its usage limit, so this item goes on as {} (agent.fallback), in a new conversation in the same work.{reset}",
+                    self.account_name(from), when(*until), self.account_name(to)),
                 "fallback": {"from": from, "to": to}}),
         );
-        Ok(Some(format!(
-            "This item was moved from the account {from}, which reached its usage limit, to {to}. The conversation so far stayed with {from}: this is a new one, in the same work. Look at what is there before you go on."
-        )))
     }
 
     /// A turn starts on the item: no cut turn of it starts again later.
