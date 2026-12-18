@@ -41,6 +41,9 @@ pub const SYSTEM_CERTS: [&str; 4] = [
 ];
 /// The programs' places inside the fence when there are no tool folders (the fence sets the same).
 const FENCED_PATH: &str = "/usr/local/bin:/usr/bin:/bin";
+/// The one folder of `/usr` the fence does not show: it puts an empty folder of its own there (`fence::bwrap`). A
+/// program of this machine's `/usr/local/bin` is not found in the fence by that path.
+const UNSHOWN_SYSTEM_DIR: &str = "/usr/local/bin";
 /// Folders of a home folder that hold keys or sign-ins of well-known programs. None is shown to an agent as tools.
 const PRIVATE_FOLDERS: [&str; 20] = [
     ".aws",
@@ -272,7 +275,7 @@ impl AgentEntry {
                             .ok()
                             .map(|rest| format!("{dst}/{}", rest.to_string_lossy()))
                     });
-                    if real.starts_with("/usr") {
+                    if real.starts_with("/usr") && !real.starts_with(UNSHOWN_SYSTEM_DIR) {
                         (real.to_string_lossy().into_owned(), None)
                     } else if let Some(shown) = in_tools {
                         (shown, None)
@@ -298,6 +301,15 @@ impl AgentEntry {
                         .map(|dir| format!("{dir}/{command}"))
                         .find(|shown| fence_finds(Path::new(shown), &self.tools));
                     let Some(found) = found else {
+                        let local = Path::new(UNSHOWN_SYSTEM_DIR).join(command);
+                        if local.is_file() {
+                            return Err(at(format!(
+                                "its program {command} is {}, and the sandbox does not show {UNSHOWN_SYSTEM_DIR} (it \
+                                 puts a folder of its own there); name the program by its own path in command, \
+                                 and it is shown by its one file, or put its folder in agent.tools",
+                                local.display()
+                            )));
+                        }
                         let here = places
                             .iter()
                             .filter_map(|dir| host_of(&Path::new(dir).join(command), &self.tools))
@@ -600,6 +612,9 @@ fn host_of(fenced: &Path, tools: &[PathBuf]) -> Option<PathBuf> {
         let mut parts = rest.components();
         let n: usize = parts.next()?.as_os_str().to_str()?.parse().ok()?;
         return Some(tools.get(n.checked_sub(1)?)?.join(parts.as_path()));
+    }
+    if path.starts_with(UNSHOWN_SYSTEM_DIR) {
+        return None;
     }
     // The links behind `python3` and others, shown when they are a real folder (as the sandbox is made).
     let links = path.starts_with(SYSTEM_LINKS)
@@ -1274,6 +1289,67 @@ mod tests {
         agent.kept = kept;
         let later = agent.check_tools(&data).unwrap_err();
         assert!(later.contains("one of your accounts"), "{later}");
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn usr_local_bin_is_not_shown_so_a_program_there_is_bound_by_its_file_or_refused() {
+        use crate::mcp::McpServer;
+        // The fence puts a folder of its own over /usr/local/bin (`fence::bwrap`); the rest of /usr is shown.
+        assert_eq!(host_of(Path::new("/usr/local/bin/x"), &[]), None);
+        assert_eq!(host_of(Path::new("/usr/local/bin"), &[]), None);
+        assert!(host_of(Path::new("/usr/local/lib/x"), &[]).is_some());
+        assert!(host_of(Path::new("/usr/bin/x"), &[]).is_some());
+        // A program of this machine's /usr/local/bin that is not a script, and not in /usr/bin as well.
+        let Some(found) = std::fs::read_dir("/usr/local/bin")
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .find(|p| {
+                let name = p.file_name().unwrap();
+                std::fs::symlink_metadata(p).is_ok_and(|m| m.is_file())
+                    && unseen_runner(p, &[]).is_none()
+                    && !Path::new("/usr/bin").join(name).exists()
+                    && p.to_str().is_some()
+            })
+        else {
+            return;
+        };
+        let base = people_home();
+        let me = base.join("me");
+        let data = me.join(".local/share/workroom");
+        let agent = AgentEntry {
+            id: "claude".into(),
+            kind: AgentKind::Claude,
+            args: vec![],
+            program: "/x/claude".into(),
+            program_named: "/x/claude".into(),
+            login_file: None,
+            egress: vec![],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: Some(me.clone()),
+            rules: crate::rules::Rules::default(),
+            kept: vec![],
+            server: None,
+            mcp: vec![],
+            hermes: None,
+        };
+        let name = found.file_name().unwrap().to_str().unwrap();
+        let by_name = McpServer::parse("local", name, &[], &[], "").unwrap();
+        let err = agent.clone().with_mcp(&[by_name], &data).unwrap_err();
+        assert!(
+            err.contains("/usr/local/bin") && err.contains("does not show"),
+            "{err}"
+        );
+        let by_path = McpServer::parse("local", found.to_str().unwrap(), &[], &[], "").unwrap();
+        let with = agent.with_mcp(&[by_path], &data).unwrap();
+        assert_eq!(
+            with.mcp[0].command,
+            format!("/opt/workroom/mcp-programs/local/{name}"),
+            "shown by its one file, as the fence does not show it at its own path"
+        );
         std::fs::remove_dir_all(base).unwrap();
     }
 

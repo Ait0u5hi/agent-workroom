@@ -343,7 +343,7 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   "Before you start" names each tool and asks again when one is added or changed.
 - **A program is fenced as the agent is.** It is started by the agent program inside the session's sandbox: the same
   files, and no network but the task's list. Its one file is shown read-only when the sandbox does not show it
-  already, and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
+  already (`/usr/local/bin` included, over which the sandbox puts a folder of its own), and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
   sandbox could not run (a name on PATH that links out of what the sandbox shows, a script whose runner it does not
   show) is refused when the task starts, as the agent program is.
 - **A remote server widens one task's list by one place, and only when its agent is given it.** Its host and port

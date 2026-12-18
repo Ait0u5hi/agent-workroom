@@ -604,7 +604,7 @@ url = "https://mcp.example.com/mcp"
 
 | Key | What it is |
 |---|---|
-| `command` | A tool that is a program: an absolute path on this machine, or the bare name of a program on the agent's PATH (in a tool folder of `agent.tools`, or in `/usr/local/bin`, `/usr/bin`, `/bin`) |
+| `command` | A tool that is a program: an absolute path on this machine, or the bare name of a program on the agent's PATH (in a tool folder of `agent.tools`, or in `/usr/bin`, `/bin`). The sandbox puts an empty folder of its own over `/usr/local/bin`, so a program there is named by its path, and is then shown by its one file |
 | `args` | The words after the program, a list of strings |
 | `env` | Variables the program is started with, a table of plain values. A name that looks like a credential (`API_KEY`, `GITHUB_TOKEN`), or one Workroom sets itself (`WORKROOM_...`), is refused |
 | `url` | A remote tool: `https://HOST[:PORT][/PATH]` and nothing more. Plain `http://`, a name and password, and a question mark are refused |
@@ -636,7 +636,8 @@ planned for accounts ([above](#local-models)), where the proxy's side adds the k
 the work copy, `/usr`, the tool folders, and its own file, which is shown read-only at
 `/opt/workroom/mcp-programs/ID/NAME` when it lies in none of those. Only that one file is shown, not its folder: a
 server made of several files belongs in a tool folder (`agent.tools`), named by its bare name. It has no network but
-the task's own list, through the same proxy. A program whose path lies among private files (`~/.ssh`, `~/.config`,
+the task's own list, through the same proxy. `/usr/local/bin` is the one folder of `/usr` the sandbox does not show:
+a program there is shown by its one file when named by its path, and refused, with why, when named by its bare name. A program whose path lies among private files (`~/.ssh`, `~/.config`,
 Workroom's data folder, any account's login folder) is refused. So is one the sandbox could not run, as the agent
 program is: a bare name whose file on PATH is a link to a place the sandbox does not show (a link in `/usr/local/bin`
 into a home folder), and a script whose runner (`#!/usr/bin/env node`) is in neither `/usr` nor a tool folder.
