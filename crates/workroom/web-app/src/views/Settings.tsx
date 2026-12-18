@@ -20,6 +20,8 @@ import { ago } from "../lib/time";
 import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
 import { toast } from "../shell/toast";
 import { ListControl, withPort } from "../components/app/list-control";
+import { useConfirm } from "@/components/workbench/confirm";
+import { intakeReplaceAsk } from "../lib/workflows";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
 const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "host:port, e.g. registry.npmjs.org:443"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "SOURCE=WHERE, e.g. /srv/data=/data"] };
@@ -383,7 +385,7 @@ export function ProjectSettingsDialog() {
             })}
           </section>
         ))}
-        <ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} />
+        <ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} />
         <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
       </div>
       <dl id="ps-file" className="facts small">
@@ -398,11 +400,13 @@ export function ProjectSettingsDialog() {
 
 // The word a workflow's schedule names this project by (`intake = "WORD"`): a schedule's items are made in the project
 // of its organization that carries the word it names. One word a project; empty: none.
-function ProjectIntake({ id, word, onSaved }: { id: number; word: string; onSaved: (v: any) => void }) {
+function ProjectIntake({ id, name, word, onSaved }: { id: number; name: string; word: string; onSaved: (v: any) => void }) {
   const [text, setText] = useState(word);
   const [why, setWhy] = useState("");
+  const [dialog, confirm] = useConfirm();
   const saveWord = async (value: string | null) => {
     setWhy("");
+    if (value !== null && word && value !== word && !(await confirm(intakeReplaceAsk(name, word, value)))) return;
     try {
       onSaved(await api("POST", `/api/projects/${id}/settings`, value === null ? { key: "intake", unset: true } : { key: "intake", value }));
       void queryClient.invalidateQueries({ queryKey: ["schedules"] });
@@ -418,6 +422,7 @@ function ProjectIntake({ id, word, onSaved }: { id: number; word: string; onSave
         {word && <button id="ps-intake-clear" type="button" onClick={() => void saveWord(null)}>Take it away</button>}
       </div>
       {why && <p className="del small" role="alert">{why}</p>}
+      {dialog}
     </section>
   );
 }

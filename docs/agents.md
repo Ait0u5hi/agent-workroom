@@ -898,6 +898,12 @@ was sent. Start work takes the task out of plan mode, to "asks before edits", as
 the rest of the turn's requests to change files go to the rules and grants, and the next turns start out of plan mode.
 Keep planning leaves the mode as it is.
 
+A turn that only reads the work (its step says `access: read`) does not start in plan mode: plan mode holds changes
+back until a plan is approved, and in such a turn no change can be made, so there would be nothing to start on. Its
+agent reads and reports, as the step asks; the task keeps plan mode for the next step that changes the work. A request
+to start on a plan that comes in such a turn all the same says that the agent can only read there, and its Go on lets
+the agent go on reading: it switches no mode, and every change the agent tries is still refused by the step.
+
 ## What is different from Claude Code
 
 - **A different wall.** Claude Code's managed settings keep its tools away from its sign-in file while it is there. The

@@ -164,6 +164,19 @@ try {
   await b.click("#ps-intake-save");
   await b.until("/names the word nightly/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the word to be saved");
   ok(/intake = "nightly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "the word is saved under the project, as the terminal command saves it");
+  // Another word takes the one it carries away: asked first, as Schedules asks.
+  await b.type("#ps-intake-word", "weekly");
+  await b.click("#ps-intake-save");
+  await b.until("!!document.querySelector('[data-slot=alert-dialog-content]')", "the question before the word is replaced");
+  const replaceAsked = await b.text("[data-slot=alert-dialog-content]");
+  ok(/This project carries the word nightly now/.test(replaceAsked) && /Giving it weekly takes nightly away/.test(replaceAsked),
+    "giving the project another word asks first, saying the word it carries now is taken away", replaceAsked);
+  await confirmWith("Cancel");
+  ok(/intake = "nightly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Cancel keeps the word it carries");
+  await b.click("#ps-intake-save");
+  await confirmWith("Give it weekly");
+  await b.until("/names the word weekly/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the new word to be saved");
+  ok(/intake = "weekly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Give it saves the new word");
   await b.click("#ps-intake-clear");
   await b.until("/No schedule makes items/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the word to be taken away");
   ok(!/intake =/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Take it away takes the word out of the settings file");
@@ -422,6 +435,11 @@ try {
   await b.until("!document.querySelector('#working').hidden && /is working/.test(document.querySelector('#working .w-what').textContent) && /\\ds$/.test(document.querySelector('#working .w-time').textContent)", "the working row", 30000);
   await b.until("/1 running · Workroom/.test(document.title)", "the title to count what runs");
   ok(true, "while the agent works, the conversation ends with a row that says so and how long, and the title counts it");
+  // The details beside it count the same time, by the same clock: not the time when the panel was last drawn.
+  await sleep(3500);
+  const clocks = await b.evaluate("[document.querySelector('#working .w-time').textContent, [...document.querySelectorAll('#d-facts dt')].find((e) => e.textContent === 'Runtime')?.nextElementSibling?.textContent ?? '']");
+  ok(/^\d+s$/.test(clocks[0]) && parseInt(clocks[0], 10) >= 3 && clocks[1].split(" · ")[0] === clocks[0],
+    "the details' Runtime and the working line say the same time worked, and both count up", JSON.stringify(clocks));
   // The reply box: its menus come from what the agent reported, and a message written while it works waits.
   await b.tap("#cm-model"); await b.wait("#cm-menu[data-menu=model] [data-model=opus]", 5000);
   ok(/Opus/.test(await b.text("#cm-menu")) && /Haiku/.test(await b.text("#cm-menu")) && !/Max/.test(await b.text("#cm-menu")),

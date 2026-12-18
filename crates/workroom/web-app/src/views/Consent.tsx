@@ -9,22 +9,34 @@ import { hide } from "../lib/overlay";
 import { toast } from "../shell/toast";
 
 // This machine, the sandbox in it with the agent and its copy, and the one way out to the network, a proxy that lets
-// through only the places on the list. Drawn from the text's own details.
+// through only the places on the list. Drawn from the text's own picture: the places the account new work runs as
+// reaches (a model server of your own reaches that server alone, not the program's own list), then each other
+// account a task can run, with its places, as the text says them.
+type Reach = { name: string; places: string[] };
+const hostWords = (x: string) => x.replace(/:443$/, "");
 function WallPicture({ t }: { t: any }) {
   const items = (label: string): string[] => t.details.find((d: any) => d.label === label)?.items ?? [];
   const net = t.details.find((d: any) => d.label === "Network");
-  const places: string[] = net?.code ? net.items : [];
+  const first: Reach = t.picture?.new_work ?? { name: "", places: net?.code ? net.items : [] };
+  const others: Reach[] = t.picture?.others ?? [];
+  const places = first.places;
+  const anyDoor = places.length > 0 || others.some((o) => o.places.length > 0);
   const extra = [...items("Tool folders, read-only"), ...items("Other folders, read-only")].length;
+  const label = `${first.name ? `New work runs as ${first.name}. ` : ""}Agents work in a sandbox on a copy of your project, on this machine. ${places.length ? `Their only way out is a proxy to ${places.map(hostWords).join(", ")}.` : "They have no network at all."}${others.map((o) => ` In a task you choose it for, ${o.name} reaches ${o.places.length ? o.places.map(hostWords).join(", ") : "no network"}.`).join("")}`;
   return (
-    <div className="cs-picture" role="img" aria-label={places.length ? `Agents work in a sandbox on a copy of your project, on this machine. Their only way out is a proxy to ${places.join(", ")}.` : "Agents work in a sandbox on a copy of your project, on this machine, with no network at all."}>
+    <div className="cs-picture" role="img" aria-label={label}>
       <div className="cs-machine"><div className="cs-label">Your machine</div>
         <div className="cs-unseen"><Icon name="no" />Your home folder, keys and other projects: not seen</div>
         <div className="cs-box"><div className="cs-label"><Icon name="shield" />Sandbox</div>
           <div className="cs-agent"><b>The agent</b><span>a copy of the project</span>{extra ? <span>folders you added, read-only</span> : null}</div></div></div>
-      <div className={`cs-door ${places.length ? "" : "shut"}`}><span className="cs-arrow"></span><span>{places.length ? "one door: a proxy" : "no door"}</span></div>
+      <div className={`cs-door ${anyDoor ? "" : "shut"}`}><span className="cs-arrow"></span><span>{anyDoor ? "one door: a proxy" : "no door"}</span></div>
       <div className="cs-out"><div className="cs-label">The network</div>
-        {places.length ? <ul className="cs-list ok">{places.map((x) => <li key={x}><span className="cs-mark"><Icon name="yes" /></span><span className="mono">{x.replace(/:443$/, "")}</span></li>)}</ul> : null}
-        <ul className="cs-list no"><li><span className="cs-mark"><Icon name="no" /></span><span>{places.length ? "everything else" : "everywhere, the model's service too"}</span></li></ul></div>
+        {first.name ? <div className="cs-who" data-reach="new-work">New work, as {first.name}</div> : null}
+        {places.length ? <ul className="cs-list ok" data-reach="new-work">{places.map((x) => <li key={x}><span className="cs-mark"><Icon name="yes" /></span><span className="mono">{hostWords(x)}</span></li>)}</ul>
+          : first.name ? <div className="cs-none" data-reach="new-work">no network</div> : null}
+        {others.length ? <div className="cs-others" data-reach="others"><div className="cs-who">A task you choose another account for</div>
+          <ul>{others.map((o) => <li key={o.name}><span>{o.name}: </span><span className={o.places.length ? "mono" : ""}>{o.places.length ? o.places.map(hostWords).join(", ") : "no network"}</span></li>)}</ul></div> : null}
+        <ul className="cs-list no"><li><span className="cs-mark"><Icon name="no" /></span><span>{anyDoor ? "everything else" : "everywhere, the model's service too"}</span></li></ul></div>
     </div>
   );
 }

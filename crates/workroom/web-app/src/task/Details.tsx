@@ -8,6 +8,7 @@ import { cost } from "../lib/figures";
 import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName, taskAgentName } from "./chatView";
 import type { DiffFile } from "./Review";
+import { spentWords, timeSpent } from "../lib/time";
 
 // What passes without a question in this task: the person's rules, the choice made with the task, and every "always
 // allow" since.
@@ -23,19 +24,18 @@ function KV({ id, className, pairs }: { id: string; className: string; pairs: Pa
   return <dl id={id} className={className}>{pairs.filter(Boolean).flatMap((p) => { const [k, v, cls] = p as [string, ReactNode, string?]; return [<dt key={`${k}-t`}>{k}</dt>, <dd key={`${k}-d`} className={cls ?? ""}>{v}</dd>]; })}</dl>;
 }
 
-export function Details({ v, st, files, diffPending, fileCount, onClose, children }: {
-  v: any; st: any; files: DiffFile[]; diffPending: boolean; fileCount: number; onClose: () => void; children: ReactNode;
+export function Details({ v, st, now, files, diffPending, fileCount, onClose, children }: {
+  v: any; st: any; now: number; files: DiffFile[]; diffPending: boolean; fileCount: number; onClose: () => void; children: ReactNode;
 }) {
-  const { task, project, sessions, turns } = v;
+  const { task, project, sessions } = v;
   const rules = st?.agent?.rules ?? {};
-  const now = Date.now() / 1000;
-  const spent = (turns ?? []).reduce((n: number, t: any) => n + Math.max(0, (t.ended_ts || (t.state === "running" ? now : t.started_ts)) - t.started_ts), 0);
+  // The same clock and the same count as the working line under the conversation.
+  const spent = timeSpent(v, now).total;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   // A cost no program reported (a model server of your own, an agent that names none) is unknown, not $0: the
   // reason is the server's words.
   const replyTo = v.workflow?.reply_to;
   const noCost: string = sessions.map((s: any) => s.no_cost).filter(Boolean).pop() ?? "";
-  const mins = Math.round(spent / 60);
   const add = files.reduce((n, f) => n + f.add, 0), del = files.reduce((n, f) => n + f.del, 0);
   const pending = v.permissions.length;
   const ended = { ...task, pending, chat: !!v.chat };
@@ -69,7 +69,7 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
         replyTo && !v.workflow?.builtin ? ["Messages go to", <span id="d-reply-to">{replyTo.of === "workflow" ? "this step's actions" : `${replyTo.name || "the item's agent"}${replyTo.of === "step" ? " (this step's agent)" : ""}${replyTo.account ? `, as ${runsAsName(st, task.project_id, replyTo.account)}` : ""}${replyTo.access === "read" ? ", which only reads here" : ""}`}</span>] : null,
         ["Model", task.model || "agent's default"],
         ["Goes ahead", goesAhead(task, rules, v.rules)],
-        ["Runtime", `${spent < 60 ? `${Math.round(spent)}s` : `${mins}m`}${usd ? ` · ${cost(usd)}` : ""}`],
+        ["Runtime", <span id="d-runtime">{`${spentWords(spent)}${usd ? ` · ${cost(usd)}` : ""}`}</span>],
         !usd && noCost ? ["Cost", <span id="d-no-cost" title={noCost}>not known</span>] : null]} />
       <h4 className="sec">Status</h4>
       <KV id="d-status" className="kv mono small" pairs={[
@@ -86,8 +86,10 @@ export function Details({ v, st, files, diffPending, fileCount, onClose, childre
       </div>
       <h4 className="sec">The wall</h4>
       <div id="d-wall" className="wall">
-        <div className="cell" title={sees ? local(sees) : ""}><div className="l">Sees</div><div className="v">{sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</div></div>
-        <div className="cell"><div className="l">Network</div><div id="d-network" className="v ">{!network ? "not known: the settings no longer offer its account" : network.length ? network.map((x: string) => x.replace(/:443$/, "")).join(", ") : "none"}</div></div>
+        <div className="cell wide" title={sees ? local(sees) : ""}><div className="l">Sees</div><div className="v">{sees ? "its work copy, /usr, the loader's cache" : "a copy of the task's files"}</div></div>
+        <div className="cell wide"><div className="l">Network</div><div id="d-network" className="v ">{!network ? "not known: the settings no longer offer its account" : network.length
+          // Each address whole (a host and its port are not split across lines); the list breaks between them.
+          ? network.map((x: string, i: number) => <span key={x}>{i ? ", " : ""}<span className="inline-block max-w-full">{x.replace(/:443$/, "")}</span></span>) : "none"}</div></div>
         <div className="cell"><div className="l">Denied</div><div className={`v ${denied ? "bad" : ""}`}>{`${denied} in this task`}</div></div>
         <div className="cell"><div className="l">Sandbox</div><div className="v ok">{a.sandbox ?? ""}</div></div>
       </div>

@@ -9,12 +9,12 @@ import { useAppState } from "../lib/appState";
 import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
 import { later, reread } from "../lib/soon";
-import { hm } from "../lib/time";
+import { hm, spentWords, timeSpent, useNow } from "../lib/time";
 import { agentName, failWords, finishLeft, finishWords, isResting, short, seconds, stageOf, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
-import { PermissionCard, PLAN_TOOL, PlanCard, QuestionCard } from "./Asks";
+import { AskCard } from "./Asks";
 import { chatView, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
 import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversation";
@@ -24,7 +24,7 @@ import { parsePatch, ReviewPane } from "./Review";
 import { RecordPane } from "./RecordPane";
 import { MessagesPane, useMessages } from "./Messages";
 import { Icon } from "../lib/icons";
-import { progress, settle, toast } from "../shell/toast";
+import { carry, progress, settle, toast } from "../shell/toast";
 import { go } from "../lib/route";
 import { CHAT_WORDS, carryChat } from "../lib/chats";
 import { useConfirm } from "@/components/workbench/confirm";
@@ -58,7 +58,7 @@ function useTask(id: number) {
         }
         if (e.kind === "note" && e.data?.text_back) setTextBack({ n: e.id, text: e.data.text_back });
         if (STREAM_KINDS.has(e.kind)) setExtra((xs) => [...xs, e as Ev]);
-        if (["ask", "answer", "state", "result", "note", "check"].includes(e.kind)) soon();
+        if (["ask", "answer", "state", "result", "note", "check", "workflow"].includes(e.kind)) soon();
       },
       gap: again.now,
     });
@@ -82,6 +82,9 @@ function useDiff(id: number, head: string | undefined, on: boolean) {
 export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; want?: { tab: Tab; n: number } }) {
   const st = useAppState();
   const { v, events, error, textBack } = useTask(id);
+  // One clock for the time worked, read again each second while the agent works: the working line and the details'
+  // Runtime both count from it.
+  const now = useNow(1000, v?.task?.state === "working") / 1000;
   const [tab, setTab] = useState<Tab>(want?.tab ?? "session");
   useEffect(() => { if (want) setTab(want.tab); }, [want?.n]);
   // A quick chat has no Messages tab: asked for it, the conversation shows.
@@ -183,7 +186,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         title: chat ? "Discard this chat?" : "Discard this task?",
         body: chat ? "Its scratch folder is removed." : "Its worktree is removed. Its branch stays in the project, so the work can still be found there." });
       if (!yes) return;
-      if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) go("overview");
+      if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) { carry(); go("overview"); }
     },
     carry: () => carryChat(id),
   };
@@ -270,13 +273,13 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
           {chat ? null : <button data-tab="messages" className={tab === "messages" ? "on" : undefined} type="button" onClick={() => setTab("messages")}><span className="l-wide">Messages</span><span className="l-phone">Msgs</span> <span id="tab-messages-n" className={heldN ? "count warn" : "dim"}>{heldN ? String(heldN) : box?.messages.length ? String(box.messages.length) : ""}</span></button>}
         </div>
         <SessionPane hidden={tab !== "session"} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
-          view={chatView(st, v, textBack)} bridge={bridge} onStop={() => void actions.stop()} />
+          view={chatView(st, v, textBack)} bridge={bridge} onStop={() => void actions.stop()} now={now} />
         {tab === "changes" ? <ReviewPane id={id} v={v} diff={diff.data} diffError={diff.error as Error | null} files={files} setLooked={setLooked}
           show={show} words={words} actions={actions} looked={looked} /> : <section id="pane-changes" className="review-screen" hidden />}
         {tab === "record" ? <RecordPane id={id} /> : <section id="pane-record" hidden />}
         {tab === "messages" && !chat ? <MessagesPane id={id} /> : <section id="pane-messages" hidden />}
       </div>
-      <Details v={v} st={st} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}>
+      <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}>
         {button("start", "primary", "Start the agent")}
         {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
         {button("merge", "primary", words.merge)}
@@ -311,14 +314,13 @@ function waitsWords(flow: any): string {
     : `It waits in ${here}. No step of its workflow starts an agent by itself: move it by hand, or run the agent here.`;
 }
 
-function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, bridge, onStop }: {
+function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, bridge, onStop, now }: {
   hidden: boolean; v: any; st: any; events: Ev[]; blocks: ReturnType<typeof buildConversation>; doing: ReturnType<typeof nowDoing>; projectName: string;
-  view: View; bridge: Bridge; onStop: () => void;
+  view: View; bridge: Bridge; onStop: () => void; now: number;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const asks = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
-  const [, tick] = useState(0);
   const task = v.task;
   const perms: any[] = v.permissions ?? [];
   const working = task.state === "working" && !perms.length;
@@ -362,15 +364,8 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
     if (el.scrollHeight <= el.clientHeight + 1) asks.current?.scrollIntoView({ block: "center" });
     else el.scrollTop = el.scrollHeight;
   }, [askKey]);
-  useEffect(() => {
-    if (!working) return;
-    const t = setInterval(() => tick((n) => n + 1), 1000);
-    return () => clearInterval(t);
-  }, [working]);
   const any = events.some((e) => STREAM_KINDS.has(e.kind));
-  const turn = [...(v.turns ?? [])].reverse().find((t: any) => t.state === "running");
-  const since = turn?.started_ts ?? task.state_ts ?? Date.now() / 1000;
-  const s = Math.max(0, Math.floor(Date.now() / 1000 - since));
+  const s = timeSpent(v, now).current;
   const who = agentName("author", task.speaker);
   const what = doing?.words === "check" ? "Workroom is running the project's check" : `${who} is ${doing?.words ?? "working"}`;
   void st;
@@ -388,11 +383,10 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
       </div>
       <div id="working" className="working" role="status" hidden={!working}>
         <span className="spin" aria-hidden="true" /><span className="w-what" title={what}>{what}</span>
-        <span className="w-time mono">{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`}</span>
+        <span className="w-time mono">{spentWords(s)}</span>
         <button id="working-stop" type="button" onClick={onStop}>Stop</button>
       </div>
-      <div id="asks" ref={asks}>{perms.map((p) => (p.tool === "AskUserQuestion" ? <QuestionCard key={p.id} p={p} />
-        : p.tool === PLAN_TOOL ? <PlanCard key={p.id} p={p} /> : <PermissionCard key={p.id} p={p} projectName={projectName} speaker={task.speaker} />))}</div>
+      <div id="asks" ref={asks}>{perms.map((p) => <AskCard key={p.id} p={p} v={v} projectName={projectName} speaker={task.speaker} />)}</div>
       <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>
       <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files</span>
         <span id="cm-hint-run">{task.state === "working" ? <><kbd>Esc</kbd> stop</> : null}</span></div>

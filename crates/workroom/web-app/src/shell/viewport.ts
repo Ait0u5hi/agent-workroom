@@ -3,19 +3,36 @@
 // takes this part: --vvh is its height and --vvt how far down it starts. data-keyboard says whether a keyboard is up, so
 // the tab bar can step aside. One writer; the numbers are read fresh on every event, once a frame.
 //
-// Dialogs and setup end where the toast strip begins, so it covers none of their buttons either: --toast-room is from
-// the toast's top to the bottom of the frame, which is the bottom of the part of the window that shows.
+// Dialogs, sheets and setup end where the toast strip begins, so it covers none of their buttons and none of them
+// covers it: --toast-room is from the toast's top to the bottom of the frame, which is the bottom of the part of the
+// window that shows. The strip is drawn by the page's program after this starts (shell/toast.tsx), which hands it
+// over with `toastPlaced`.
+let t: HTMLElement | null = null;
+const root = document.documentElement;
+function toastRoom() {
+  if (!t) return;
+  const vv = window.visualViewport, bottom = vv && vv.scale < 1.01 ? vv.offsetTop + vv.height : window.innerHeight;
+  const r = t.getBoundingClientRect();
+  root.style.setProperty("--toast-room", t.hidden ? "0px" : `${Math.max(0, Math.round(bottom - r.top))}px`);
+  // The strip's own place, cut out of the backdrops that are drawn over the whole window (page.css): the rest of the
+  // frame stays under the blur, and only the strip is read and pressed through it.
+  const [L, T, R, B] = [r.left, r.top, r.right, r.bottom].map(Math.round);
+  root.style.setProperty("--toast-hole", t.hidden || !r.height ? "none"
+    : `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${L}px ${T}px, ${R}px ${T}px, ${R}px ${B}px, ${L}px ${B}px, ${L}px ${T}px)`);
+}
+/** The toast strip is in the page: its room is followed from now on, as it shows, goes and changes its words. */
+export function toastPlaced(el: HTMLElement) {
+  if (t === el) return;
+  t = el;
+  new MutationObserver(toastRoom).observe(el, { attributes: true, attributeFilter: ["hidden"], childList: true, subtree: true, characterData: true });
+  toastRoom();
+}
+
 export function startViewport() {
-  const root = document.documentElement;
-  const t = document.getElementById("toast");
-  const toastRoom = () => {
-    if (!t) return;
-    const vv = window.visualViewport, bottom = vv && vv.scale < 1.01 ? vv.offsetTop + vv.height : window.innerHeight;
-    root.style.setProperty("--toast-room", t.hidden ? "0px" : `${Math.max(0, Math.round(bottom - t.getBoundingClientRect().top))}px`);
-  };
-  if (t) new MutationObserver(toastRoom).observe(t, { attributes: true, attributeFilter: ["hidden"], childList: true, subtree: true, characterData: true });
   // On a phone the toast moves down over the tab bar while a dialog or setup is open, so its room changes with them.
   new MutationObserver(() => requestAnimationFrame(toastRoom)).observe(document.body, { attributes: true, attributeFilter: ["hidden"], subtree: true });
+  // A dialog or a sheet of the kit is drawn at the end of the page as it opens, and the strip moves with it there too.
+  new MutationObserver(() => requestAnimationFrame(toastRoom)).observe(document.body, { childList: true });
   window.addEventListener("resize", toastRoom);
 
   const vv = window.visualViewport;

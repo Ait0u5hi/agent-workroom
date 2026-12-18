@@ -23,8 +23,12 @@ const CONTRAST = `(() => {
 const TWICE = `JSON.stringify((() => { const n = {}; for (const e of document.querySelectorAll('[id]')) n[e.id] = (n[e.id] ?? 0) + 1; return Object.keys(n).filter((k) => n[k] > 1); })())`;
 
 try {
+  // A model server on this machine, as on a machine with only a local model. The planner runs as it, and reaches
+  // that server alone, not what Claude Code's own login reaches.
+  await post("/api/accounts", { id: "qwen-here", kind: "claude", label: "Qwen on this machine", base_url: "http://127.0.0.1:8019", model: "qwen", offer: true });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
   for (const [name, about] of [["Planner", "Breaks a goal into steps"], ["Writer", "Drafts the words"], ["Checker", "Reads for mistakes"]]) {
-    await post("/api/orgs/default/agents", { name, kind: "claude", about, instructions: `${name.toLowerCase()}-rule` });
+    await post("/api/orgs/default/agents", { name, kind: "claude", about, instructions: `${name.toLowerCase()}-rule`, ...(name === "Planner" ? { account: "qwen-here" } : {}) });
   }
 
   // ----------------------------------------------------------------------------------------------- the empty page
@@ -115,6 +119,14 @@ try {
   const asks = await b.evaluate(`document.querySelector('#room-asks')?.innerText ?? ''`);
   ok(/Planner waits for you/.test(asks) && /wants to run a command/.test(asks) && /touch asked-and-allowed.txt/.test(asks),
     "the request is in the room, with what would run", asks);
+  // Where it runs and what it reaches are the asking agent's own: its chat's scratch folder (a team chat has no
+  // project), and its account's places (the local server), not those of Claude Code's own login.
+  const planner = (await room(id)).agents.find((a) => a.id === "planner").task;
+  const reach = (await get(`/api/tasks/${planner}`)).network;
+  ok(JSON.stringify(reach) === JSON.stringify(["127.0.0.1:8019"]), "the planner's chat runs as the local server, and reaches it alone", JSON.stringify(reach));
+  ok(/in this chat's own scratch folder, not in a project/.test(asks) && /can reach only 127\.0\.0\.1:8019/.test(asks)
+    && !/copy of the project/.test(asks) && !/api\.anthropic\.com/.test(asks) && !/no network/.test(asks),
+    "the request says the agent runs in its chat's scratch folder and reaches only its own account's server", asks);
   ok(await b.evaluate(`(() => { const a = document.querySelector('#room-asks [data-asks=planner] .perm-allow')?.getBoundingClientRect(), l = document.querySelector('#room-lines').getBoundingClientRect(); return !!a && a.top >= l.top && a.bottom <= l.bottom + 1; })()`),
     "the room scrolls the request into view");
   await w.shot?.("team-asks.png");
@@ -123,6 +135,19 @@ try {
   await b.until(`!document.querySelector('#room-asks') && /Nobody is answering/.test(document.querySelector('#room-status').innerText)`, "the request to go", 15000).catch(() => {});
   ok(!allowed.agents.some((a) => a.waits_for_person) && !(await b.evaluate(`!!document.querySelector('#room-asks')`)) && /Nobody is answering/.test(await b.text("#room-status")),
     "Allow in the room answers the request: the agent goes on, and the request leaves the room", await b.text("#room-status"));
+
+  // A request to start work on a plan is the same card in the room as in the agent's own chat: what it asks in words,
+  // Start work and Keep planning, and no "always allow".
+  await b.type("#room-text", "@planner\nplannone");
+  await b.click("#room-send");
+  await waitFor(async () => (await room(id)).agents.find((a) => a.id === "planner")?.waits_for_person, "the planner to ask to start");
+  await b.until(`!!document.querySelector('#room-asks [data-asks=planner] .plan-start')`, "the plan card in the room", 15000).catch(() => {});
+  const planCard = await b.evaluate(`document.querySelector('#room-asks [data-asks=planner] .plan')?.innerText ?? ''`);
+  ok(/wants to start work on this plan/.test(planCard) && /No plan text was sent/.test(planCard) && !/ExitPlanMode/.test(planCard)
+    && await b.evaluate(`!document.querySelector('#room-asks [data-asks=planner] .perm-more')`),
+    "a request to start work on a plan is shown in the room as the plan card, not as a tool's permission", planCard);
+  await b.click("#room-asks [data-asks=planner] .plan-start");
+  await waitFor(async () => { const v = await room(id); return settled(v) && v.lines.some((l) => l.who === "agent" && /the plan was approved/.test(l.text)) ? v : null; }, "the planner to go on after Start work");
 
   // ----------------------------------------------------------------------------- the agents' chats are the room's
   const st = await get("/api/state");

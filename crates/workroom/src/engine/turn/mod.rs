@@ -333,9 +333,12 @@ impl Engine {
                 .unwrap_or_default(),
             model: task["model"].as_str().unwrap_or("").to_string(),
             effort: task["effort"].as_str().unwrap_or("").to_string(),
-            // A turn that only reads accepts no edit without asking: it accepts none at all.
+            // A turn that only reads accepts no edit without asking: it accepts none at all. Nor does it plan first:
+            // plan mode holds back changes until the person approves a plan, and in a turn that may change nothing
+            // that plan could not be carried out. Its agent reads and reports, as the step asks. The task keeps its
+            // own mode, for the next step that writes.
             mode: match task["mode"].as_str().unwrap_or("ask") {
-                "accept-edits" if read_only => "ask".to_string(),
+                "accept-edits" | "plan" if read_only => "ask".to_string(),
                 mode => mode.to_string(),
             },
             read_only,
