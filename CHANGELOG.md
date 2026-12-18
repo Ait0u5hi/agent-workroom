@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item whose step names an agent of an account that reached its usage limit stays on the account `agent.fallback`
+  moved it to, in its conversation: its follow-ups no longer each start a new conversation with no memory.
 - A turn cut by its account's usage limit starts again after a restart even when another agent asked the item something
   meanwhile; the question no longer takes its place at the start, losing the cut request.
 - At a start, a message you queued for an item goes before another agent's waiting question wakes it, as after a turn,
