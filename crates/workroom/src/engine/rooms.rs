@@ -742,6 +742,7 @@ fn room_told(agent: Option<&str>, text: &str, mark: &str) -> String {
     match agent {
         None => format!("[The person, {mark}]\n{text}\n[End of the person's words, {mark}]"),
         Some(who) => {
+            let who = super::messages::in_header(who, mark);
             format!("[{who}, another agent, {mark}]\n{text}\n[End of {who}'s words, {mark}]")
         }
     }
