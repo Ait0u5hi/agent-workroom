@@ -94,7 +94,9 @@ impl Engine {
             self.messages_to_ended(m["to_task"].as_i64().unwrap_or(0));
         }
         // Then what follows a turn's end, in its order: a message the person queued goes first, and a waiting message
-        // from another agent wakes the item only after it.
+        // from another agent wakes the item only after it. An item whose last turn its account's usage limit cut is
+        // left to the start of that turn again (`resume_tick`), as a turn's end leaves it: a turn started here would
+        // take its place, and the cut request would never run again.
         let items = self
             .db(|c| {
                 db::rows(
@@ -106,6 +108,12 @@ impl Engine {
             .unwrap_or_default();
         for m in items {
             let id = m["id"].as_i64().unwrap_or(0);
+            let cut = self
+                .author_session(id)
+                .is_ok_and(|s| self.waits_for_reset(s["id"].as_i64().unwrap_or(0)));
+            if cut {
+                continue;
+            }
             me.send_queued(id);
             me.messages_after_turn(id);
         }
