@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A command for after Finish that did not end well has Run it again in the task's conversation: once the cause is
+  fixed, the project's command runs again on the merge of the task's last Finish, without finishing anything again.
+  Agents are now told that git reads the task's history read-only there (and not to commit, branch or push), and what
+  Finish does: it merges and runs the project's command for after Finish, and runs no check of its own.
 - Accounts and Agents say that GitHub Copilot CLI is signed in when `copilot login` kept its token in Copilot's own
   `config.json` (a machine with no keyring); before, the row said "Sign-in not known" whatever the file held. Only the
   file's shape is read: whether it names a signed-in account and whether a token entry for it is there. The token is

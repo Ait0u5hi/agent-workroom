@@ -120,6 +120,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    Workroom's data, and the Workroom running when it ends says it in the task's conversation and the record
    (`task.after_finish_start`, `task.after_finish`), also when the command restarted Workroom itself. It is ended
    after an hour. A test in `crates/workroom/tests/flow_after_finish.py` holds that it outlives a stop of Workroom.
+   One that did not end well offers Run it again (`POST /api/tasks/N/after-finish`, the person's button only): the
+   project's command as it is set now runs on the merge commit of the task's last Finish, read from the record's
+   `task.merge`, and is refused while a run of the task has not ended.
    The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
    events a task's conversation is read from stay.
 

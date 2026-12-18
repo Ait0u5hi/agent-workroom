@@ -969,7 +969,7 @@ impl Engine {
             if !conflicts.is_empty() {
                 preface.push_str(&format!(
                     " Bringing {base} in left conflicts in: {}. Resolve them first (keep what both sides meant, remove every \
-                     marker line, do not run git).",
+                     marker line; do not commit, Workroom does).",
                     conflicts.join(", ")
                 ));
             }
