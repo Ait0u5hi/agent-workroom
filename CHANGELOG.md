@@ -24,7 +24,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Security: the proxy refuses fd20:ce::254 for a listed name; a `localhost` name reaches loopback addresses only; an
   API-key account's provider name is joined as a listed name is (refused with 403 when it resolves to this machine).
 - Security: a read-only bind (`agent.extra_ro`) is refused when it meets any kind's default sign-in, a home folder that
-  holds keys, or the data folder, and is checked again before every turn.
+  holds keys, or the data folder, and is checked again before every turn. A folder of downloaded packages in one
+  (`~/.cargo/registry`, `~/.cargo/git`, `~/.gradle/caches`, `~/.m2/repository`) may still be shown.
 - Security: a removed account's id cannot be taken by a new account while items or named agents still use it; account
   checks refuse instead of passing when the database cannot be read.
 - Security: an ACP agent's sandbox opens only the remote tool places it was built with.

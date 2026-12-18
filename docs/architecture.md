@@ -185,7 +185,8 @@ own command in their own terminal, and to ask "am I signed in?" Workroom sets th
 not at all: its sandbox is shown that account's sign-in file, in the same place and behind the same wall as the default
 login's, and a task whose account is gone does not start with another login. Every agent, whichever account it runs
 as, is refused a tool folder or a read-only bind (`agent.extra_ro`) that holds or lies in any account's login folder,
-any kind's default sign-in or a folder of the home folder that holds keys, checked again before every turn. And Workroom moves work between accounts only
+any kind's default sign-in or a folder of the home folder that holds keys (a folder of downloaded packages in one, such as
+`~/.cargo/registry`, may be shown), checked again before every turn. And Workroom moves work between accounts only
 where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default),
 and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
 outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder

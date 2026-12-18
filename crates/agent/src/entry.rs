@@ -67,6 +67,14 @@ const PRIVATE_FOLDERS: [&str; 20] = [
     ".ssh",
     ".terraform.d",
 ];
+/// Folders of downloaded packages inside the private folders above, which hold no keys and which builds read: an
+/// `agent.extra_ro` bind may show one (`~/.cargo/registry`), never the private folder around it.
+const PACKAGE_CACHES: [&str; 4] = [
+    ".cargo/registry",
+    ".cargo/git",
+    ".gradle/caches",
+    ".m2/repository",
+];
 /// Programs that the fence's way to the network and the agent's command sandbox find by name. A tool folder comes
 /// first on PATH, so one with its own copy of any of these would stand in for the system's.
 const NEEDED_FROM_THE_SYSTEM: [&str; 5] = ["bash", "bwrap", "sh", "sleep", "socat"];
@@ -816,9 +824,15 @@ fn bind_place(
             "holds or lies in ~/{file}, a sign-in of an agent program; an agent is shown nothing of a sign-in"
         ));
     }
+    // A folder of downloaded packages in one of them, and what is in it, holds no keys: it is not private. By its
+    // real place too, so a link in it to a private place is not let through.
+    let in_cache = PACKAGE_CACHES.iter().any(|c| {
+        let cache = home.join(c);
+        named.starts_with(&cache) && settled(named).starts_with(settled(&cache))
+    });
     if let Some(name) = PRIVATE_FOLDERS
         .iter()
-        .find(|n| folders_meet(named, &home.join(n)))
+        .find(|n| !in_cache && folders_meet(named, &home.join(n)))
     {
         return bad(format!(
             "holds or lies in ~/{name}, and agents are shown nothing of that: it can hold keys or sign-ins"
@@ -1635,6 +1649,18 @@ mod tests {
             assert!(err.contains(why), "{src}: {err}");
         }
         assert!(with("claude", &bind(".copilot")).is_err());
+        // A folder of downloaded packages inside one of those holds no keys, and builds read it: it may be shown. Not
+        // the folder above it, nor a link from there to a private place.
+        for d in [".cargo/registry", ".cargo/git", ".m2/repository"] {
+            std::fs::create_dir_all(me.join(d)).unwrap();
+            assert!(with("copilot", &bind(d)).is_ok(), "{d}");
+        }
+        std::fs::create_dir_all(me.join(".cargo/registry/cache")).unwrap();
+        assert!(with("copilot", &bind(".cargo/registry/cache")).is_ok());
+        std::os::unix::fs::symlink(me.join(".ssh"), me.join(".cargo/registry/keys")).unwrap();
+        for src in [".cargo", ".cargo/registry/keys", ".cargo/credentials.toml"] {
+            assert!(with("copilot", &bind(src)).is_err(), "{src}");
+        }
         // Before each turn the binds are looked at again: a link pointed elsewhere since is refused.
         let mut agent = with("copilot", &bind("handy")).unwrap();
         agent.kind = AgentKind::Copilot;
