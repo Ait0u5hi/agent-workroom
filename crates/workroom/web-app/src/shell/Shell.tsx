@@ -128,7 +128,9 @@ export function Shell() {
   return (
     <SidebarProvider className="min-h-0 flex-1">
       <Side st={st} view={route.view} openId={openId} />
-      <div data-slot="sidebar-inset" className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
+      {/* The width beside the side column is what the pages lay themselves out by (container "main"), not the window's:
+          with the column open, a window of 900 px leaves a page about 640. */}
+      <div data-slot="sidebar-inset" className="@container/main relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <Top st={st} projectName={projectName} />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
         <main id="main" className={cn(isReady && (route.view === "task" || (phone && teamRoom)) && "full", isReady && !phone && teamRoom && "room")}>
@@ -166,7 +168,7 @@ export function Shell() {
 
 function Top({ st, projectName }: { st: any; projectName: (id: number) => string }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   return (
-    <header id="top" className="kit flex h-13 flex-none items-center gap-2 border-b border-border/70 bg-background/80 px-3 backdrop-blur-md max-[640px]:pt-[env(safe-area-inset-top)] min-[641px]:px-5">
+    <header id="top" className="kit @container/top flex h-13 flex-none items-center gap-2 border-b border-border/70 bg-background/80 px-3 backdrop-blur-md max-[640px]:pt-[env(safe-area-inset-top)] min-[641px]:px-5">
       <MenuButton />
       <Jump st={st} projectName={projectName} />
       <span className="flex-1"></span>
@@ -206,7 +208,9 @@ function usePlaced(id: string) {
   return ref;
 }
 
+// Where the top bar is narrow, a chip keeps its icon and puts its words where a screen reader still reads them (WORDS).
 const CHIP = "wb-press inline-flex h-8 flex-none items-center gap-1.5 rounded-full border px-3 font-mono text-[11.5px] whitespace-nowrap transition-colors duration-(--wb-dur-micro) hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-[640px]:hidden";
+const WORDS = "@max-3xl/top:sr-only";
 const POP = "wb-float m-0 w-[min(380px,calc(100vw-16px))] rounded-2xl border bg-popover p-4 text-popover-foreground text-sm [inset:auto] fixed";
 
 // Where agents run, in a few words, with the detail in its popover.
@@ -221,8 +225,8 @@ function WallButton({ st }: { st: any }) { // eslint-disable-line @typescript-es
   const Ic = !st || fenced ? ShieldCheck : ShieldAlert;
   return (
     <>
-      <button id="agent-line" className={cn(CHIP, !st || fenced ? "border-border text-muted-foreground" : "border-wb-s-red/40 bg-wb-s-red-bg text-wb-s-red")} type="button" popoverTarget="wall-pop" aria-haspopup="dialog">
-        {st ? <Ic className="size-3.5" /> : null}{words}
+      <button id="agent-line" className={cn(CHIP, !st || fenced ? "border-border text-muted-foreground" : "border-wb-s-red/40 bg-wb-s-red-bg text-wb-s-red")} type="button" popoverTarget="wall-pop" aria-haspopup="dialog" title={words}>
+        {st ? <Ic className="size-3.5" /> : null}<span className={cn(st && WORDS)}>{words}</span>
       </button>
       <div id="wall-pop" className={POP} popover="auto" aria-label="Where agents run" ref={pop}>
         <h4 className="mb-2 font-display text-base font-bold tracking-tight">Where agents run</h4>
@@ -248,7 +252,7 @@ function RecordButton() {
   return (
     <>
       <button id="record-pill" className={cn(CHIP, ok === null ? "border-border text-muted-foreground" : ok ? "border-wb-s-green/30 bg-wb-s-green-bg text-wb-s-green" : "border-wb-s-red/40 bg-wb-s-red-bg text-wb-s-red")}
-        type="button" popoverTarget="record-pop" aria-haspopup="dialog">{ok === null ? <ScrollText className="size-3.5" /> : ok ? <Check className="size-3.5" /> : <ShieldAlert className="size-3.5" />}{words}</button>
+        type="button" popoverTarget="record-pop" aria-haspopup="dialog" title={words}>{ok === null ? <ScrollText className="size-3.5" /> : ok ? <Check className="size-3.5" /> : <ShieldAlert className="size-3.5" />}<span className={cn(ok !== null && WORDS)}>{words}</span></button>
       <div id="record-pop" className={POP} popover="auto" aria-label="The record" ref={pop}>
         <h4 className="mb-2 font-display text-base font-bold tracking-tight">The record of every step</h4>
         <p className="text-muted-foreground">{q.isError ? `It cannot be read: ${(q.error as Error).message}` : !v ? "Not checked yet."
@@ -269,7 +273,7 @@ function LiveChip() {
   useEffect(() => live.listen({ status: (x) => { if (x !== "connecting") setS(x); } }), []);
   return (
     <span id="live" className={cn("inline-flex flex-none items-center gap-1.5 font-mono text-[11px]", s === "live" ? "on text-wb-s-green" : "off text-wb-s-red")} title="The live connection to Workroom">
-      <span className={cn("size-2 rounded-full", s === "live" ? "wb-live bg-wb-s-green" : "bg-wb-s-red")}></span>{s}
+      <span className={cn("size-2 rounded-full", s === "live" ? "wb-live bg-wb-s-green" : "bg-wb-s-red")}></span><span className="min-[641px]:@max-3xl/top:sr-only">{s}</span>
     </span>
   );
 }
@@ -343,14 +347,14 @@ function Jump({ st, projectName }: { st: any; projectName: (id: number) => strin
   const tasks = items.filter((x) => x.task), cmds = items.filter((x) => x.cmd);
   const head = "px-2.5 pb-1 pt-2 font-mono text-[11px] text-muted-foreground";
   return (
-    <div className="relative w-[min(420px,40vw)] max-[640px]:hidden">
+    <div className="relative min-w-36 max-w-[420px] flex-1 max-[640px]:hidden">
       <label className="flex h-9 items-center gap-2 rounded-full border bg-card px-3.5 text-muted-foreground transition-colors duration-(--wb-dur-micro) focus-within:border-ring">
         <Search className="size-4 flex-none" />
         <input id="jump" ref={input} type="search" placeholder="Jump to a task or a command" autoComplete="off" spellCheck={false} aria-label="Jump to a task or a command"
           className="min-w-0 flex-1 text-sm text-foreground focus-visible:outline-none placeholder:text-muted-foreground"
           role="combobox" aria-expanded={open} aria-controls="jump-menu" aria-autocomplete="list" aria-activedescendant={open && items.length ? `jump-${on}` : undefined}
           value={text} onFocus={() => setOpen(true)} onInput={() => { setAt(0); setOpen(true); }} onBlur={() => setOpen(false)} onChange={(e) => { setText(e.target.value); setAt(0); setOpen(true); }} onKeyDown={keys} />
-        <kbd className="rounded border bg-muted px-1.5 font-mono text-[11px]">Ctrl K</kbd>
+        <kbd className="rounded border bg-muted px-1.5 font-mono text-[11px] @max-xl/top:hidden">Ctrl K</kbd>
       </label>
       <div id="jump-menu" ref={menu} className="wb-float wb-enter absolute left-0 top-[calc(100%+6px)] z-30 max-h-[min(70vh,540px)] w-[max(100%,460px)] overflow-y-auto rounded-2xl border bg-popover p-1.5 text-sm text-popover-foreground" role="listbox" aria-label="Tasks and commands" hidden={!open}>
         {!open ? null : items.length ? <>
@@ -374,7 +378,8 @@ function needsOf(st: any): number { // eslint-disable-line @typescript-eslint/no
 function NavItem({ view, now, icon: Ic, words, count, countId, warn }: { view: View; now: View; icon: Icon; words: string; count?: number | string; countId?: string; warn?: boolean }) {
   const { setOpenMobile } = useSidebar();
   return (
-    <SidebarMenuItem>
+    // Its count sits on the button's row, over the button's own background when it is the open view: meant so.
+    <SidebarMenuItem data-may-overlap>
       <SidebarMenuButton isActive={view === now} data-view={view} className={cn("nav-item h-9", view === now && "on")}
         onClick={() => { logAction("nav.open", { id: view }); setOpenMobile(false); go(view); }}>
         <Ic className={cn(view === now && "text-primary")} /><span>{words}</span>

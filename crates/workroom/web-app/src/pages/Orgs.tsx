@@ -282,7 +282,7 @@ export default function OrgsPage() {
             action={<Button className="wb-press h-9 rounded-full" onClick={() => setDraft({ name: "", about: "", notes: "" })}><Plus />New organization</Button>} />
         </div>
       ) : (
-        <div id="org-list" className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div id="org-list" className="grid gap-4 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
           {orgs.map((o, i) => (
             <OrgCard key={o.id} o={o} current={o.id === currentId} delay={Math.min(i, 6) * 40}
               onEdit={() => setDraft({ id: o.id, name: o.name ?? "", about: o.about ?? "", notes: o.notes ?? "" })}

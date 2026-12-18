@@ -66,6 +66,16 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Accounts opens at once: what each program said (its version, its sign-in, `agy usage --json`, a model server's
   `/v1/models`) is kept a short while and asked again in the background, where every visit waited some 2 seconds for
   the programs. "Check again" on Accounts and Agents asks every program again now.
+- The page no longer draws things on top of each other at some window sizes. Its pages laid themselves out by the
+  window's width, which counts the left column too: a window 900 px wide (or a larger one zoomed in) showed Accounts'
+  five-column table in about 600 px, so its headings, badges and switches ran over the account names, and the top bar's
+  buttons ran off the right edge between 641 and 900 px. Now the pages lay out by the width beside the left column
+  (a CSS container, `main`; also right when the column is closed with Ctrl+B): Accounts, Tools, budgets and schedules
+  are tables only where the table fits and one row under another below that, cards fill a row by the room there is,
+  and the top bar's chips keep their icon and hide their words where it is narrow. On a phone the Record's rows no
+  longer print their number, time and who on top of each other. A page check (`pages-layout.mjs`) opens every place at
+  17 sizes, from 320 to 1920 px wide and with the column closed, and fails on words, controls or icons that overlap,
+  words cut off at the window's edge, and a box that hides part of what it holds.
 
 - The page works when it is opened at a plain-http address that is not this machine's own name (another computer on
   the network, a Tailscale name, a host name, after the page password). There the browser leaves out
