@@ -13,6 +13,13 @@ def account_limits(base, others):
         project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         t3 = h.new_task(project, "say first", title="Talks later", start=True)
         h.wait(t3, lambda v: idle(v) and v["turns"])
+        # A refusal that a later event lifts (allowed again) is no limit: a turn that then fails for another reason
+        # rests no account.
+        tl = h.new_task(project, "ratelimit rejected\nratelimit allowed\nfail", title="Lifted", start=True)
+        vl = h.wait(tl, lambda v: idle(v) and v["turns"])
+        check(vl["turns"][-1]["state"] == "failed" and not record_of(h, tl, "account.rest")
+              and not [a for a in h.ok("GET", "/api/accounts")["accounts"] if a["resting_until"]],
+              "a refused limit that a later event allows again, then a crash, rests no account", str(record_of(h, tl, "account.rest")))
         t = h.new_task(project, "limit 12\nwritenow after.txt ok", title="Cut by the limit", start=True)
         v = h.wait(t, lambda v: idle(v) and v["turns"])
         rest = record_of(h, t, "account.rest")

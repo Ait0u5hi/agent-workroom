@@ -69,11 +69,9 @@ impl Engine {
                         "waiting": if self.agent_of_task(task_id).is_ok_and(|a| a.server.as_ref().is_some_and(|s| s.key.is_none())) { "server" } else { "model" }}),
                 );
             }
-            "rate_limit_event" => {
-                if let Some(limit) = super::rest::limit_of(&v) {
-                    end.limit = Some(limit);
-                }
-            }
+            // The last word on the account's limit is what holds: a refusal that a later event lifts (the
+            // account allowed again, or going on on paid overage) is no limit of the turn.
+            "rate_limit_event" => end.limit = super::rest::limit_of(&v),
             "assistant" => {
                 // A subagent's answers have a context of their own.
                 if v["parent_tool_use_id"].is_null() {

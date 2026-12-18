@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A usage limit that Claude Code says was lifted again later in the turn (allowed again, or on paid overage) no longer
+  rests the account when the turn then fails for another reason.
 - Another program's "Rate limit reached for requests" or "context length limit reached" no longer rests its account
   for an hour and starts the turn again by itself: only Claude Code's own words for its usage limit are read so.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
