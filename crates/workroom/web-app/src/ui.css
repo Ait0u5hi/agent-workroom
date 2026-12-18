@@ -12,6 +12,16 @@
 /* The workflow graph (React Flow, MIT): its structural styles; its colours are set from the theme below. */
 @import "@xyflow/react/dist/base.css" layer(components);
 @import "../../web/design/theme.css";
+/* The status roles' quiet fills, `bg-wb-s-green-bg` and the others, as AI_RULES.md names them: theme.css (a pinned
+   copy) has their --wb-s-*-bg variables, light and dark, but gives Tailwind only the status inks. They are given here,
+   from the same variables. */
+@theme inline {
+  --color-wb-s-amber-bg: var(--wb-s-amber-bg);
+  --color-wb-s-blue-bg: var(--wb-s-blue-bg);
+  --color-wb-s-green-bg: var(--wb-s-green-bg);
+  --color-wb-s-purple-bg: var(--wb-s-purple-bg);
+  --color-wb-s-red-bg: var(--wb-s-red-bg);
+}
 @import "./page.css" layer(legacy);
 @source "./";
 

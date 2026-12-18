@@ -80,6 +80,31 @@ try {
   await b.key("Escape");
   await sleep(300);
 
+  // A tab that opened the window before an update reads the list again when it is opened again. The program before
+  // the update is played by its answer: the list without its newest entry.
+  const stopOld = await b.onLoad(`(() => {
+    const real = window.fetch.bind(window); let first = true;
+    window.fetch = async (u, o) => {
+      const r = await real(u, o);
+      if (!String(u).includes('/api/news') || !first) return r;
+      first = false;
+      const body = await r.json();
+      return new Response(JSON.stringify({ ...body, entries: body.entries.slice(1) }), { status: 200, headers: { 'content-type': 'application/json' } });
+    };
+  })()`);
+  await b.reload();
+  await b.wait("#bell", 15000);
+  await openFromMenu(false);
+  ok(!(await b.evaluate(`!!document.querySelector('${BOX} [data-news="${NEWS[0].id}"]')`)), "(the window first shows the list as the program before the update had it)");
+  await b.key("Escape");
+  await sleep(300);
+  await openFromMenu(false);
+  await b.until(`!!document.querySelector('${BOX} [data-news="${NEWS[0].id}"]')`, "the new entry", 10000).catch(() => {});
+  ok(await b.evaluate(`!!document.querySelector('${BOX} [data-news="${NEWS[0].id}"]')`), "opened again, the window reads the list again and shows the newest entry");
+  await b.key("Escape");
+  await sleep(300);
+  await stopOld();
+
   // ------------------------------------------------------------------------------ desktop and phone, light and dark
   for (const [size, wd, ht] of [["desktop", 1440, 900], ["phone", 390, 844]]) {
     for (const theme of ["light", "dark"]) {

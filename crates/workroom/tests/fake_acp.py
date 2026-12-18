@@ -72,7 +72,11 @@ def update(sid, u):
 
 
 def save():
-    json.dump(conversation, open(os.path.join(store, conversation["id"] + ".json"), "w"))
+    # Replaced whole, so a stand-in killed while it writes leaves the last conversation, not an empty file.
+    path = os.path.join(store, conversation["id"] + ".json")
+    with open(path + f".{os.getpid()}.tmp", "w") as f:
+        json.dump(conversation, f)
+    os.replace(path + f".{os.getpid()}.tmp", path)
 
 
 def say(sid, text):

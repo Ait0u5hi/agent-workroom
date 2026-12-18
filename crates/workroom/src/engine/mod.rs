@@ -554,6 +554,10 @@ struct TurnCtx {
     /// What the turn's agent was told for taking the item over from another agent (`agent_for_turn`), empty when
     /// it took nothing over: told again by a retry that starts a new conversation.
     switch_told: String,
+    /// Who started the turn (the record's actor of its prompt), and what set that off (the record's principal),
+    /// for a start again of it by Workroom after its account's usage limit cut it.
+    by: String,
+    principal: Option<String>,
 }
 
 #[derive(Default)]
@@ -618,8 +622,9 @@ pub struct Engine {
     backup_next: Mutex<i64>,
     /// A backup is being made now.
     backing_up: AtomicBool,
-    /// When the clock thread last looked (`intake.rs`); 0 before its first look. `health` reads it.
-    ticked: AtomicI64,
+    /// What the clock thread has done lately (`intake.rs`): when it last got on, whether a look is under way, and
+    /// how many looks in a row failed. `health` reads it.
+    clock_seen: health::ClockSeen,
     /// When this engine started.
     started_ts: i64,
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
@@ -690,19 +695,31 @@ impl Engine {
         }
         write_wall(&home)?;
         let conn = db::open(&crate::paths::db_file(&home))?;
-        // The projects of the database, besides the file's own: no account's login folder is in one, or the start is
-        // refused, as it is for a project of the file.
+        // The projects of the database, besides the file's own: an account whose login folder is in one is not used,
+        // and the settings say why. The start is not refused for it: no project is taken out of the database, so
+        // a Workroom that knew such a project before the rule would not start again, and the account could not be
+        // changed from the page.
         let projects: Vec<PathBuf> = db::rows(&conn, "SELECT path FROM projects", [])?
             .iter()
             .filter_map(|r| r["path"].as_str().map(PathBuf::from))
             .collect();
-        crate::settings::logins_outside(&cfg.agents, &projects)?;
+        let mut agents_now = cfg.agents.clone();
+        let login_problem = crate::settings::without_logins_in(&mut agents_now, &projects);
+        // A sign-in file in a project is still refused: git would take it into a commit.
+        crate::settings::logins_outside(&agents_now, &projects)?;
+        let words = crate::settings::Settings::load()
+            .ok()
+            .and_then(|s| crate::settings::word_warnings(&s));
+        let login_problem = match (login_problem, words) {
+            (Some(a), Some(b)) => Some(format!("{a} {b}")),
+            (a, b) => a.or(b),
+        };
         let store = Store::open(&crate::paths::db_file(&home))?;
         let record = Record::new(crate::paths::record_file(&home));
         let agents = (
             Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
-            Arc::new(cfg.agents.clone()),
-            None,
+            Arc::new(agents_now),
+            login_problem,
         );
         let engine = Arc::new(Engine {
             home,
@@ -727,7 +744,7 @@ impl Engine {
             awaiting: Mutex::new(messages::Awaiting::default()),
             backup_next: Mutex::new(0),
             backing_up: AtomicBool::new(false),
-            ticked: AtomicI64::new(0),
+            clock_seen: health::ClockSeen::default(),
             started_ts: now(),
             tidied: Mutex::new(0),
         });
@@ -810,6 +827,11 @@ impl Engine {
             .to_string();
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
         hub.retain(|tx| tx.try_send(line.clone()).is_ok());
+        drop(hub);
+        // An ask answered or cancelled, an item that moved on: what the bell told of it is settled, and read.
+        if task_id != 0 && matches!(kind, "state" | "answer") {
+            self.read_settled_notices(task_id);
+        }
         id
     }
 
@@ -941,12 +963,12 @@ impl Engine {
             let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
             // The projects this Workroom knows, besides the file's own: no login folder is in one.
             crate::settings::logins_outside(&agents, &projects)?;
-            Ok(agents)
+            Ok((agents, crate::settings::word_warnings(&s)))
         });
         now.0 = seen;
         let mut changed_tools = Vec::new();
         match read {
-            Ok(agents) => {
+            Ok((agents, words)) => {
                 // A tool changed or gone: what was answered "always allow" for it goes (`tools_changed_by_hand`).
                 changed_tools = now
                     .1
@@ -956,11 +978,13 @@ impl Engine {
                     .map(|was| was.id.clone())
                     .collect();
                 now.1 = Arc::new(agents);
-                now.2 = None;
+                // A word that is none of its setting's is used as its narrowest, and said.
+                now.2 = words;
             }
             Err(why) => {
-                eprintln!("workroom: the settings file changed but cannot be used, so agents keep the settings from before: {why}");
-                now.2 = Some(why);
+                let said = format!("The settings file changed but cannot be used, so agents keep the settings from before: {why}");
+                eprintln!("workroom: {said}");
+                now.2 = Some(said);
             }
         }
         let agents = now.1.clone();
@@ -989,7 +1013,8 @@ impl Engine {
         port == page_port && names_the_page(host, port, started("host").as_deref())
     }
 
-    /// Why the settings file as it is now is not what agents run with, when it is not.
+    /// Why the settings file as it is now is not what agents run with, when it is not: a whole sentence, which the
+    /// page shows as it is.
     pub(crate) fn agents_problem(&self) -> Option<String> {
         self.agents();
         lock(&self.agents).2.clone()
@@ -1599,6 +1624,7 @@ impl Engine {
         }
         let chat = project["kind"] == chats::CHATS;
         task["chat"] = json!(chat);
+        let agent = self.task_agent(task_id).ok();
         // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
         // offered, and what the workflow last did.
         let workflow = self.flow_view(&task);
@@ -1623,7 +1649,10 @@ impl Engine {
             "check": self.last_check(task_id),
             // The places the task's agent reaches, as its sandbox is made (`AgentEntry::reaches`): its account's own,
             // not those of what new work runs as. None when the settings no longer offer what it runs as.
-            "network": self.task_agent(task_id).ok().map(|a| a.reaches()),
+            "network": agent.as_ref().map(|a| a.reaches()),
+            // What a command the agent runs reaches: Claude Code's own command sandbox, switched on by the wall,
+            // takes the network from its commands (`wall::settings`); another program's commands reach what it does.
+            "commands_network": agent.as_ref().map(|a| if a.protocol() == Protocol::ClaudeStream { Vec::new() } else { a.reaches() }),
             "workflow": workflow,
             "queued": queued,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,
@@ -1659,7 +1688,7 @@ impl Engine {
         // Where the base branch is now, for an open task: it may have moved on since the task started, and a finish
         // merges onto where it is then, not onto `base`.
         let mut base_tip = String::new();
-        let (d, head, dir) = if wt.is_dir() {
+        let (d, head, dir) = if wt.is_dir() && worktree::is_worktree(wt) {
             let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
             if !TaskState::is_closed(&task) {
                 let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;

@@ -50,6 +50,42 @@ const CONTEXT_REQUEST: &str = "workroom-context";
 /// answer at all).
 const CONTEXT_WAIT_MS: u64 = 3000;
 
+/// What follows a turn, as its end decided it.
+pub(super) enum TurnAfter {
+    /// What follows any turn: the check, the workflow, the team chat.
+    Done,
+    /// Workroom starts the turn again at once, with this prompt, by whom and with what.
+    Again {
+        prompt: String,
+        by: String,
+        extra: Box<composer::Extra>,
+    },
+    /// Its account's usage limit cut the turn, which starts again once the limit resets (`rest.rs`): what follows a
+    /// turn follows that one.
+    WaitsForReset,
+}
+
+/// What a turn's agent is told before its message, first to last: that files of its last turn were put back for a
+/// token, that the item moved to another account, then what its caller gave, or else what a switch of agent tells.
+fn preface_of(
+    given: String,
+    switch: Option<&str>,
+    moved: Option<String>,
+    tokens: Option<String>,
+) -> String {
+    let base = if given.is_empty() {
+        switch.unwrap_or("").to_string()
+    } else {
+        given
+    };
+    [tokens, moved, Some(base)]
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 /// What a turn's start writes to the database.
 pub(super) struct TurnRow<'a> {
     pub sid: i64,
@@ -59,6 +95,8 @@ pub(super) struct TurnRow<'a> {
     pub read_only: bool,
     /// The waiting message the turn sends, which leaves the line as the turn is written.
     pub queued: Option<i64>,
+    /// The person starts it (their message): an item whose workflow waits for them waits no more.
+    pub by_person: bool,
 }
 
 /// A turn that was written: its id, its number in its session, the turns allowed past a budget that it used, and
@@ -68,6 +106,8 @@ pub(super) struct Begun {
     pub turn_no: i64,
     pub allowed: Vec<i64>,
     pub taken: Option<Value>,
+    /// The item waited for the person (its workflow asked them, or stopped), and the person's turn ended that.
+    pub answered: bool,
 }
 
 /// Write a turn's start: the waiting message it sends taken out of the line, the turns it uses of those allowed past
@@ -107,6 +147,7 @@ pub(super) fn begin_in_db(
         params![row.sid],
     )?;
     super::task_state(&tx, row.task_id, TaskState::Working, "")?;
+    let answered = row.by_person && answer_wait(&tx, row.task_id)?;
     let n = db::one(
         &tx,
         "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1",
@@ -118,7 +159,36 @@ pub(super) fn begin_in_db(
         turn_no: n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)),
         allowed,
         taken,
+        answered,
     }))
+}
+
+/// The person wrote to an item whose workflow waits for them (a step asked them, or the workflow stopped): their
+/// message is their answer, and the item goes on from it, as "write to it to go on" says. It waits for them no more,
+/// so what waits behind it (a message they queued during this turn, another agent's question) goes on too. An item
+/// held until the person lets it in stays held: only Let it in does that. Says whether it waited.
+fn answer_wait(c: &Connection, task_id: i64) -> Result<bool, String> {
+    let Some(task) = db::one(c, "SELECT flow FROM tasks WHERE id = ?1", params![task_id])? else {
+        return Ok(false);
+    };
+    let mut flow = match task["flow"]
+        .as_str()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+    {
+        Some(f) if f.is_object() => f,
+        _ => return Ok(false),
+    };
+    if !matches!(flow["waiting"].as_str(), Some("asked" | "flagged")) {
+        return Ok(false);
+    }
+    flow["waiting"] = json!("");
+    flow["why"] = json!("");
+    db::exec(
+        c,
+        "UPDATE tasks SET flow = ?1 WHERE id = ?2",
+        params![flow.to_string(), task_id],
+    )?;
+    Ok(true)
 }
 
 impl Engine {
@@ -189,21 +259,24 @@ impl Engine {
         // starts after all (a budget or a resting account refuses it, say): the next turn that does start finds the
         // switch still to make, and its agent is told what it takes over. That the agent took the turn is said only
         // once the turn is there.
-        let before = (decides && Self::on_own_workflow(&task)).then(|| (task.clone(), s.clone()));
+        // A move to another account after a usage limit (below) is given back the same way.
+        let before = (task.clone(), s.clone());
+        let changed = std::cell::Cell::new(decides && Self::on_own_workflow(&task));
         let give_back = |e: Refusal| {
-            if let Some((task, session)) = &before {
-                self.agent_back(task, Some(session));
+            if changed.get() {
+                self.agent_back(&before.0, Some(&before.1));
             }
             e
         };
+        // What the agent is told first is put together once the turn is there, from the message as it left the
+        // line: a preface its caller gave, else what a switch of agent tells, after a move to another account, after
+        // files put back for a token.
+        let given_preface = std::mem::take(&mut extra.preface);
+        // Read before this turn is written: it is about the session's last turn, which this one is not yet.
+        let tokens = self.tokens_note(sid);
         let mut switch = None;
         let (s, task) = if decides {
             switch = self.agent_for_turn(&task, sid, text).map_err(give_back)?;
-            if let Some(sw) = &switch {
-                if extra.preface.is_empty() {
-                    extra.preface = sw.told.clone();
-                }
-            }
             (
                 self.row("sessions", sid).map_err(give_back)?,
                 self.row("tasks", task_id).map_err(give_back)?,
@@ -213,25 +286,20 @@ impl Engine {
         };
         // The item's account rests after its usage limit: where the person listed accounts to go on with
         // (`agent.fallback`), the item moves to the next one free, in a new conversation.
-        let (s, task) = match self.fall_back(task_id, sid)? {
-            Some(told) => {
-                extra.preface = if extra.preface.is_empty() {
-                    told
-                } else {
-                    format!("{told}\n\n{}", extra.preface)
-                };
-                (self.row("sessions", sid)?, self.row("tasks", task_id)?)
+        // The move is made here, and given back with the rest when no turn starts; it is said once the turn is there.
+        let moved = self.fallback_to(task_id);
+        let mut other_kind = false;
+        let (s, task) = match &moved {
+            Some((from, to, _)) => {
+                changed.set(true);
+                other_kind = self.fall_back(task_id, sid, from, to).map_err(give_back)?;
+                (
+                    self.row("sessions", sid).map_err(give_back)?,
+                    self.row("tasks", task_id).map_err(give_back)?,
+                )
             }
             None => (s, task),
         };
-        // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
-        if let Some(note) = self.tokens_note(sid) {
-            extra.preface = if extra.preface.is_empty() {
-                note
-            } else {
-                format!("{note}\n\n{}", extra.preface)
-            };
-        }
         // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
         // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
         // it (the workflow, or a person's message).
@@ -269,6 +337,7 @@ impl Engine {
             head: &head,
             read_only,
             queued: extra.queued,
+            by_person: by == "person",
         };
         let begun = self
             .db(|c| begin_in_db(c, &row, |c| budget.take_allowed(c)))
@@ -278,15 +347,20 @@ impl Engine {
             turn_no,
             allowed,
             taken,
+            answered,
         }) = begun
         else {
             return Err(give_back(no(404, "that message is not waiting any more")));
         };
         // The turn is there. It takes over from one its account's limit cut, which then does not start again.
         self.drop_resume(task_id);
-        // And the agent that takes it over from another is said, on the item and in the record.
-        if let Some(sw) = &switch {
-            self.agent_switch_said(task_id, sid, sw);
+        if answered {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": "You wrote to the item: its workflow goes on from your message.", "workflow": {"waiting": ""}}),
+            );
         }
         // A waiting message goes as it was when it left the line, with what the person changed in it until then.
         let text = match &taken {
@@ -299,12 +373,40 @@ impl Engine {
             None => text.to_string(),
         };
         let text = text.as_str();
-        self.budget_passed(&budget);
+        if let Some(sw) = switch.as_mut() {
+            sw.told_before(
+                task["title"].as_str().unwrap_or(""),
+                task["prompt"].as_str().unwrap_or(""),
+                text,
+            );
+        }
+        // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
+        extra.preface = preface_of(
+            given_preface,
+            switch.as_ref().map(|sw| sw.told.as_str()),
+            moved
+                .as_ref()
+                .map(|(from, to, _)| Self::fallback_told(from, to)),
+            tokens,
+        );
+        // And the agent that takes it over from another is said, on the item and in the record, as is a move to
+        // another account.
+        if let Some(sw) = &switch {
+            self.agent_switch_said(task_id, sid, sw);
+        }
+        if let Some(m) = &moved {
+            self.fallback_said(task_id, sid, m, other_kind);
+        }
         self.meter_begin(turn_id, &task, &agent, by);
         // Messages from other agents: those a wake took for this turn, and those that wait for the item, told before
         // what started the turn. They are the turn's, with their chain, before it can run; that they were given is
         // recorded once it has started, and they wait again if it does not.
         let handed = self.messages_for_turn(task_id, turn_id, &mut extra);
+        // A start again after its account's usage limit goes on along the cut turn's chain of messages, so the hop
+        // count of what it sends holds.
+        if let Some(a) = extra.after_limit.as_ref().filter(|a| a.chain > 0) {
+            self.resume_chain(turn_id, a.chain, a.hop);
+        }
         extra.mentions =
             composer::mentions_in(text, Path::new(task["worktree"].as_str().unwrap_or("")));
         let ctx = TurnCtx {
@@ -347,6 +449,8 @@ impl Engine {
             extra,
             allowed,
             switch_told: switch.map(|sw| sw.told).unwrap_or_default(),
+            by: by.to_string(),
+            principal: actions::acting_for(),
         };
         let attached = ctx.extra.shown();
         self.emit(
@@ -362,7 +466,8 @@ impl Engine {
             by,
             "prompt.send",
             json!({"session": sid, "turn": turn_id, "role": role, "resumes": ctx.resume, "text": clip(text, 2000), "head": head,
-                "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode}),
+                "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode,
+                "after_limit": ctx.extra.after_limit.is_some()}),
         );
         // The task was set working with the turn, above; pages hear it here, after the prompt.
         self.emit(
@@ -385,31 +490,47 @@ impl Engine {
                         .and_then(|r| r["result"].as_str())
                         .unwrap_or(&end.said)
                         .to_string();
-                    if let Some(again) = me.finish(&live, &ctx, end) {
-                        // An agent that took this turn over from another, and never got as far as a conversation
-                        // to go on in, is told again what it takes over: the retry starts a new one.
-                        let mut extra = composer::Extra::default();
-                        let new_conversation = me
-                            .row("sessions", ctx.sid)
-                            .is_ok_and(|s| s["agent_session"].as_str().unwrap_or("").is_empty());
-                        if new_conversation {
-                            extra.preface = ctx.switch_told.clone();
+                    // As this turn's end decided it, not as the database says a moment later: a person's
+                    // message in between must not make the cut turn's end read as a finished one's.
+                    match me.finish(&live, &ctx, end) {
+                        TurnAfter::Again {
+                            prompt,
+                            by,
+                            mut extra,
+                        } => {
+                            // An agent that took this turn over from another, and never got as far as a
+                            // conversation to go on in, is told again what it takes over: the retry starts a new one.
+                            let new_conversation = me
+                                .row("sessions", ctx.sid)
+                                .is_ok_and(|s| s["agent_session"].as_str().unwrap_or("").is_empty());
+                            if new_conversation && extra.preface.is_empty() {
+                                extra.preface = ctx.switch_told.clone();
+                            }
+                            let start = || me.begin_turn_with(ctx.sid, &prompt, &by, *extra);
+                            let started = match &ctx.principal {
+                                Some(p) => actions::with_principal(p, start),
+                                None => start(),
+                            };
+                            if let Err(e) = started {
+                                me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
+                                me.set_task(ctx.task_id, TaskState::Idle, &e.text);
+                                // No turn runs now, and none ends to look: the items it made may have ended meanwhile.
+                                me.children_soon(ctx.task_id);
+                                // A team chat waiting for this agent's answer is told none comes, and goes on.
+                                me.room_turn_lost(ctx.task_id, ctx.turn_id, &format!("it could not be started again: {}", e.text));
+                            }
                         }
-                        if let Err(e) = me.begin_turn_with(ctx.sid, &again, "workroom", extra) {
-                            me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
-                            me.set_task(ctx.task_id, TaskState::Idle, &e.text);
-                        }
-                    } else if me.waits_for_reset(ctx.sid) {
                         // Cut by the account's usage limit: the turn starts again once the limit resets, and what
                         // follows a turn (the check, the workflow, waiting messages) follows that one.
-                        return;
-                    } else {
-                        // The project's check, on what this turn committed.
-                        me.check_after_turn(ctx.task_id);
-                        // The task's workflow, when its step says what follows a turn.
-                        me.flow_turn_end(ctx.task_id, ctx.turn_id, &said);
-                        // A team chat's agent: its answer goes into the room, and the next one speaks.
-                        me.room_turn_end(ctx.task_id, ctx.turn_id, &said);
+                        TurnAfter::WaitsForReset => return,
+                        TurnAfter::Done => {
+                            // The project's check, on what this turn committed.
+                            me.check_after_turn(ctx.task_id);
+                            // The task's workflow, when its step says what follows a turn.
+                            me.flow_turn_end(ctx.task_id, ctx.turn_id, &said);
+                            // A team chat's agent: its answer goes into the room, and the next one speaks.
+                            me.room_turn_end(ctx.task_id, ctx.turn_id, &said);
+                        }
                     }
                     // A message the person wrote while this turn ran goes now.
                     me.send_queued(ctx.task_id);
@@ -420,6 +541,7 @@ impl Engine {
                 }));
                 if ran.is_err() {
                     me.abandon_turn(&live, &ctx, "Workroom hit a fault of its own in this turn");
+                    me.room_turn_lost(ctx.task_id, ctx.turn_id, "Workroom hit a fault of its own in this turn");
                 }
             });
         if let Err(e) = started {
@@ -435,8 +557,19 @@ impl Engine {
                 }
             }
             self.abandon_turn(&live2, &ctx2, "the turn's thread could not be started");
+            // A turn that never ran uses no turn a person allowed past a budget, and the agent it put on the item,
+            // with the conversation it cleared, is given back: the next turn finds the switch still to make.
+            if let Err(why) = self.db(|c| super::budgets::untake_allowed(c, &ctx2.allowed)) {
+                eprintln!(
+                    "workroom: the turns allowed past a budget that a turn never started took could not be given back: {}",
+                    why.text
+                );
+            }
+            give_back(no(500, ""));
             return Err(no(500, format!("the turn could not be started: {e}")));
         }
+        // What the budgets let through is used and said now that the turn runs.
+        self.budget_passed(&budget);
         self.messages_told(task_id, turn_id, &handed);
         Ok(turn_id)
     }
@@ -484,6 +617,9 @@ impl Engine {
                 "usage": reported.json()}),
         );
         self.set_task(ctx.task_id, TaskState::Idle, why);
+        // What waited for this turn to end (`children_done`, which does not run over a turn) looks again: no turn's end
+        // (`flow_turn_end`) will.
+        self.children_soon(ctx.task_id);
     }
 }
 
@@ -761,7 +897,67 @@ mod tests {
             head: "",
             read_only: false,
             queued,
+            by_person: false,
         }
+    }
+
+    /// The person's own message on an item its workflow stopped, or whose step asked them: the item waits for them no
+    /// more, so a message they queue during that turn goes when it ends. A turn the workflow or a message starts
+    /// leaves the wait as it is, and so does any turn on an item held until it is let in.
+    #[test]
+    fn a_persons_turn_ends_the_wait_for_them() {
+        let c = one_task_waiting();
+        let flow = |c: &rusqlite::Connection| -> serde_json::Value {
+            let text: String = c
+                .query_row("SELECT flow FROM tasks WHERE id = 1", [], |r| r.get(0))
+                .unwrap();
+            serde_json::from_str(&text).unwrap()
+        };
+        let set = |c: &rusqlite::Connection, waiting: &str| {
+            c.execute_batch(&format!(
+                "UPDATE tasks SET state = 'idle', flow = '{{\"waiting\": \"{waiting}\", \"why\": \"the check failed\", \"moves\": 2}}' WHERE id = 1;
+                 UPDATE sessions SET state = 'idle';"
+            ))
+            .unwrap();
+        };
+        let person = TurnRow {
+            by_person: true,
+            ..waiting_row(None)
+        };
+        for waiting in ["flagged", "asked"] {
+            set(&c, waiting);
+            let begun = begin_in_db(&c, &waiting_row(None), |_| Ok(Vec::new()))
+                .unwrap()
+                .unwrap();
+            assert!(!begun.answered);
+            assert_eq!(flow(&c)["waiting"], waiting, "not the person's turn");
+            set(&c, waiting);
+            let begun = begin_in_db(&c, &person, |_| Ok(Vec::new()))
+                .unwrap()
+                .unwrap();
+            assert!(begun.answered);
+            let f = flow(&c);
+            assert_eq!(
+                (f["waiting"].as_str(), f["why"].as_str()),
+                (Some(""), Some(""))
+            );
+            assert_eq!(f["moves"], 2, "the rest of where it stands is kept");
+        }
+        set(&c, "held");
+        let begun = begin_in_db(&c, &person, |_| Ok(Vec::new()))
+            .unwrap()
+            .unwrap();
+        assert!(!begun.answered);
+        assert_eq!(flow(&c)["waiting"], "held");
+        // An item that waits for no one is not said to have.
+        c.execute_batch("UPDATE tasks SET flow = '{}' WHERE id = 1;")
+            .unwrap();
+        assert!(
+            !begin_in_db(&c, &person, |_| Ok(Vec::new()))
+                .unwrap()
+                .unwrap()
+                .answered
+        );
     }
 
     #[test]
@@ -842,6 +1038,53 @@ mod tests {
         assert!(begin_in_db(&c, &waiting_row(Some(7)), |_| Ok(Vec::new()))
             .unwrap()
             .is_none());
+    }
+
+    #[test]
+    fn an_allowed_turn_a_turn_that_never_ran_took_is_given_back() {
+        let c = one_task_waiting();
+        c.execute_batch(
+            "INSERT INTO budget_allowed (id, budget, period_start, item, turns, used, ts) VALUES (3, 'b', 0, 0, 1, 0, 1);",
+        )
+        .unwrap();
+        let take = |c: &rusqlite::Connection| {
+            c.execute("UPDATE budget_allowed SET used = used + 1 WHERE id = 3", [])
+                .map(|_| vec![3])
+                .map_err(|e| e.to_string())
+        };
+        let begun = begin_in_db(&c, &waiting_row(None), take).unwrap().unwrap();
+        assert_eq!(begun.allowed, vec![3]);
+        assert_eq!(count(&c, "SELECT used FROM budget_allowed WHERE id = 3"), 1);
+        // Its thread could not be started: the turn it allowed is there to use again.
+        crate::engine::budgets::untake_allowed(&c, &begun.allowed).unwrap();
+        assert_eq!(count(&c, "SELECT used FROM budget_allowed WHERE id = 3"), 0);
+        // Never below none.
+        crate::engine::budgets::untake_allowed(&c, &begun.allowed).unwrap();
+        assert_eq!(count(&c, "SELECT used FROM budget_allowed WHERE id = 3"), 0);
+    }
+
+    #[test]
+    fn what_the_agent_is_told_first_is_in_its_order() {
+        use super::preface_of;
+        let s = |x: &str| Some(x.to_string());
+        assert_eq!(preface_of(String::new(), None, None, None), "");
+        assert_eq!(
+            preface_of(String::new(), Some("switch"), None, None),
+            "switch"
+        );
+        // A preface its caller gave stands in place of the switch's.
+        assert_eq!(
+            preface_of("given".into(), Some("switch"), None, None),
+            "given"
+        );
+        assert_eq!(
+            preface_of(String::new(), Some("switch"), s("moved"), s("tokens")),
+            "tokens\n\nmoved\n\nswitch"
+        );
+        assert_eq!(
+            preface_of(String::new(), Some(""), s("moved"), None),
+            "moved"
+        );
     }
 
     /// A database with one session's turns, each `(state, outcome)`, oldest first.

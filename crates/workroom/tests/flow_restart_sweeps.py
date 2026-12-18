@@ -1,6 +1,6 @@
 """The flow check's `restart_sweeps` part, in a Workroom of its own: `flow.py WORKROOM --only restart_sweeps` runs it alone.
 What the parts share is in flowlib.py."""
-import signal, sqlite3, time
+import json, signal, sqlite3, time
 from flowlib import check, idle, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
 
@@ -27,11 +27,20 @@ def restart_sweeps(base, others):
         def started(title):
             tid = h.new_task(pa, "say ready", title=title, start=True)
             return tid
-        asker, asked, noted = started("Asks"), started("Is asked"), started("Is told")
-        for t in (asker, asked, noted):
+        asker, asked, noted, queuer = started("Asks"), started("Is asked"), started("Is told"), started("Has a queued message")
+        for t in (asker, asked, noted, queuer):
             h.wait(t, idle)
         turns_of = lambda t: len(h.task(t)["turns"])
         told_before = turns_of(noted)
+        # A second maker, whose workflow was at work on it as Workroom stopped (so it is flagged at the start).
+        p2 = h.new_task(pa, "say hi", title="Fans out, then stopped", workflow="fan")
+        kids2 = [k["id"] for k in h.wait(p2, at("gather"))["workflow"]["children"]]
+        h.ok("POST", f"/api/tasks/{kids2[0]}/move", {"step": "closed"})
+        # And an item whose turn its account's usage limit cut, last: the account rests for a few seconds.
+        cut = h.new_task(pa, "limit 3\nsay resumed after the cut", title="Cut by a limit", start=True)
+        v = h.wait(cut, lambda v: idle(v) and v["turns"])
+        cut_at = time.time()
+        check(v["turns"][-1]["state"] == "failed", "an item's turn is cut by its account's usage limit before the stop", str(v["turns"])[:200])
         h.kill(signal.SIGTERM)
 
         # While it is stopped: the last item ends (as it would have just before a stop, before its maker was looked
@@ -51,7 +60,19 @@ def restart_sweeps(base, others):
             con.execute("INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?, 'Bash', ?, 0)", (owner, words))
         for words in ("perl", "env python3", "ls"):
             con.execute("INSERT INTO project_rules (project_id, tool, prefix, created_ts) VALUES (?, 'acp:execute', ?, 0)", (pa, words))
+        # The person queued a message for an item as it was asked something by another agent; the item whose turn
+        # the limit cut is asked something too; the second maker's last item ends while its workflow was at work.
+        con.execute("INSERT INTO queued (task_id, text, extra, created_ts, pos) VALUES (?, 'say queued first', '{}', ?, 1)", (queuer, int(time.time())))
+        for to, text in ((queuer, "say message second"), (cut, "say asked the cut item")):
+            con.execute("INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, state, created_ts) "
+                        "VALUES (?, ?, 'agent', 'Asker', ?, ?, 1, 'waiting', ?)", (asker, last_turn, to, text, int(time.time())))
+        con.execute("UPDATE tasks SET step = 'closed' WHERE id = ?", (kids2[1],))
+        flow2 = json.loads(con.execute("SELECT flow FROM tasks WHERE id = ?", (p2,)).fetchone()[0] or "{}")
+        flow2["running"] = {"action": "run_command", "step": "gather", "run": ["true"], "since": int(time.time())}
+        con.execute("UPDATE tasks SET flow = ? WHERE id = ?", (json.dumps(flow2, separators=(",", ":")), p2))
         con.commit(); con.close()
+        # The limit resets while Workroom is stopped (a rest is 5 seconds at least).
+        time.sleep(max(0, cut_at + 7 - time.time()))
 
         h.start()
         con = sqlite3.connect(h.home / "workroom.db")
@@ -82,6 +103,22 @@ def restart_sweeps(base, others):
         time.sleep(1)
         check(turns_of(noted) == told_before and idle(h.task(noted)),
               "a note that asks nothing still waits for the item's next turn", str(h.task(noted)["turns"])[:300])
+        v = h.wait(queuer, lambda v: idle(v) and len(v["turns"]) >= 2 and not v["queued"], secs=60)
+        check(v["turns"][1]["prompt"] == "say queued first" and "message second" in " ".join(says(v)),
+              "at the start, the message the person queued goes before another agent's waiting question wakes the item, as after a turn",
+              str([t["prompt"][:60] for t in v["turns"]]) + str(says(v)[-3:]))
+        v = h.wait(cut, lambda v: idle(v) and len(v["turns"]) >= 2, secs=60)
+        check("usage limit" in v["turns"][1]["prompt"] and "resumed after the cut" in " ".join(says(v)),
+              "an item whose turn the limit cut is not woken at the start by a waiting question: the cut turn starts again, not lost",
+              str([t["prompt"][:60] for t in v["turns"]]) + str(says(v)[-3:]))
+        v = h.task(p2)
+        check(v["task"]["step"] == "gather" and v["workflow"]["needs_person"] and "restarted while" in (v["workflow"]["why"] or "")
+              and [e["detail"]["by"] for e in h.entries("task.move", task=p2)][-1:] != ["children_done"],
+              "a maker its workflow was at work on as Workroom stopped is flagged at the start, and its children_done is not run over that",
+              json.dumps(v["workflow"])[:400])
+        h.ok("POST", f"/api/tasks/{p2}/move", {"step": "gather", "again": True})
+        v = h.wait(p2, at("all-done"))
+        check(v["task"]["step"] == "all-done", "once the person runs the step again, the items that ended are taken up", v["task"]["step"])
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the restart sweep checks could not run to their end", f"{type(e).__name__}: {str(e)[:400]}")

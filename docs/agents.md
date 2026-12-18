@@ -52,7 +52,10 @@ only in the form; its models are in the task's reply box from its first turn.
 quick chat, an item a webhook, a schedule or another item makes, a chat carried into a task, a new named agent and the
 agents an example workflow adds. It is the word of the program `agent.kind` runs or one that `agent.kinds` offers;
 anything else is refused, as is taking that account out of the offer or removing it while it is the default. Empty, it
-is what each project runs. A person with a paid sign-in and a model server of their own picks here which one runs
+is what each project runs, and a project with an `agent.kind` of its own runs that whatever `agent.default` says: a
+project's own setting wins over the one of every project. Where the default is not offered when the work is made (its
+program is not found any more, or the project's own `agent.kinds` leaves it out), the work is refused and says why; it
+is not run as the project's own login instead. A person with a paid sign-in and a model server of their own picks here which one runs
 unless they choose, so a sign-in is never used for work nobody pointed at it. The New task form lists the default
 first; the Accounts page marks it ("New work runs as it"), makes another offered one it ("Use for new work"), and the
 Add dialog's "Use it for new work" does both in one write (`"default": true` with `"offer": true` on
@@ -159,16 +162,24 @@ resets; paid overage does not count). The turn ends, and Workroom:
   turn is sent only to be turned away. A message you write to an item that runs on it waits in the item's line
   instead, as it does while a turn runs, and goes by itself once the limit has reset;
 - starts the cut turn again by itself 15 seconds after the reset, in the same conversation and on the same account,
-  once. Until then nothing that follows a turn runs for it (the check, the workflow's outcome, a message that waits).
-  A turn started on the item meanwhile, on another account, takes over from it.
+  once: with the request as it was first asked, in the record as asked by whoever asked it, and on the chain of
+  messages between agents the cut turn was on. A turn that was such a start already and is cut again is not started a
+  third time. Until then nothing that follows a turn runs for it (the check, the workflow's outcome, a message that
+  waits). A turn started on the item meanwhile, on another account, takes over from it. When the account rests again
+  by then (another item's limit moved the reset later), the cut turn waits for that reset; when its start is refused
+  for another reason (a budget is used up), Workroom tries again every 10 minutes, six times.
 
 **Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
 An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that
 does not rest and that `agent.kinds` offers for its project, going round from its own. Its cut turn starts again at
-once, not at the reset. The move is in the record (`task.account_fallback`, from and to) and on the item, and the
-item stays on the new account afterwards. A conversation is kept by the account it was had with, so the other
+once, not at the reset. The move is in the record (`task.account_fallback`, from and to) and on the item once the
+turn on the new account has begun, and the item stays on the new account afterwards; when that turn is refused (the
+new account's budget is used up, say), the item is not moved, and its cut turn starts again at its own account's
+reset. To an account of another kind of agent, the item's model and thinking level, which named the first program's,
+are left to the new program's own. A conversation is kept by the account it was had with, so the other
 account starts a new one, in the same work copy and branch, and its agent is told it was moved and should look at
-what is there first. With no list, or no account free, the item waits for its own account's reset, as above.
+what is there first. With no list, or no account free, the item waits for its own account's reset, as above. A list
+of one account is kept (the page's list is written one name at a time) but moves nothing until a second is named.
 
 ### Local models
 
@@ -344,7 +355,10 @@ is added. `POST /api/accounts/ID/offer` with `{"offer": true}` or `{"offer": fal
 takes it out, as the page's "Offered for new tasks" switch: a kind's own login by the kind's word, an account by its
 id. It is a change of the setting (`settings.set` in the record), and "Before you start" asks again when it widens
 what runs. The agent every project runs is always offered, and is refused here (409). A task already made keeps its
-account either way. The list of accounts says `always_offered` for that one.
+account either way. The list of accounts says `always_offered` for that one. Its `offered` is true too where a
+project's own settings run the login (its `agent.kind`, or its own `agent.kinds`); `in_agent_kinds` says whether
+`agent.kinds` names it, which is what the switch shows and changes, and `offer_switch` whether there is a switch at all
+(not for the agent every project runs, nor for an ACP agent's login, which the switch cannot name).
 
 `usage` is what the account says of its own use, asked when the list is asked for and not stored. It always has
 `known`; when that is false, `why` says so in words, and nothing is guessed.

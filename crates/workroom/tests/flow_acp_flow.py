@@ -159,6 +159,15 @@ def acp_flow(base, others):
         check(turn["state"] == "failed" and "sent an error as its reply" in turn["outcome"] and "monthly quota" in turn["outcome"]
               and result and result[-1]["is_error"] is True and record_of(w, t, "agent.reply_error"),
               "Copilot's error sent as its reply (a used-up quota) fails the turn, with its words", str(turn)[:600])
+        # A request's rate or a conversation's length, said by another program than Claude Code, is no usage limit
+        # of its account: it does not rest, and nothing is started again by itself.
+        for i, words in enumerate(("Error: Rate limit reached for requests", "Error: context length limit reached")):
+            tl = w.new_task(pid, f"only {words}", title=f"Not a rest {i}", start=True)
+            w.wait(tl, idle)
+            end = record_of(w, tl, "turn.end")[-1]
+            check(end["state"] == "failed" and "limit reached" in end["outcome"] and not record_of(w, tl, "account.rest")
+                  and not [a for a in w.ok("GET", "/api/accounts")["accounts"] if a["resting_until"]],
+                  f"another program's {words!r} fails the turn and rests no account", str(end)[:400] + str(record_of(w, tl, "account.rest")))
         t2 = w.new_task(pid, "only Errors are now logged.", title="Fine", start=True)
         w.wait(t2, idle)
         check(record_of(w, t2, "turn.end")[-1]["state"] == "done", "an answer that only starts like one is still an answer")

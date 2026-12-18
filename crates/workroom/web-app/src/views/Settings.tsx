@@ -25,10 +25,11 @@ import { intakeReplaceAsk } from "../lib/workflows";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
 const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "host:port, e.g. registry.npmjs.org:443"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "SOURCE=WHERE, e.g. /srv/data=/data"] };
-// The default, as the setting's own description gives it: "(default ask)", "(default: `claude` found on PATH)".
+// The default, as the setting's own description gives it: "(default ask)", "(default: `claude` found on PATH)". Words
+// after a colon in it explain the default and are not part of it: "(default none: an item waits)" is "none".
 export function defaultOf(r: any): string | null {
   const m = /\(default:? ([^);]*)/.exec(r.what ?? "");
-  return m ? m[1].trim() : null;
+  return m ? m[1].split(": ")[0].trim() : null;
 }
 const nothing = (key: string) => (key === "agent.egress" ? "Nothing: agents reach no network at all." : "None.");
 
@@ -171,7 +172,7 @@ function RestartBar({ id, waiting }: { id: string; waiting: number }) {
 const closeSettings = () => { hide("settings"); hide("project-settings"); };
 // The settings file was changed by hand into something Workroom cannot use.
 const Unusable = ({ problem }: { problem?: string | null }) =>
-  problem ? <div className="banner bad" role="alert">{`The settings file changed but cannot be used, so agents keep the settings from before: ${problem}`}</div> : null;
+  problem ? <div className="banner bad" role="alert">{problem}</div> : null;
 
 // After a save: the page's picture of what agents run with, and whether "Before you start" holds, as the server has them now.
 function afterSave() {

@@ -377,7 +377,24 @@ impl Engine {
                             composer::pin_models(&mut report, agent);
                             report["agent"] = json!(agent.id);
                             report["probed"] = json!(true);
-                            lock(&me.offers).insert(agent.id.clone(), report.clone());
+                            // Kept only while the agent is as it was asked: an account removed, or made another
+                            // program, while its program answered has its answer forgotten already, and the old
+                            // program's menus are not put back under its id. Asked under the lock its removal takes.
+                            let mut offers = lock(&me.offers);
+                            let now = me.agents();
+                            let same = std::iter::once(&now.every)
+                                .chain(now.projects.values())
+                                .chain(now.choices.values())
+                                .any(|b| {
+                                    b.id == agent.id
+                                        && b.program == agent.program
+                                        && b.args == agent.args
+                                });
+                            if !same {
+                                continue;
+                            }
+                            offers.insert(agent.id.clone(), report.clone());
+                            drop(offers);
                             me.emit(
                                 0,
                                 0,

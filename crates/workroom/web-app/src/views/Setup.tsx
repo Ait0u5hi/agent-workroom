@@ -232,7 +232,7 @@ export function Setup() {
       if (t) {
         await act(() => api("POST", `/api/tasks/${t.id}/start`, {}), "Task created, and the agent is starting in its sandbox.");
         await loadState().catch(() => {});
-        carry();
+        carry(`task-${t.id}`);
         go(`task-${t.id}`);
       }
       return;
