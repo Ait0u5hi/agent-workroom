@@ -22,13 +22,14 @@ function StepRow({ s }: { s: Step }) {
 }
 
 function Steps({ steps }: { steps: Step[] }) {
-  const { sum, waiting, refused, failed } = sumSteps(steps);
+  const { sum, waiting, refused, failed, stopped } = sumSteps(steps);
   return (
     <details className="steps" data-kind="steps">
       <summary><span className="steps-sum">{sum}</span><span className="steps-state">
         {waiting ? <span className="pill warn">waiting for you</span> : null}
         {refused ? <span className="bad">{`${refused} refused`}</span> : null}
         {failed ? <span className="bad">{`${failed} failed`}</span> : null}
+        {stopped ? <span className="dim">{`${stopped} not run`}</span> : null}
       </span></summary>
       <div className="steps-list">{steps.map((s) => <StepRow key={s.key} s={s} />)}</div>
     </details>

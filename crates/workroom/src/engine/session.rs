@@ -4,7 +4,7 @@ use super::*;
 use crate::keys;
 
 impl Engine {
-    pub fn answer(&self, perm_id: i64, body: &Value) -> R<Value> {
+    pub fn answer(self: &Arc<Self>, perm_id: i64, body: &Value) -> R<Value> {
         let decision = body["decision"].as_str().unwrap_or("");
         if !["allow", "allow_always", "deny"].contains(&decision) {
             return Err(no(400, "decision is allow, allow_always or deny"));
@@ -159,6 +159,13 @@ impl Engine {
             h.pending.remove(&perm_id);
             (!response.is_null()).then(|| (response.to_string(), h.stdin.clone()))
         };
+        // ACP has no place for the person's words with a refusal (above): they go to the agent as the person's next
+        // message instead, waiting in the box like one written while the turn runs, so the agent hears them. Put in
+        // the box before the no goes: an agent that ends its turn on the no at once finds them waiting.
+        let acp_note = decision == "deny" && !message.is_empty() && tool.starts_with("acp:");
+        if acp_note {
+            self.refusal_note_next(task_id, &p, &message);
+        }
         if let Some((line, stdin)) = &sent {
             write_line(stdin, line).map_err(|e| {
                 no(
@@ -206,7 +213,7 @@ impl Engine {
             sid,
             "answer",
             json!({"permission_id": perm_id, "tool": tool, "decision": decision, "message": message, "answers": answers, "by": "person",
-                "scope": scope, "prefix": prefix}),
+                "scope": scope, "prefix": prefix, "goes_next": acp_note}),
         );
         self.rec(
             "person",
@@ -224,6 +231,37 @@ impl Engine {
             }
         }
         Ok(json!({"ok": true}))
+    }
+
+    /// The person said no to an ACP agent's request and wrote why. ACP version 1 carries no words with a refusal, so
+    /// the agent would only learn that it was refused: the words go as the person's next message, after the turn,
+    /// naming the request they are about. A turn that has ended meanwhile is followed at once.
+    fn refusal_note_next(self: &Arc<Self>, task_id: i64, asked: &Value, message: &str) {
+        let input = asked["input"]
+            .as_str()
+            .and_then(|s| serde_json::from_str::<Value>(s).ok())
+            .unwrap_or(Value::Null);
+        let tool = asked["tool"].as_str().unwrap_or("");
+        // The command or path it asked for, as the agent gave it (Antigravity CLI says `CommandLine` and `Path`).
+        let what = rules::command_of(tool, &input)
+            .or_else(|| {
+                ["CommandLine", "command", "Path", "path", "title"]
+                    .iter()
+                    .find_map(|k| input[*k].as_str().filter(|s| !s.trim().is_empty()))
+                    .map(str::to_string)
+            })
+            .unwrap_or_else(|| tool.trim_start_matches("acp:").to_string());
+        let what = clip(what.trim(), 300);
+        let text = format!("About the request I said no to ({what}): {message}");
+        if let Err(e) = self.prompt_or_queue(task_id, &json!({ "text": text })) {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": format!("Your words with the no could not wait for the agent: {}. Send them as a message.", e.text),
+                    "error": true, "text_back": message}),
+            );
+        }
     }
 
     /// Whether the turn only reads the work (`access: read` on the task's step when it started).

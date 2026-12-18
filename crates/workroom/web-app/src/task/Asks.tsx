@@ -132,6 +132,9 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
         <input ref={noteRef} type="text" className="perm-why" aria-label="What it should do instead" placeholder="What should it do instead? (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
         <button className="danger perm-deny-send" type="button" disabled={busy} onClick={() => ans({ decision: "deny", message: note })}>Say no</button>
       </div>
+      {/* An agent spoken to over ACP gets a no without words (the protocol has no place for them): they follow it. */}
+      {open === "deny" && String(p.tool ?? "").startsWith("acp:")
+        ? <div className="note perm-why-later">This agent hears only the no while it works. Your words go to it as your next message, when this turn ends.</div> : null}
     </div>
   );
 }

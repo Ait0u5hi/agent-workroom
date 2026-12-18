@@ -92,6 +92,22 @@ pub(super) fn answer(id: &Value, options: &[Value], allow: bool) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}})
 }
 
+impl Engine {
+    /// Did the person say no to a request of the agent's in this turn?
+    fn person_said_no_in(&self, turn_id: i64) -> bool {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT id FROM permissions WHERE turn_id = ?1 AND state = 'denied' LIMIT 1",
+                params![turn_id],
+            )
+        })
+        .ok()
+        .flatten()
+        .is_some()
+    }
+}
+
 fn request(id: i64, method: &str, params: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
 }
@@ -418,6 +434,28 @@ impl Engine {
                                 json!({"session": sid, "text": clip(end.said.trim(), 600)}),
                             );
                             json!({"subtype": "error", "is_error": true, "result": end.said.trim()})
+                        } else if stop == "end_turn"
+                            && end.said.trim().is_empty()
+                            && self.person_said_no_in(ctx.turn_id)
+                        {
+                            // The person said no, and the agent stopped there without a word, as Antigravity CLI
+                            // does (it cancels the calls it had lined up, which come back as failed with nothing in
+                            // them). That is the turn ending on the person's answer, not a failure: any words they
+                            // gave with the no wait as their next message (`session::refusal_note_next`).
+                            let name = kind.map_or("The agent", |k| k.name());
+                            let waits =
+                                self.queued(task_id).map(|q| !q.is_empty()).unwrap_or(false);
+                            self.emit(task_id, sid, "note", json!({"text": format!(
+                                "{name} stopped after you said no, without a reply.{}",
+                                if waits { " Your message goes to it now." } else { " Send a follow-up to say what to do instead." }
+                            ), "after_no": true}));
+                            self.note(
+                                task_id,
+                                "workroom",
+                                "agent.no_reply",
+                                json!({"session": sid, "tools": end.acp.tools.len(), "after_no": true}),
+                            );
+                            json!({"subtype": "end_turn", "is_error": false, "result": ""})
                         } else if stop == "end_turn" && end.said.trim().is_empty() {
                             // An agent that ends its turn without a word (Antigravity CLI 1.5.30 did, after a refused
                             // command) leaves the person nothing to go on: the turn is not shown as finished.
