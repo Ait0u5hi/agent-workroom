@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Adding an organization takes over only a real folder of its id in the settings folder's `orgs/`: a link to a
+  folder elsewhere (whose workflows would then run as the organization's own) and a plain file of that name are
+  refused with 409, saying which, instead of being used or failing with 500.
 - `GET /api/health`'s `clock:looked` warns when a look of the clock thread stops with an error, and fails after
   three in a row, instead of passing; a slow look that gets on (the daily tidy) passes for up to 30 minutes instead
   of failing after two, so a monitor does not restart Workroom in the middle of it; and a slow start no longer
