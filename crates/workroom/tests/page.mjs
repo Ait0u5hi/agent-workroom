@@ -488,6 +488,46 @@ try {
   await b.write(ED, "@READ"); await b.wait("#cm-menu[data-menu=at] [data-path='README.md']", 5000);
   await b.click("#cm-menu [data-path='README.md']");
   ok(await b.text("#followup .cm-dir") === "README.md" && !(await b.evaluate("!!document.querySelector('#cm-menu')")), "@ finds a file of the work copy and puts it in the message as a chip", await b.text("#followup"));
+  // Attaching from +, as a person does it: the menu's item opens the browser's file chooser, and a file picked there
+  // is in the message. A person's file chooser takes the window's focus and the menu closes behind it; here it is
+  // closed with Escape while the chooser is open, and the file must still come.
+  const chip = (name) => `[...document.querySelectorAll('#cm-chips .cm-chip')].some((e) => e.innerText.includes(${JSON.stringify(name)}))`;
+  fs.writeFileSync(`${base}/notes-to-attach.txt`, "a note to attach\n");
+  fs.writeFileSync(`${base}/not-words.bin`, Buffer.from([0x50, 0x00, 0x01, 0x02]));
+  const choose = async (file) => {
+    await b.tap("#cm-plus"); await b.wait("#cm-menu[data-menu=plus]", 5000);
+    const chooser = b.next("Page.fileChooserOpened");
+    await b.tapWords("#cm-menu [role=menuitem]", "Attach files or images");
+    const { backendNodeId, mode } = await chooser;
+    if (await b.evaluate("!!document.querySelector('#cm-menu')")) { await b.key("Escape"); await b.gone("#cm-menu", 5000); }
+    await b.send("DOM.setFileInputFiles", { files: [file], backendNodeId });
+    return mode;
+  };
+  await b.send("Page.setInterceptFileChooserDialog", { enabled: true });
+  const chooserMode = await choose(`${base}/notes-to-attach.txt`);
+  await b.until(chip("notes-to-attach.txt"), "the attached file's chip", 5000).catch(() => {});
+  ok(await b.evaluate(chip("notes-to-attach.txt")) && await b.evaluate("!document.querySelector('#cm-chips').hidden") && chooserMode === "selectMultiple",
+    "Attach files or images in + opens the file chooser (for one file or more), and the file picked there is attached as a chip after the menu has closed", `${chooserMode} ${await b.text("#cm-chips")}`);
+  await choose(`${base}/not-words.bin`);
+  await b.until("/not a text file/.test(document.querySelector('#toast')?.innerText ?? '')", "the refusal", 5000).catch(() => {});
+  ok(/not-words\.bin is not a text file/.test(await b.text("#toast")) && !(await b.evaluate(chip("not-words.bin"))), "a picked file that is neither words nor a picture is refused, and the toast says why", await b.text("#toast"));
+  await b.send("Page.setInterceptFileChooserDialog", { enabled: false });
+  // A picture pasted into the box (Ctrl+V of a screenshot) is attached too, and the box gets no words from it.
+  const wordsBefore = await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).textContent`);
+  await b.evaluate(`(async () => {
+    const c = document.createElement('canvas'); c.width = 4; c.height = 4; c.getContext('2d').fillRect(0, 0, 4, 4);
+    const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const dt = new DataTransfer(); dt.items.add(new File([png], 'pasted-picture.png', { type: 'image/png' }));
+    const ed = document.querySelector(${JSON.stringify(ED)}); ed.focus();
+    ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  })()`);
+  await b.until(chip("pasted-picture.png"), "the pasted picture's chip", 5000).catch(() => {});
+  ok(await b.evaluate("[...document.querySelectorAll('#cm-chips .cm-chip')].some((e) => e.innerText.includes('pasted-picture.png') && !!e.querySelector('img'))")
+    && await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).textContent`) === wordsBefore,
+    "a picture pasted into the box is attached to the message, shown as the picture, and adds no words", `${await b.text("#cm-chips")} | ${wordsBefore}`);
+  // Taken off again with their ×: the messages below go without them.
+  for (let i = 0; i < 4 && await b.evaluate("!!document.querySelector('#cm-chips .cm-chip button')"); i++) { await b.evaluate("document.querySelector('#cm-chips .cm-chip button').click()"); await sleep(200); }
+  ok(await b.evaluate("!document.querySelector('#cm-chips .cm-chip') && document.querySelector('#cm-chips').hidden"), "an attachment is taken off the message with its ×", await b.text("#cm-chips"));
   await b.write(ED, "say from the queue"); await b.click("#followup-send");
   await b.wait("#queue .qi", 5000);
   ok(/goes in after this step/.test(await b.text("#queue")) && await b.visible("#cm-stop") && !(await b.visible("#followup-send")), "a message sent while the agent works waits in the box, and Stop takes Send's place", await b.text("#queue"));
@@ -832,6 +872,19 @@ try {
   ok(/Make a task from this chat/.test(await b.text("#task-dialog-title")) && /Here is the answer/.test(await b.evaluate("document.querySelector('#task-prompt').value"))
     && !(await menuOf("#task-project")).some(([label]) => /quick chat/.test(label)) && !(await b.evaluate("document.querySelector('#task-dialog').hidden")),
     "Make it a task opens New task on the person's projects, with what was said in the chat", await b.evaluate("document.querySelector('#task-prompt').value"));
+  // The prompt ends by asking what to do now: made with nothing after that, the task would start with nothing to do.
+  // Create refuses it on the page, says what is missing and puts the cursor where the words go; nothing is made.
+  const carried = await b.evaluate("document.querySelector('#task-prompt').value");
+  const taskCount = () => b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => s.tasks.length)");
+  const tasksBefore = await taskCount();
+  await b.click("#task-create");
+  await b.until("!!document.querySelector('#task-prompt-missing')", "the refusal of a carried chat with nothing to do", 5000).catch(() => {});
+  ok(/What to do now, in this project:\n$/.test(carried) && /Say what to do now/.test(await b.text("#task-prompt-missing")) && !(await b.evaluate("document.querySelector('#task-dialog').hidden"))
+    && await b.evaluate("document.activeElement?.id === 'task-prompt' && document.activeElement.selectionStart === document.activeElement.value.length") && await taskCount() === tasksBefore,
+    "a chat carried into a task with nothing written after \"What to do now\" is refused on the page: it says so, the cursor is put at the end of the prompt, and no task is made",
+    `${await b.text("#task-dialog")} | tasks ${tasksBefore} -> ${await taskCount()}`);
+  await b.type("#task-prompt", `${carried}say carried on`);
+  ok(await b.evaluate("!document.querySelector('#task-prompt-missing')"), "the refusal goes once the person writes", await b.text("#task-dialog"));
   await b.click("#task-create");
   await b.until(`document.querySelector('#t-key')?.dataset.id !== '${chatId}' && document.querySelector('#t-key')?.textContent !== 'Quick chat' && !document.querySelector('#task').hidden`, "the carried task to open");
   ok(await b.evaluate(`fetch('/api/tasks/${chatId}').then((r) => r.json()).then((v) => v.events.some((e) => e.kind === 'note' && /Carried into/.test(e.data.text)))`), "the chat says which task it was carried into");
