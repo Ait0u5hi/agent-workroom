@@ -579,6 +579,13 @@ impl Engine {
         for (name, value) in agent.kind.env() {
             env.insert(name.to_string(), value.to_string());
         }
+        if !claude {
+            // This program's home folder is its own (above), not the sandbox's, where a read-only bind of a tool's
+            // packages is put (`/tmp/home/.cargo/registry`): such a tool is told the place with its own variable.
+            for (name, value) in tool_homes(&agent.extra_ro) {
+                env.insert(name.to_string(), value);
+            }
+        }
         if agent.hermes.is_some() {
             // Its own folder in the session's, its managed settings where the sandbox shows them, and the folder a
             // sandbox launcher names for its install's state: Hermes then runs on the Python it was given and
@@ -857,9 +864,13 @@ impl Engine {
         }
     }
 
-    /// Settings files in the agent's own folder are removed, unread, before each turn. Workroom puts none there, so
+    /// Settings files in the agent's own folder are removed, unused, before each turn. Workroom puts none there, so
     /// one that is there was written from inside the sandbox, and could allow tools without asking. Claude Code does
     /// not load settings files in the work copy at all (it is started with its user settings only).
+    ///
+    /// Each removal is written to the record. The person is warned only of a file that held something: Antigravity
+    /// writes an empty `mcp_config.json` each time it starts, which allows nothing, and a red note before every turn
+    /// for it would teach the person to pass over the one that matters ([`holds_nothing`]).
     pub(super) fn drop_agent_settings(
         &self,
         login: &Path,
@@ -872,19 +883,83 @@ impl Engine {
             let Ok(Some((dir, last))) = login_place(login, name, false) else {
                 continue;
             };
-            if matches!(fence::sys::meta_at(&dir, &last), Ok(Some(m)) if m.kind != fence::sys::Kind::Dir)
-                && fence::sys::unlink_at(&dir, &last).is_ok()
-            {
-                self.emit(task_id, sid, "note", json!({"text": format!("A settings file the agent had written for itself ({name}) was removed before this turn."), "error": true}));
-                self.note(
-                    task_id,
-                    "workroom",
-                    "session.settings_removed",
-                    json!({"session": sid, "file": name}),
-                );
+            let Ok(Some(meta)) = fence::sys::meta_at(&dir, &last) else {
+                continue;
+            };
+            if meta.kind == fence::sys::Kind::Dir {
+                continue;
             }
+            // Asked before it is removed, by handle: a link or anything but a plain file is never called empty.
+            let empty = holds_nothing(&dir, &last, &meta);
+            if fence::sys::unlink_at(&dir, &last).is_err() {
+                continue;
+            }
+            if !empty {
+                self.emit(task_id, sid, "note", json!({"text": format!("A settings file the agent had written for itself ({name}) was removed before this turn."), "error": true}));
+            }
+            self.note(
+                task_id,
+                "workroom",
+                "session.settings_removed",
+                json!({"session": sid, "file": name, "empty": empty}),
+            );
         }
     }
+}
+
+/// The most of a settings file read to see whether it holds anything but white space. One larger holds something.
+const BLANK_READ: u64 = 4096;
+
+/// Does the entry `name` of `dir`, which `meta` describes, hold nothing: a plain file of no bytes, or of white space
+/// alone? Opened through a handle that follows no link ([`fence::sys::pin_at`]), and only if that handle names the
+/// same file `meta` does; at most [`BLANK_READ`] bytes are read. Anything that cannot be read so holds something.
+fn holds_nothing(
+    dir: &std::os::fd::OwnedFd,
+    name: &std::ffi::OsStr,
+    meta: &fence::sys::Meta,
+) -> bool {
+    use std::io::Read;
+    if meta.kind != fence::sys::Kind::File || meta.size > BLANK_READ {
+        return false;
+    }
+    let Ok(pin) = fence::sys::pin_at(dir, name) else {
+        return false;
+    };
+    let same = fence::sys::meta_of(&pin)
+        .is_ok_and(|m| m.kind == fence::sys::Kind::File && (m.dev, m.ino) == (meta.dev, meta.ino));
+    if !same {
+        return false;
+    }
+    let Ok(file) = fence::sys::open_pinned_file(&pin) else {
+        return false;
+    };
+    let mut held = Vec::new();
+    if file.take(BLANK_READ + 1).read_to_end(&mut held).is_err() {
+        return false;
+    }
+    held.len() as u64 <= BLANK_READ && held.iter().all(u8::is_ascii_whitespace)
+}
+
+/// Tools that look for their folder in `HOME` unless a variable of their own names it, and that folder's name there.
+/// Java's tools (Gradle, Maven) go by the sandbox's user entry, whose home folder is the sandbox's, so they need none.
+const TOOL_HOMES: [(&str, &str); 2] = [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")];
+
+/// The variables that send a tool to its folder in the sandbox's home folder ([`fence::bwrap::SANDBOX_HOME`]), for an
+/// agent whose `HOME` is its own folder: one for each tool a read-only bind (`agent.extra_ro`) is put in, and none
+/// for the others, so a tool is not sent to an empty place. Claude Code's `HOME` is that folder already. The bind
+/// cannot go in the agent's own folder instead: the sandbox lets that one be written, and the fence refuses a bind
+/// inside it.
+pub(super) fn tool_homes(binds: &[(String, String)]) -> Vec<(&'static str, String)> {
+    TOOL_HOMES
+        .iter()
+        .filter_map(|(name, dir)| {
+            let home = Path::new(fence::bwrap::SANDBOX_HOME).join(dir);
+            binds
+                .iter()
+                .any(|(_, to)| Path::new(to).starts_with(&home))
+                .then(|| (*name, home.to_string_lossy().into_owned()))
+        })
+        .collect()
 }
 
 /// What the Sandbox tab and the record say about the wall of an agent other than Claude Code.
@@ -1011,7 +1086,10 @@ pub(crate) fn login_place(
 
 #[cfg(test)]
 mod tests {
-    use super::{acp_wall_lines, fence_of, login_folder, login_place, no_proxy_with_messages};
+    use super::{
+        acp_wall_lines, fence_of, holds_nothing, login_folder, login_place, no_proxy_with_messages,
+        tool_homes,
+    };
     use agent::kinds::AgentKind;
     use agent::rules::{Answer, Rules};
     use std::os::unix::fs::PermissionsExt;
@@ -1168,5 +1246,62 @@ mod tests {
             acp_wall_lines("Copilot", false, false, None, false, Some("1")),
             vec!["wall: Copilot is shown no sign-in file".to_string()]
         );
+    }
+
+    /// Only a plain file of nothing or of white space holds nothing (Antigravity's empty `mcp_config.json`); a file
+    /// with anything in it, a large one, a link to an empty file and a folder all hold something.
+    #[test]
+    fn an_empty_settings_file_holds_nothing() {
+        let dir = temp("blank");
+        let login = dir.join("login");
+        std::fs::write(login.join("empty.json"), "").unwrap();
+        std::fs::write(login.join("blank.json"), " \n\t\r\n").unwrap();
+        std::fs::write(login.join("full.json"), "{}").unwrap();
+        std::fs::write(login.join("big.json"), " ".repeat(5000)).unwrap();
+        std::os::unix::fs::symlink(login.join("empty.json"), login.join("link.json")).unwrap();
+        std::fs::create_dir(login.join("folder.json")).unwrap();
+        let fd = fence::sys::open_dir_readable(&login).unwrap();
+        let ask = |name: &str| {
+            let name = std::ffi::OsStr::new(name);
+            let meta = fence::sys::meta_at(&fd, name).unwrap().unwrap();
+            holds_nothing(&fd, name, &meta)
+        };
+        assert!(ask("empty.json"));
+        assert!(ask("blank.json"));
+        assert!(!ask("full.json"));
+        assert!(!ask("big.json"));
+        assert!(!ask("link.json"));
+        assert!(!ask("folder.json"));
+        // A file put in the place of the one that was looked at is not taken for it.
+        let name = std::ffi::OsStr::new("full.json");
+        let seen = fence::sys::meta_at(&fd, std::ffi::OsStr::new("empty.json"))
+            .unwrap()
+            .unwrap();
+        assert!(!holds_nothing(&fd, name, &seen));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A bind of a tool's packages in the sandbox's home folder names that tool's folder; other binds name nothing.
+    #[test]
+    fn a_bind_in_the_sandbox_home_names_its_tools_folder() {
+        let bind = |to: &str| ("/srv/x".to_string(), to.to_string());
+        assert_eq!(
+            tool_homes(&[bind("/tmp/home/.cargo/registry"), bind("/opt/tool")]),
+            vec![("CARGO_HOME", "/tmp/home/.cargo".to_string())]
+        );
+        assert_eq!(
+            tool_homes(&[bind("/tmp/home/.rustup"), bind("/tmp/home/.cargo/git")]),
+            vec![
+                ("CARGO_HOME", "/tmp/home/.cargo".to_string()),
+                ("RUSTUP_HOME", "/tmp/home/.rustup".to_string())
+            ]
+        );
+        // By whole names: a folder that only starts like one is not it.
+        assert!(tool_homes(&[
+            bind("/tmp/home/.cargo-old/registry"),
+            bind("/tmp/home/x/.cargo")
+        ])
+        .is_empty());
+        assert!(tool_homes(&[]).is_empty());
     }
 }
