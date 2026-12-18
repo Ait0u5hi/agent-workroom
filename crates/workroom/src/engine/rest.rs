@@ -323,10 +323,10 @@ impl Engine {
             let _ = self.db(|c| {
                 db::exec(
                     c,
-                    "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries) \
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)",
+                    "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries, cut_turn) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, ?11)",
                     params![sid, task_id, until + AFTER_RESET_SECS, now, again_prompt(request, false), request, ctx.by,
-                        ctx.principal.clone().unwrap_or_default(), chain, hop],
+                        ctx.principal.clone().unwrap_or_default(), chain, hop, ctx.turn_id],
                 )
             });
         }
@@ -419,7 +419,7 @@ impl Engine {
                 "SELECT r.session_id, r.task_id, r.prompt, r.request, r.by, r.principal, r.chain, r.hop, r.tries,
                    t.state AS task_state,
                    (SELECT COUNT(*) FROM turns u JOIN sessions s ON s.id = u.session_id
-                     WHERE s.task_id = r.task_id AND u.started_ts >= r.since) AS since
+                     WHERE s.task_id = r.task_id AND u.started_ts >= r.since AND u.id > r.cut_turn) AS since
                  FROM resume_after_limit r JOIN tasks t ON t.id = r.task_id WHERE r.at <= ?1",
                 params![now],
             )
