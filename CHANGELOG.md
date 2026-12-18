@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `workroom doctor` says no sign-in is needed only when new work runs as an account on a model server or with an
+  API key everywhere it is made: a default that is not offered, or a project that runs its own agent, no longer
+  passes the check while every turn there would fail to sign in.
 - `workroom setup` lists as choices for new work only the accounts `agent.kinds` offers, and names the others as
   to be offered first: `workroom config set agent.default` refuses those.
 - New work nobody chose an agent for (a webhook's, a schedule's or another item's item, a quick chat) is refused,
