@@ -790,3 +790,10 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .event.wake a { color:var(--wb-ink); text-decoration:underline; text-underline-offset:2px; }
 .task-head #t-held { cursor:pointer; }
 @media (max-width: 640px) { .task-head #t-held { grid-column:1 / -1; grid-row:2; justify-self:start; } }
+
+/* Settings: the network list's common places, and a folder picked by looking (agent.extra_ro). */
+.setting-list-more { display:flex; flex-direction:column; align-items:flex-end; gap:6px; min-width:0; max-width:420px; }
+.setting-list .chips .chip.host { max-width:100%; min-width:0; white-space:normal; word-break:break-all; }
+.setting-list-more .setting-list { width:100%; }
+.presets { flex-wrap:wrap; justify-content:flex-end; gap:6px; } .presets button { font-size:11.5px; padding:3px 9px; }
+.folder-pick { width:100%; } .folder-pick-list { max-height:220px; }

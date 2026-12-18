@@ -43,6 +43,7 @@ The person actions covered so far, and their tests:
 | Hand a past task on with @ | `crates/workroom/tests/pages-past-task.mjs` |
 | Switch tasks quickly from the side column | `crates/workroom/tests/pages-task.mjs` |
 | Copy a task's work copy folder; push its branch or open a draft PR | `crates/workroom/tests/pages-task.mjs` |
+| Add a network place bare or from a preset; pick a read-only folder | `crates/workroom/tests/pages-network.mjs` |
 
 Add a row when you add such a test.
 

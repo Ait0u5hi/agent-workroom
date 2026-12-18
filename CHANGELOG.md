@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Settings' network list says a site can be typed without a port (it is kept at 443), and offers common places (npm,
+  Python packages, Rust crates, GitHub, Wikipedia) to add with one press. More read-only folders has Add a folder…, a
+  picker that adds the folder seen at the same path; SOURCE=WHERE can still be typed.
 - Plainer words where Finish, Update and Discard are offered: Finish says "add to main" and asks "Add this task's work
   to main?", Discard says the work copy is removed and the work stays; the git words (merge, branch, worktree) are in
   each one's help and in the confirm's second sentence.

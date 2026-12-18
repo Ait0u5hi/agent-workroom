@@ -19,12 +19,13 @@ import { setTheme, themeChoice, type Theme } from "../lib/theme";
 import { ago } from "../lib/time";
 import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
 import { toast } from "../shell/toast";
-import { ListControl, withPort } from "../components/app/list-control";
+import { ListControl, NetworkPresets, withPort } from "../components/app/list-control";
+import { FolderPick } from "../components/app/folder-pick";
 import { useConfirm } from "@/components/workbench/confirm";
 import { intakeReplaceAsk } from "../lib/workflows";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
-const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "host:port, e.g. registry.npmjs.org:443"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "SOURCE=WHERE, e.g. /srv/data=/data"] };
+const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "a site, e.g. registry.npmjs.org (port 443 unless you add :PORT)"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "or type SOURCE=WHERE, e.g. /srv/data=/data"] };
 // The default, as the setting's own description gives it: "(default ask)", "(default: `claude` found on PATH)". Words
 // after a colon in it explain the default and are not part of it: "(default none: an item waits)" is "none".
 export function defaultOf(r: any): string | null {
@@ -87,6 +88,19 @@ function savedWhen(r: any): string {
   return ", used from the next turn";
 }
 
+// A read-only folder for agents, picked by looking: the agent sees it at the same path. SOURCE=WHERE, typed in the box
+// above, stays for a folder to be seen somewhere else.
+function ReadOnlyFolder({ id, items, save }: { id: string; items: string[]; save: (items: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!open) return <div className="row"><button type="button" id={`${id}-pick`} onClick={() => setOpen(true)}>Add a folder…</button></div>;
+  return <FolderPick id={`${id}-folders`} words="Let agents read this folder" onCancel={() => setOpen(false)} use={(p) => {
+    if (/[,=]/.test(p)) { toast("A folder whose name holds a comma or = cannot be listed here: type it as SOURCE=WHERE in a terminal's settings file.", true); return; }
+    setOpen(false);
+    const item = `${p}=${p}`;
+    if (!items.includes(item)) save([...items, item]);
+  }} />;
+}
+
 // One row: label, help and key on the left, the control on the right.
 function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks }) {
   const label: string = r.label ?? r.key, help: string = r.help ?? r.what;
@@ -118,7 +132,12 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
     const listed = own === null && r.key === "agent.egress" && (shown === null || shown === defaultOf(r)) ? (getAppState()?.agent?.network ?? []).join(sep)
       : own === null && shown !== null && shown === defaultOf(r) && /^(none|nothing)$/i.test(shown) ? "" : shown;
     const items = (listed ?? "").split(sep).map((x: string) => x.trim()).filter(Boolean);
-    control = <ListControl label={label} items={items} hint={hint} empty={nothing(r.key)} fid={fid} normalize={r.key === "agent.egress" ? withPort : undefined} save={(list) => scope.save(list.join(sep))} />;
+    const saveList = (list: string[]) => scope.save(list.join(sep));
+    control = <div className="setting-list-more">
+      <ListControl label={label} items={items} hint={hint} empty={nothing(r.key)} fid={fid} normalize={r.key === "agent.egress" ? withPort : undefined} save={saveList} />
+      {r.key === "agent.egress" ? <NetworkPresets items={items} save={saveList} fid={fid} /> : null}
+      {r.key === "agent.extra_ro" ? <ReadOnlyFolder id={`${scope.id}-extra-ro`} items={items} save={saveList} /> : null}
+    </div>;
   } else {
     control = <TextControl key={own ?? ""} own={own} inherited={scope.inherited} label={label} fid={fid("text")} save={scope.save} />;
   }

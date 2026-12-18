@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-network-presets-folder-pick",
+    "date": "2026-12-18",
+    "title": "Common network places, and folders picked by looking",
+    "body": "In Settings, the network list offers common places (npm, Python packages, Rust crates, GitHub, Wikipedia) to add with one press, and a site typed without a port is kept at 443. More read-only folders has Add a folder…, which picks a folder by looking.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-check-in-project-settings",
     "date": "2026-12-18",
     "title": "A project's check is in its settings",
