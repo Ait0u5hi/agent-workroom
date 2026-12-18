@@ -2,7 +2,7 @@
 //! read, written and removed, so a person can write a step's prompt where they build the workflow.
 //!
 //! The files are the prompts: nothing here keeps a copy. What an agent was told is kept when it is told, under the
-//! text's hash (`actions.rs`, `workflow.prompt`), so a change here reaches the next start of a step and no turn
+//! text's hash (`actions/`, `workflow.prompt`), so a change here reaches the next start of a step and no turn
 //! that ran before.
 //!
 //! What may be read is what a step may name (`workflows::prompt_in`): a `.md` or `.txt` file inside the

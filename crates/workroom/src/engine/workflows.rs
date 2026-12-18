@@ -6,7 +6,7 @@
 //! holds that file's text and parsed form under the hash. A task follows that version to its end, so a file that
 //! is changed, broken or deleted afterwards changes nothing for it.
 //!
-//! Nothing here runs a workflow: `actions.rs` does. A task's step changes in three ways: by a person's move
+//! Nothing here runs a workflow: `actions/` does. A task's step changes in three ways: by a person's move
 //! (`move_task`), which is written to the record as `task.move`; by an action of its workflow (`actions.rs`),
 //! which is written as `task.move` by the workflow; and, for a task on the built-in workflow, by following the
 //! task's state (`follow_builtin`), which is what a person did with the task and is in the record as that.
