@@ -138,6 +138,10 @@ pub const FALLBACK: &str = "agent.fallback";
 /// How long a turn may go without a line from its agent program before it is ended ([`Settings::quiet_secs`]).
 pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
 
+/// How long an agent's program is kept, held still, after its turn, so that the next turn in the same task goes on in
+/// it instead of starting the sandbox's program again ([`Settings::warm_secs`], `engine::warm`). 0, the default: off.
+pub const WARM_MINUTES: &str = "agent.warm_minutes";
+
 /// How many daily backups of Workroom's own data are kept ([`Settings::backup_keep`], `backup.rs`); 0 makes none.
 pub const BACKUP_KEEP: &str = "backup.keep";
 
@@ -425,6 +429,12 @@ impl Settings {
     /// ([`QUIET_MINUTES`]). A value the file check would refuse reads as the default.
     pub fn quiet_secs(&self) -> u64 {
         self.count(QUIET_MINUTES) * 60
+    }
+
+    /// How many seconds an agent's program is kept ready after its turn, 0 for not at all ([`WARM_MINUTES`]). A
+    /// value the file check would refuse reads as the default.
+    pub fn warm_secs(&self) -> u64 {
+        self.count(WARM_MINUTES) * 60
     }
 
     /// How many daily backups to keep, 0 for none ([`BACKUP_KEEP`]). A value the file check would refuse reads as

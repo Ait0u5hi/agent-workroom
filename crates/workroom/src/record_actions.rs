@@ -237,6 +237,10 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("agent.no_reply", "the agent ended its turn without a reply"),
     a(
+        "agent.kept_ready",
+        "went on in the agent program kept ready since the last turn",
+    ),
+    a(
         "agent.sign_in_out",
         "took the agent's sign-in out of the sandbox before the prompt",
     ),

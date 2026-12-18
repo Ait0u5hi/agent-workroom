@@ -4,6 +4,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Agents can be kept ready between turns: `agent.warm_minutes` (Settings, Agent, "Keep agents ready between turns
+  for"; off by default, an hour at most) keeps the program of a turn that went well for the task's next message, so a
+  follow-up no longer waits for the sandbox's program to start, Claude Code to resume or an ACP agent's `initialize`
+  and `session/load`. Between turns every process of its sandbox is held still with `SIGSTOP` (`fence::pause`), so
+  nothing runs, writes or reaches the network while the work is read back, checked and committed, or while it waits.
+  It is ended when the next turn would start it differently (model, thinking level, mode, rules, account, sandbox
+  settings, conversation), with its sandbox (`Update from main`, Finish, discard, a restart, the branch moved by hand),
+  when its turn failed after all, after the minutes set unused, and past four kept at once. The record has
+  `agent.kept_ready`, and `turn.end` says `kept_ready`.
 - Accounts and Agents say that GitHub Copilot CLI is signed in when `copilot login` kept its token in Copilot's own
   `config.json` (a machine with no keyring); before, the row said "Sign-in not known" whatever the file held. Only the
   file's shape is read: whether it names a signed-in account and whether a token entry for it is there. The token is

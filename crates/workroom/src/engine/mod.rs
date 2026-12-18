@@ -82,6 +82,7 @@ mod tidy;
 mod turn;
 mod update_waits;
 mod usage;
+mod warm;
 mod workflows;
 use proxy::Proxy;
 
@@ -560,6 +561,14 @@ pub struct Live {
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
     /// since is made anew before the next turn.
     handed_from: Mutex<String>,
+    /// The program kept ready after the last turn, held still (`warm.rs`); none when programs are not kept.
+    warm: Mutex<Option<warm::Kept>>,
+    /// The turn whose program may be kept after its answer: its answer asks for that ([`Live::park`]) instead of
+    /// closing the program's input. 0: none.
+    may_park: AtomicI64,
+    /// The last turn whose answer asked for its program to be kept. A late ask of an earlier turn's, in the same
+    /// program kept since, is lower than the turn that runs and ends nothing.
+    park: AtomicI64,
 }
 
 #[derive(Clone)]
@@ -608,6 +617,38 @@ struct TurnCtx {
     principal: Option<String>,
 }
 
+#[cfg(test)]
+impl TurnCtx {
+    /// A turn's context with nothing in it, for tests of what reads one.
+    fn for_tests() -> TurnCtx {
+        TurnCtx {
+            rules: agent::rules::Rules::default(),
+            sid: 1,
+            task_id: 1,
+            turn_id: 1,
+            turn_no: 1,
+            role: "author".into(),
+            prompt: String::new(),
+            resume: String::new(),
+            cost_before: 0.0,
+            kind: AgentKind::Claude,
+            own_server: false,
+            server_url: String::new(),
+            model: String::new(),
+            effort: String::new(),
+            mode: "ask".into(),
+            read_only: false,
+            head: String::new(),
+            worktree: PathBuf::new(),
+            extra: composer::Extra::default(),
+            allowed: Vec::new(),
+            switch_told: String::new(),
+            by: "person".into(),
+            principal: None,
+        }
+    }
+}
+
 #[derive(Default)]
 struct TurnEnd {
     outcome: Option<Outcome>,
@@ -628,6 +669,8 @@ struct TurnEnd {
     acp: acp::AcpTurn,
     /// The program said its account's usage limit refused it (`rest.rs`).
     limit: Option<rest::Limit>,
+    /// The program was kept ready after its answer, held still (`warm.rs`), instead of being ended.
+    parked: bool,
 }
 
 pub struct Engine {
