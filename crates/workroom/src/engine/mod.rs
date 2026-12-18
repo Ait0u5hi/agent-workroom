@@ -909,8 +909,20 @@ impl Engine {
                 return now.1.clone();
             }
         }
-        // Read before the agents are locked: the database has a lock of its own.
-        let projects = self.project_folders();
+        // Read before the agents are locked: the database has a lock of its own. When it cannot be read, the file is
+        // not taken yet (the projects' rule could not be asked): the agents stay as they were, and it is read again
+        // on the next call.
+        let projects = match self.project_folders() {
+            Ok(projects) => projects,
+            Err(e) => {
+                eprintln!(
+                    "workroom: the settings file changed, but the projects could not be read to check it, so agents \
+                     keep the settings from before for now: {}",
+                    e.text
+                );
+                return lock(&self.agents).1.clone();
+            }
+        };
         let mut now = lock(&self.agents);
         if now.0 == seen {
             return now.1.clone();

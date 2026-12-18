@@ -147,13 +147,10 @@ fn static_json(a: &Account, text: &AccountText) -> Value {
 }
 
 impl Engine {
-    /// Every project Workroom knows, by its folder: a login folder is kept outside each of them.
-    pub(crate) fn project_folders(&self) -> Vec<PathBuf> {
-        self.db(|c| db::rows(c, "SELECT path FROM projects", []))
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|r| r["path"].as_str().map(PathBuf::from))
-            .collect()
+    /// Every project Workroom knows, by its folder: a login folder is kept outside each of them. An error when the
+    /// database cannot be read: a check against an empty list would let anything through.
+    pub(crate) fn project_folders(&self) -> R<Vec<PathBuf>> {
+        self.db(project_paths)
     }
 
     /// Why `dir` may not be a project, when an account's login folder is in it or it is in one: git would take the
@@ -374,7 +371,7 @@ impl Engine {
         changed: Option<&str>,
     ) -> R<PathBuf> {
         let home = user_home();
-        settings::accounts_of(after, home.as_deref(), &self.home, &self.project_folders())
+        settings::accounts_of(after, home.as_deref(), &self.home, &self.project_folders()?)
             .map_err(|why| no(400, format!("not saved: {why}")))?;
         let file = self.save_settings(
             before,
@@ -429,7 +426,7 @@ impl Engine {
         // An id that was removed while items or named agents still used it: a new account under it would be another
         // program that resumes the old one's conversations, the change `change_account` refuses. Refused while
         // anything uses the id, whatever the new account's kind.
-        let users = self.account_users(&id);
+        let users = self.account_users(&id)?;
         if !users.is_empty() {
             return Err(no(
                 409,
@@ -516,7 +513,7 @@ impl Engine {
         let program_changed =
             was.program != text.program && (was.kind == "acp" || text.kind == "acp");
         if was.kind != text.kind || program_changed {
-            let users = self.account_users(id);
+            let users = self.account_users(id)?;
             if !users.is_empty() {
                 return Err(no(
                     409,
@@ -783,19 +780,11 @@ impl Engine {
     /// An account's table as written, or why `id` names none that can be changed.
     /// What uses the account `id`, in words: each item not merged or discarded that runs as it or has a
     /// conversation of it that could be resumed, and each named agent whose file names it.
-    fn account_users(&self, id: &str) -> Vec<String> {
+    /// An error when the database cannot be read: the rules that ask this refuse then, rather than pass.
+    fn account_users(&self, id: &str) -> R<Vec<String>> {
         let mut out: Vec<String> = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT id FROM tasks WHERE state NOT IN ('merged', 'discarded') AND (kind = ?1 OR id IN \
-                     (SELECT task_id FROM sessions WHERE agent = ?1 AND agent_session != '')) ORDER BY id",
-                    params![id],
-                )
-            })
-            .unwrap_or_default()
-            .iter()
-            .filter_map(|r| r["id"].as_i64())
+            .db(|c| items_using(c, id))?
+            .into_iter()
             .map(|t| format!("item {t}"))
             .collect();
         if let Some(root) = crate::orgs::root() {
@@ -811,7 +800,7 @@ impl Engine {
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     fn written(&self, s: &Settings, id: &str) -> R<AccountText> {
@@ -826,6 +815,27 @@ impl Engine {
         }
         s.account_text(id).ok_or_else(|| not_found("account", id))
     }
+}
+
+/// Every project's folder.
+fn project_paths(c: &Connection) -> Result<Vec<PathBuf>, String> {
+    Ok(db::rows(c, "SELECT path FROM projects", [])?
+        .iter()
+        .filter_map(|r| r["path"].as_str().map(PathBuf::from))
+        .collect())
+}
+
+/// The items not merged or discarded that run as the account `id` or have a conversation of it that could be resumed.
+fn items_using(c: &Connection, id: &str) -> Result<Vec<i64>, String> {
+    Ok(db::rows(
+        c,
+        "SELECT id FROM tasks WHERE state NOT IN ('merged', 'discarded') AND (kind = ?1 OR id IN \
+         (SELECT task_id FROM sessions WHERE agent = ?1 AND agent_session != '')) ORDER BY id",
+        params![id],
+    )?
+    .iter()
+    .filter_map(|r| r["id"].as_i64())
+    .collect())
 }
 
 /// An account's values from the page's JSON. With `was`, a key the body does not hold keeps its value.
@@ -900,6 +910,17 @@ mod tests {
             kinds_with(Some("local-2".into()), "local", true),
             Some(Some("local-2,local".into()))
         );
+    }
+
+    #[test]
+    fn a_database_that_cannot_be_read_is_an_error_not_an_empty_list() {
+        let c = Connection::open_in_memory().unwrap();
+        assert!(project_paths(&c).is_err());
+        assert!(items_using(&c, "b").is_err());
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
+        assert_eq!(project_paths(&c).unwrap(), Vec::<PathBuf>::new());
+        assert_eq!(items_using(&c, "b").unwrap(), Vec::<i64>::new());
     }
 
     #[test]
