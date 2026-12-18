@@ -225,6 +225,62 @@ try {
   await b.click("#account-check");
   await b.until("/Not signed in/.test(document.querySelector('#account-list li[data-account=copilot]')?.innerText ?? '')", "the row to say not signed in", 15000).catch(() => {});
   ok(/Not signed in/.test(await copState()) && /copilot login/.test(await copState()), "after Check again, a signed-out Copilot CLI says so and shows how to sign in", await copState());
+
+  // Sign in from the page: Workroom runs the program's own device-code sign-in in a terminal of its own. The stand-in
+  // prints GitHub's link and a code, asks the plain-text question Copilot asks on a machine with no keyring, and
+  // keeps the token in its file only on a yes, as Copilot does.
+  fs.writeFileSync(`${w.base}/bin/copilot`, `#!/bin/sh
+case "$1 $2" in
+  "login --device-code")
+    [ -t 0 ] || { echo "no terminal"; exit 1; }
+    printf '\\033[1mTo authenticate\\033[0m, visit https://github.com/login/device and enter code ABCD-1234\\r\\n'
+    printf 'System keychain unavailable. Store token in plaintext config file? (y/N) '
+    read answer
+    [ "$answer" = y ] || { echo "Not saved."; exit 1; }
+    printf '%s\\n' '// managed' '{"lastLoggedInUser": {"host": "https://github.com", "login": "someone"}, "authTokens": {"https://github.com:someone": {"token": "gho_PAGETESTTOKEN"}}}' > "$HOME/.copilot/config.json"
+    echo "Signed in successfully as someone." ;;
+  "update ") echo "Already on the newest version, 0.0.1." ;;
+  *) echo 0.0.1 ;;
+esac
+`, { mode: 0o755 });
+  await b.until("!!document.querySelector('#account-signin-copilot')", "the Sign in here button", 10000).catch(() => {});
+  await b.click("#account-signin-copilot");
+  await b.wait("#program-run", 10000);
+  await b.until("/\\(y\\/N\\)/.test(document.querySelector('#program-run-output')?.innerText ?? '')", "the program's question", 15000).catch(() => {});
+  ok(/visit https:\/\/github.com\/login\/device and enter code ABCD-1234/.test(await b.text("#program-run-output")) && !/\[1m/.test(await b.text("#program-run-output")),
+    "Sign in here runs the program's own sign-in in a terminal and shows its link and code, without terminal codes", await b.text("#program-run-output"));
+  ok(await b.evaluate("document.querySelector('[data-run-link]')?.getAttribute('href') === 'https://github.com/login/device'"), "the link it printed is a link to open");
+  await b.type("#program-run input[name=answer]", "y");
+  await b.click("#program-run-save");
+  await b.until("document.querySelector('#program-run-state')?.dataset.running === 'no'", "the sign-in to end", 15000).catch(() => {});
+  ok(/Done/.test(await b.text("#program-run-state")) && /Signed in successfully/.test(await b.text("#program-run-output")),
+    "the answer typed on the page reaches the program, and the run says it is done", await b.text("#program-run"));
+  await b.click("#program-run-save"); await noDialog();
+  await b.until("/Signed in/.test(document.querySelector('#account-list li[data-account=copilot]')?.innerText ?? '')", "the row to say signed in", 15000).catch(() => {});
+  ok(/Signed in/.test(await copState()) && !(await b.text("body")).includes("PAGETESTTOKEN"), "after signing in on the page, the row says signed in, and no token is shown", await copState());
+  const runs = (await get("/api/record?limit=50")).entries ?? (await get("/api/record?limit=50"));
+  ok(JSON.stringify(runs).includes("account.program_run_end") && !JSON.stringify(runs).includes("ABCD-1234"), "the record has that the sign-in ran and ended, and not what it printed");
+
+  // Update from the row's menu: the program's own updater runs, and says what it did.
+  // The sign-in now shown to agents makes "Before you start" ask again: read and accepted, as a person does.
+  if ((await get("/api/consent")).needed !== false) { await post("/api/consent", { hash: (await get("/api/consent")).hash }); await b.reload(); }
+  await b.wait("#account-list li[data-account=copilot]", 20000);
+  await b.evaluate("document.querySelector('#account-list li[data-account=copilot]').scrollIntoView({ block: 'center' })"); await b.settle();
+  await b.tap("#account-list li[data-account=copilot] button[aria-label^='More for']");
+  await b.click("#account-update-copilot");
+  await b.wait("#program-run", 10000);
+  await b.until("document.querySelector('#program-run-state')?.dataset.running === 'no'", "the update to end", 15000).catch(() => {});
+  ok(/Already on the newest version/.test(await b.text("#program-run-output")) && /copilot update/.test(await b.text("#program-run")),
+    "Update runs the program's own updater and shows what it said", await b.text("#program-run"));
+  await b.click("#program-run-save"); await noDialog();
+  // A program not on this machine is listed with its maker's one-line installer to run, or its maker's page.
+  const missing = (await get("/api/accounts")).accounts.filter((a) => a.default && !a.found);
+  for (const a of missing) {
+    const sel = `#account-missing [data-missing=${a.kind}]`;
+    ok(a.install_line ? await b.evaluate(`document.querySelector('${sel} #account-install-${a.kind}')?.title === ${JSON.stringify(a.install_line)}`)
+      : await b.evaluate(`!!document.querySelector('${sel} a[href^="https://"]')`),
+    `${a.kind_name}, not installed, offers ${a.install_line ? "its installer" : "its maker's page"}`, await b.text("#account-missing").catch(() => "none"));
+  }
   w.env.HOME = homeBefore;
   await w.restart();
   await post(`/api/projects/${w.project.id}/settings`, { key: "agent.kind", unset: true });

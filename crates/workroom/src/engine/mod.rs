@@ -65,6 +65,7 @@ mod notices;
 mod org_files;
 mod orgs;
 mod probe;
+mod program_runs;
 mod prompts;
 mod proposals;
 mod publish;
