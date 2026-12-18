@@ -154,7 +154,11 @@ impl Engine {
                         self.report(task_id, json!({"context": context}));
                     }
                 }
-                self.close_after_result(live);
+                // Asked after this turn's answer, so this is its end. One that comes in a later turn is the late
+                // answer of an earlier turn's ask, in a program kept since (`warm.rs`): it ends nothing.
+                if end.result.is_some() {
+                    self.close_after_result(live, ctx);
+                }
             }
             "result" => {
                 // Claude Code has more of the person's messages to answer, each its own answer in this turn.
@@ -191,12 +195,17 @@ impl Engine {
                 let ask = json!({"type": "control_request", "request_id": CONTEXT_REQUEST,
                     "request": {"subtype": "get_context_usage", "detail": "summary"}});
                 if self.send(live, ctx, &ask).is_err() {
-                    self.close_after_result(live);
+                    self.close_after_result(live, ctx);
                 } else {
-                    let (live, input) = (live.clone(), turn_input(live));
+                    // Decided now, for this turn: a program that is kept goes on into later turns, whose input a late
+                    // close of this one's must never reach.
+                    let keeps = live.may_park.load(Ordering::SeqCst) == ctx.turn_id;
+                    let (live, input, turn) = (live.clone(), turn_input(live), ctx.turn_id);
                     std::thread::spawn(move || {
                         std::thread::sleep(Duration::from_millis(CONTEXT_WAIT_MS));
-                        if let Some(input) = input {
+                        if keeps {
+                            live.park.fetch_max(turn, Ordering::SeqCst);
+                        } else if let Some(input) = input {
                             close_turn_input(&live, input);
                         }
                     });
@@ -207,9 +216,14 @@ impl Engine {
     }
 
     /// The turn is over: closing the program's input lets it end. One that stays anyway is ended after a grace
-    /// period, so a turn always ends.
-    pub(in crate::engine) fn close_after_result(&self, live: &Arc<Live>) {
-        close_input(live);
+    /// period, so a turn always ends. A turn whose program may be kept ready asks for that instead, and the turn's
+    /// reader decides, from how the turn went, whether it is kept or its input is closed after all (`run_agent`).
+    pub(in crate::engine) fn close_after_result(&self, live: &Arc<Live>, ctx: &TurnCtx) {
+        if live.may_park.load(Ordering::SeqCst) == ctx.turn_id {
+            live.park.fetch_max(ctx.turn_id, Ordering::SeqCst);
+        } else {
+            close_input(live);
+        }
     }
 
     /// The agent asks to use a tool. A rule or the role answers at once; otherwise a person is asked in the page.
