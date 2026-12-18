@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An agent that takes a workflow item over is told what it takes over for the message that is sent, as the person
+  last changed it while it waited, not as it was when it was picked to go.
 - A message written while an item's account rests after its usage limit goes by itself after the reset as promised,
   also when the item's last turn failed or was stopped, and 15 seconds after the reset, as the cut turn does, rather
   than at the first look after it.

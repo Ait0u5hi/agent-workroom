@@ -65,6 +65,27 @@ pub(super) enum TurnAfter {
     WaitsForReset,
 }
 
+/// What a turn's agent is told before its message, first to last: that files of its last turn were put back for a
+/// token, that the item moved to another account, then what its caller gave, or else what a switch of agent tells.
+fn preface_of(
+    given: String,
+    switch: Option<&str>,
+    moved: Option<String>,
+    tokens: Option<String>,
+) -> String {
+    let base = if given.is_empty() {
+        switch.unwrap_or("").to_string()
+    } else {
+        given
+    };
+    [tokens, moved, Some(base)]
+        .into_iter()
+        .flatten()
+        .filter(|p| !p.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
 /// What a turn's start writes to the database.
 pub(super) struct TurnRow<'a> {
     pub sid: i64,
@@ -213,14 +234,13 @@ impl Engine {
             }
             e
         };
+        // What the agent is told first is put together once the turn is there, from the message as it left the
+        // line: a preface its caller gave, else what a switch of agent tells, after a move to another account, after
+        // files put back for a token.
+        let given_preface = std::mem::take(&mut extra.preface);
         let mut switch = None;
         let (s, task) = if decides {
             switch = self.agent_for_turn(&task, sid, text).map_err(give_back)?;
-            if let Some(sw) = &switch {
-                if extra.preface.is_empty() {
-                    extra.preface = sw.told.clone();
-                }
-            }
             (
                 self.row("sessions", sid).map_err(give_back)?,
                 self.row("tasks", task_id).map_err(give_back)?,
@@ -237,12 +257,6 @@ impl Engine {
             Some((from, to, _)) => {
                 changed.set(true);
                 other_kind = self.fall_back(task_id, sid, from, to).map_err(give_back)?;
-                let told = Self::fallback_told(from, to);
-                extra.preface = if extra.preface.is_empty() {
-                    told
-                } else {
-                    format!("{told}\n\n{}", extra.preface)
-                };
                 (
                     self.row("sessions", sid).map_err(give_back)?,
                     self.row("tasks", task_id).map_err(give_back)?,
@@ -250,14 +264,6 @@ impl Engine {
             }
             None => (s, task),
         };
-        // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
-        if let Some(note) = self.tokens_note(sid) {
-            extra.preface = if extra.preface.is_empty() {
-                note
-            } else {
-                format!("{note}\n\n{}", extra.preface)
-            };
-        }
         // Decided once, here, for the whole turn: a step whose `access` is `read` gives its agent the work to read
         // and nothing to change. It holds for every turn that starts while the task is in the step, whoever starts
         // it (the workflow, or a person's message).
@@ -310,14 +316,6 @@ impl Engine {
         };
         // The turn is there. It takes over from one its account's limit cut, which then does not start again.
         self.drop_resume(task_id);
-        // And the agent that takes it over from another is said, on the item and in the record, as is a move to
-        // another account.
-        if let Some(sw) = &switch {
-            self.agent_switch_said(task_id, sid, sw);
-        }
-        if let Some(m) = &moved {
-            self.fallback_said(task_id, sid, m, other_kind);
-        }
         // A waiting message goes as it was when it left the line, with what the person changed in it until then.
         let text = match &taken {
             Some(row) => {
@@ -329,6 +327,30 @@ impl Engine {
             None => text.to_string(),
         };
         let text = text.as_str();
+        if let Some(sw) = switch.as_mut() {
+            sw.told_before(
+                task["title"].as_str().unwrap_or(""),
+                task["prompt"].as_str().unwrap_or(""),
+                text,
+            );
+        }
+        // The agent's last turn had files put back for a token: it is told first, whoever starts this turn.
+        extra.preface = preface_of(
+            given_preface,
+            switch.as_ref().map(|sw| sw.told.as_str()),
+            moved
+                .as_ref()
+                .map(|(from, to, _)| Self::fallback_told(from, to)),
+            self.tokens_note(sid),
+        );
+        // And the agent that takes it over from another is said, on the item and in the record, as is a move to
+        // another account.
+        if let Some(sw) = &switch {
+            self.agent_switch_said(task_id, sid, sw);
+        }
+        if let Some(m) = &moved {
+            self.fallback_said(task_id, sid, m, other_kind);
+        }
         self.budget_passed(&budget);
         self.meter_begin(turn_id, &task, &agent, by);
         // Messages from other agents: those a wake took for this turn, and those that wait for the item, told before
@@ -878,6 +900,30 @@ mod tests {
     }
 
     /// A database with one session's turns, each `(state, outcome)`, oldest first.
+    #[test]
+    fn what_the_agent_is_told_first_is_in_its_order() {
+        use super::preface_of;
+        let s = |x: &str| Some(x.to_string());
+        assert_eq!(preface_of(String::new(), None, None, None), "");
+        assert_eq!(
+            preface_of(String::new(), Some("switch"), None, None),
+            "switch"
+        );
+        // A preface its caller gave stands in place of the switch's.
+        assert_eq!(
+            preface_of("given".into(), Some("switch"), None, None),
+            "given"
+        );
+        assert_eq!(
+            preface_of(String::new(), Some("switch"), s("moved"), s("tokens")),
+            "tokens\n\nmoved\n\nswitch"
+        );
+        assert_eq!(
+            preface_of(String::new(), Some(""), s("moved"), None),
+            "moved"
+        );
+    }
+
     fn turns_of(turns: &[(&str, &str)]) -> rusqlite::Connection {
         let c = rusqlite::Connection::open_in_memory().unwrap();
         c.execute_batch(crate::db::SCHEMA).unwrap();
