@@ -4,6 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page works when it is opened at a plain-http address that is not this machine's own name (another computer on
+  the network, a Tailscale name, a host name, after the page password). There the browser leaves out
+  `crypto.randomUUID` and the Clipboard API, and attaching a file in New task or the reply box blanked the whole page;
+  Copy buttons did nothing. Attachments now get their ids from the kit's `newId()` and Copy uses its `copyText()`, and
+  a part of the page that fails to draw shows a panel with Try again and Reload the page instead of an empty page.
+  `make design` runs the kit's guard, which refuses a bare `crypto.randomUUID` or `navigator.clipboard`, a React root
+  with no error boundary, and a kit file changed here. A page check (`pages-plain-http.mjs`) uses the page from such an
+  address.
 - Git works inside the sandbox, read-only: an agent's commands (and a project's check) can run `git status`, `git
   diff`, `git log`, `git ls-files` and `git blame` on the task's work, with the repository's branches, history and
   tags. They read a view Workroom lays out at the task's commit before each turn; nothing in it can be written, the
