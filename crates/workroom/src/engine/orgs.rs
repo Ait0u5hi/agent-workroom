@@ -88,7 +88,7 @@ impl Engine {
     }
 
     /// The person's projects that are in an organization, by their ids.
-    fn projects_in(&self, org: &str) -> R<Vec<Value>> {
+    pub(super) fn projects_in(&self, org: &str) -> R<Vec<Value>> {
         let all = self.db(|c| db::rows(c, "SELECT * FROM projects ORDER BY id", []))?;
         Ok(all
             .into_iter()
@@ -172,7 +172,22 @@ impl Engine {
         if id == DEFAULT || dir.join("org.md").symlink_metadata().is_ok() {
             return Err(no(409, format!("there is an organization {id:?} already")));
         }
-        let reused = dir.exists();
+        // Only a real folder in the settings folder's orgs/ is taken over: a link would make a folder elsewhere (its
+        // workflows, their commands) this organization's own, and a file is no folder to make one in.
+        let reused = match dir.symlink_metadata() {
+            Err(_) => false,
+            Ok(m) if m.is_dir() => true,
+            Ok(m) => {
+                return Err(no(
+                    409,
+                    format!(
+                        "{} is there already and is {}, not a folder: move it away, or give the organization another id",
+                        dir.display(),
+                        if m.file_type().is_symlink() { "a link" } else { "a file" }
+                    ),
+                ))
+            }
+        };
         let file = orgs::save(&root, &org).map_err(|why| no(500, why))?;
         let mut detail = org.json();
         detail["org"] = json!(id);

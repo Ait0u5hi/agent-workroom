@@ -7,8 +7,10 @@ import { getRoute, replace, useRoute, type View } from "./route";
 // Organizations: folders of agents and workflows that projects belong to (GET /api/orgs). The page shows one at a time
 // on its organization pages; which one is this browser's choice, kept here. A browser that has made none (another
 // device, a new profile) opens where the work is, as a chat app opens the workspace last used: the organization of the
-// project worked on most recently, else the only one with projects, else the built-in one. That is not saved as a
-// choice: it follows the work until the person picks one.
+// project worked on most recently, else the only one with projects, else the built-in one. That is worked out once a
+// visit, when the organizations and the state are first read, and not saved as a choice: a turn that ends in another
+// organization's project while the person works does not move the page (and close what they were writing) under them.
+// The next visit opens where the work is then.
 export type Org = {
   id: string; name: string; about: string; builtin: boolean; folder: string; ok: boolean; problems: string[];
   agents: string[]; projects: number[]; notes: string;
@@ -46,13 +48,17 @@ export function usualOrg(orgs: Org[], st: any): string | undefined { // eslint-d
   const withProjects = orgs.filter((o) => o.projects.some((id) => id !== st?.chats_project));
   return withProjects.length === 1 ? withProjects[0].id : undefined;
 }
-// The organization this browser looks at: the chosen one while it still exists, else where the work is (`usualOrg`),
-// else the built-in one.
+// Where the work was when this visit first looked (`usualOrg`), once the organizations and the state are read: "" for
+// nowhere in particular.
+let usualThisVisit: string | null = null;
+// The organization this browser looks at: the chosen one while it still exists, else where the work was when the page
+// opened (`usualOrg`, worked out once a visit), else the built-in one.
 export function useOrg(): { id: string; org: Org | undefined; orgs: Org[] } {
   const id = useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => current);
   const orgs = useOrgs().data?.orgs ?? [];
   const st = useAppState();
-  const usual = id ? undefined : usualOrg(orgs, st);
+  if (usualThisVisit === null && orgs.length && st) usualThisVisit = usualOrg(orgs, st) ?? "";
+  const usual = id ? undefined : usualThisVisit || undefined;
   const org = orgs.find((o) => o.id === id) ?? orgs.find((o) => o.id === usual) ?? orgs.find((o) => o.builtin) ?? orgs[0];
   return { id: org?.id ?? id ?? "default", org, orgs };
 }

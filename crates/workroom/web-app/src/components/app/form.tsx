@@ -20,9 +20,12 @@ export function Refusal({ text, id }: { text: string | null | undefined; id?: st
 
 /** A dialog that holds one form: its title, a line of what it does, the fields, then Cancel and the one action. `extra`
  *  is a second, quieter action, at the start of the row. */
-export function FormDialog({ open, onOpenChange, title, description, children, submit, busy, busyText = "Saving…", onSubmit, id, submitId, wide, extra, className }: {
+export function FormDialog({ open, onOpenChange, title, description, children, submit, busy, busyText = "Saving…", onSubmit, id, submitId, wide, extra, className, cancel = "Cancel" }: {
   open: boolean; onOpenChange: (open: boolean) => void; title: ReactNode; description?: ReactNode; children: ReactNode;
   submit: string; busy?: boolean; busyText?: string; onSubmit: () => void; id: string; submitId?: string; wide?: boolean; extra?: ReactNode; className?: string;
+  /** The button that closes it without its action, in words that fit: "Cancel" before anything is done, another word
+   *  ("Close", "Later") once the thing is saved and there is nothing left to cancel, or null for none. */
+  cancel?: string | null;
 }) {
   const go = (e: FormEvent) => { e.preventDefault(); if (!busy) onSubmit(); };
   return (
@@ -36,7 +39,7 @@ export function FormDialog({ open, onOpenChange, title, description, children, s
           {children}
           <DialogFooter className="-mx-5 -mb-5 rounded-b-2xl px-5">
             {extra}
-            <Button type="button" variant="ghost" className="h-10 rounded-full px-4" onClick={() => onOpenChange(false)}>Cancel</Button>
+            {cancel ? <Button type="button" variant="ghost" className="h-10 rounded-full px-4" onClick={() => onOpenChange(false)}>{cancel}</Button> : null}
             <Button type="submit" id={submitId ?? `${id}-save`} className="wb-glow wb-press h-10 rounded-full px-5">{busy ? busyText : submit}</Button>
           </DialogFooter>
         </form>

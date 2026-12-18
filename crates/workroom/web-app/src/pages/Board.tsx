@@ -14,14 +14,13 @@ import { useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { queryClient } from "../lib/query";
 import { go, place, replace, useRoute } from "../lib/route";
-import { doneNothingLeft, finishLeft, turnFailed } from "../lib/words";
 import { useOrgAgents } from "../lib/queries";
 import { useNow } from "../lib/time";
 import { CATEGORY_DOT, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
 import { toast } from "../shell/toast";
 import { openProjectDialog } from "../views/AddProject";
 import { newTask } from "../views/NewTask";
-import { CardPanel, type CardState } from "./CardPanel";
+import { CardPanel, stateOf } from "./CardPanel";
 import { FinishBadge } from "../task/finish";
 import { Page } from "./Page";
 
@@ -308,20 +307,6 @@ function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: 
   );
 }
 
-function stateOf(card: Card, app: any): CardState | null { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const state = app?.state ?? card.state;
-  if (state === "discarded") return "discarded";
-  if (state === "merged") return "done";
-  if (card.status.busy || state === "working") return "running";
-  if (app && turnFailed(app)) return "failed";
-  // Its workflow ended in a final step of the done kind with work on its branch: Finish is left. With none, it is done.
-  if (app && !(app.pending > 0) && finishLeft(app)) return "finish";
-  if (app && !(app.pending > 0) && doneNothingLeft(app)) return "done";
-  if (app?.pending > 0 || card.status.waiting || card.status.needs_person || state === "idle") return "review";
-  if (state === "new") return "queued";
-  return null;
-}
-
 function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMove }: {
   card: Card; app: any; now: number; lanes: Column[]; dragging: boolean; open: boolean; // eslint-disable-line @typescript-eslint/no-explicit-any
   onDown: (e: ReactPointerEvent<HTMLElement>) => void; onOpen: () => void; onMove: (to: string) => void;
@@ -334,8 +319,11 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
     <li
       data-card={card.id}
       onPointerDown={onDown}
+      // The card follows the pointer itself: the browser's own drag of its links (or of a selection) would take the
+      // press away from it with a pointercancel.
+      onDragStart={(e) => e.preventDefault()}
       className={cn(
-        "group relative touch-pan-x touch-pan-y select-none rounded-xl border bg-card p-3 wb-lift",
+        "group relative touch-pan-x touch-pan-y select-none rounded-xl border bg-card p-3 wb-lift [-webkit-touch-callout:none]",
         "motion-safe:transition-[box-shadow,opacity,transform] motion-safe:duration-[var(--wb-dur-micro)] hover:border-primary/30",
         s === "running" && "border-l-2 border-l-primary",
         dragging && "opacity-40",
@@ -343,9 +331,9 @@ function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMov
       )}
     >
       {/* A link to the item, opened beside the board; with Ctrl, Cmd or the middle button, the whole item as usual. */}
-      <a href={`#task-${card.id}`} aria-haspopup="dialog" aria-expanded={open}
+      <a href={`#task-${card.id}`} aria-haspopup="dialog" aria-expanded={open} draggable={false}
         onClick={(e) => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; e.preventDefault(); onOpen(); }}
-        className="block w-full rounded-md text-left text-sm font-medium leading-snug text-foreground no-underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        className="block w-full rounded-md text-left text-sm font-medium leading-snug text-foreground no-underline [-webkit-touch-callout:none] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className="line-clamp-3 break-words pr-7">{card.title}</span>
       </a>
       {(card.status.needs_person || card.status.held) && card.status.why && (

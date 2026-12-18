@@ -41,6 +41,9 @@ What it does is written in the prompt, one command a line; other lines are ignor
   limit SECONDS [TEXT]     the first time in a conversation: end as the real program does when its account's usage
                            limit refused the turn, saying it resets in SECONDS; with TEXT, only where the sign-in
                            it was shown holds TEXT
+  limitalways SECONDS      the same, every time: an account whose limit never lets a turn through
+  ratelimit STATUS [OVERAGE] send a `rate_limit_event` whose status is STATUS (rejected, allowed, ...), resetting in a
+                           minute, on paid overage when OVERAGE is `overage`; nothing else
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
                            holds TEXT or the time is up, and say the first line it held last
   outcome WORD             end the last message with the line `OUTCOME: WORD`, wherever in the prompt this stands; a
@@ -167,6 +170,17 @@ def wr(name, arguments):
 
 store = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "fake-sessions")
 os.makedirs(store, exist_ok=True)
+
+
+def save_state(state):
+    """The conversation's file is replaced whole, as the real program's is never left half written: a stand-in killed
+    while it wrote (a flow check stops Workroom right after a turn starts) must not leave an empty file that the next
+    turn cannot resume."""
+    path = os.path.join(store, state["id"] + ".json")
+    with open(path + f".{os.getpid()}.tmp", "w") as f:
+        json.dump(state, f)
+    os.replace(path + f".{os.getpid()}.tmp", path)
+
 resume = opt("--resume")
 if resume:
     path = os.path.join(store, resume + ".json")
@@ -264,7 +278,7 @@ while True:
 content = first["message"]["content"]
 prompt = "".join(part.get("text", "") for part in content if part.get("type") == "text")
 state["turns"] += 1
-json.dump(state, open(os.path.join(store, sid + ".json"), "w"))
+save_state(state)
 out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": sid, "tools": ["Read", "Write", "Bash", "AskUserQuestion"],
      "model": opt("--model") or "stand-in", "permissionMode": opt("--permission-mode") or "default", "claude_code_version": "stand-in"})
 last = f"turn {state['turns']} of this conversation" + (" (resumed)" if resume else "")
@@ -557,7 +571,7 @@ for raw in prompt.split("\n"):
             out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,
                  "num_turns": 1, "duration_ms": 1})
             sys.exit(1)
-    elif verb == "limit":
+    elif verb in ("limit", "limitalways"):
         # The first time in a conversation: as the real program ends a turn its account's usage limit refused, with
         # the event that says until when (SECONDS from now) and its words at the end. Then as usual. With TEXT, only
         # where the sign-in it was shown holds TEXT (one account of several).
@@ -567,7 +581,7 @@ for raw in prompt.split("\n"):
             signin = open(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", ""), ".credentials.json")).read()
         except OSError:
             signin = ""
-        if not os.path.exists(marker) and only in signin:
+        if (verb == "limitalways" or not os.path.exists(marker)) and only in signin:
             open(marker, "w").write("x")
             out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(time.time()) + int(secs or "10"),
                  "rateLimitType": "five_hour", "overageStatus": "rejected", "isUsingOverage": False}, "session_id": sid})
@@ -576,6 +590,10 @@ for raw in prompt.split("\n"):
             out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,
                  "num_turns": 1, "duration_ms": 1})
             sys.exit(1)
+    elif verb == "ratelimit":
+        status, _, overage = rest.partition(" ")
+        out({"type": "rate_limit_event", "rate_limit_info": {"status": status, "resetsAt": int(time.time()) + 60,
+             "rateLimitType": "five_hour", "isUsingOverage": overage == "overage"}, "session_id": sid})
     elif verb == "apierror":
         # As Claude Code reports a model server's error: its words first, the server's own last, and then a hint
         # that names the address it was given.
@@ -600,7 +618,7 @@ for n in range(len(late) + 1):
         state["turns"] += 1
         last = f"next: {late[n - 1]}"; say(last)
     state["cost"] = round(state.get("cost", 0.001 * (state["turns"] - 1)) + (0.001 if n else turn_cost), 6)
-    json.dump(state, open(os.path.join(store, sid + ".json"), "w"))
+    save_state(state)
     out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid,
      "total_cost_usd": state["cost"], "queued_turn_count": len(late) - n,
      "usage": {"input_tokens": 12, "cache_creation_input_tokens": 500, "cache_read_input_tokens": 2188, "output_tokens": 300},
