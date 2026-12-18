@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page checks wait for what they need (an element, a text, the page settled) instead of fixed sleeps, so they run
+  faster and fail less on a busy machine (#229).
 - New task takes attachments as the reply box does (Attach files, a paste, a drop), and they go with the task's
   prompt. A file that is neither text nor a picture (a PDF, a spreadsheet) is no longer refused: it is saved in the
   agent's work copy as `.workroom/attachments/NAME`, kept out of commits, and the message tells the agent its path.

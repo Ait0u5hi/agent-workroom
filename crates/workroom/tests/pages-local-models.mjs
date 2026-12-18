@@ -54,7 +54,7 @@ try {
   const t = await post("/api/tasks", { project_id: w.project.id, title: "Not started", prompt: "say hi", kind: "local" });
   await b.evaluate(`location.hash = 'task-${t.id}'`);
   await b.until(`document.querySelector('#t-key')?.dataset.id === '${t.id}' && !!document.querySelector('#cm-model')`, "the task to open", 20000);
-  await sleep(300);
+  await b.settle();
   const fresh = await modelMenu();
   ok(/qwen-4/.test(fresh) && !CLAUDE_OWN.test(fresh), "a task on the account that has not run offers the same one model, as the account said when it was asked", fresh);
 } catch (e) {

@@ -11,7 +11,7 @@ const pid = w.project.id;
 const view = (id) => get(`/api/orgs/default/workflows/${id}`);
 // A menu item, a dialog's button or any element by its words, clicked.
 // A field that is kept when it is left: typed, then Enter.
-const fill = async (css, text) => { await b.type(css, text); await b.key("Enter"); await sleep(150); };
+const fill = async (css, text) => { await b.type(css, text); await b.key("Enter"); };
 const node = (id) => `.react-flow__node[data-id="${id}"]`;
 try {
   // A new workflow from the page: blank, one step, nothing else.
@@ -206,7 +206,7 @@ try {
   await b.evaluate("document.querySelector('#toast').hidden = true");
   await b.drag(`[data-card="${chat.id}"]`, `[data-lane="done"]`);
   await b.until(`!document.querySelector('#toast').hidden && document.querySelector('#toast').innerText.length > 0`, "the refusal");
-  await sleep(300);
+  await b.settle();
   ok(await b.evaluate(`!!document.querySelector('[data-lane=todo] [data-card="${chat.id}"]')`), "a refused move puts the card back", await b.text("#toast"));
   ok((await get(`/api/tasks/${chat.id}`)).workflow?.step?.id === "todo", "the refused task is where it was");
 
@@ -271,7 +271,7 @@ try {
   await b.wait(node("review"), 10000);
   // Its graph: seven arrows, three of them back to an earlier step, and no word on one of them over another's.
   await b.until("document.querySelectorAll('#wf-graph .react-flow__edge-textwrapper').length >= 7", "the arrows' words", 10000);
-  await sleep(600);
+  await b.settle();
   const words = await b.evaluate(`[...document.querySelectorAll('#wf-graph .react-flow__edge-textwrapper')].map((g) => {
     const r = g.getBoundingClientRect(); return { text: g.textContent, l: r.left, t: r.top, r: r.right, b: r.bottom };
   })`);
@@ -332,7 +332,6 @@ try {
   await b.viewport(390, 844);
   for (const v of ["workflows", "board"]) {
     await w.open(v);
-    await sleep(400);
     ok(await b.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1"), `${v} on a phone has no sideways scroll`,
       await b.evaluate("document.documentElement.scrollWidth + ' > ' + document.documentElement.clientWidth"));
   }
@@ -373,6 +372,7 @@ try {
     window.fetch = async (u, o) => {
       if (String(u).includes('/api/accounts') && (!o || !o.method || o.method === 'GET')) {
         if (window.__accounts === 'fail') return new Response(JSON.stringify({ error: 'the program did not answer' }), { status: 500, headers: { 'content-type': 'application/json' } });
+        // A slow program, played by time.
         if (window.__accounts === 'slow') await new Promise((r) => setTimeout(r, 2500));
       }
       if (String(u).includes('/workflow-examples/')) window.__exampleBody = JSON.parse(o?.body ?? '{}');

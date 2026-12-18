@@ -71,7 +71,13 @@ export async function bootWorkroom(name, { files = {}, accept = true } = {}) {
       if ((await launch(new URL(url).port)) !== url) throw new Error(`the program did not start again: ${out.slice(-500)}`);
     },
     // Stops the program and removes its folder.
-    async stop() { server.kill("SIGTERM"); await sleep(500); try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* busy */ } },
+    async stop() {
+      const gone = server.exitCode === null && server.signalCode === null ? new Promise((r) => server.once("exit", r)) : null;
+      server.kill("SIGTERM");
+      // Its end, or at most 5 s: the folder goes either way.
+      await Promise.race([gone, sleep(5000)]);
+      try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* busy */ }
+    },
     // Prints the count, and ends the process with an exit that says whether every check held.
     end() { console.log(`${name}: ${checks - bad} of ${checks} checks held`); process.exit(bad ? 1 : 0); },
   };
@@ -84,7 +90,7 @@ export async function waitFor(fn, what, ms = 60000) {
     const v = await fn().catch(() => null);
     if (v) return v;
     if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
-    await sleep(200);
+    await sleep(50);
   }
 }
 
@@ -103,7 +109,7 @@ export function kit(b) {
     const find = `[...document.querySelectorAll(${q(css)})].find((e) => e.innerText.trim() === ${q(words)})`;
     await b.until(`!!${find}`, `${words} to be there`);
     await b.evaluate(`${find}.click()`);
-    await sleep(300);
+    await b.settle();
   };
   // Chooses the item with these words (or these words and "(default)") in the open menu (the kit's Picker), and waits
   // for the menu to close.
@@ -146,7 +152,7 @@ export async function startWorkroom(name) {
     get server() { return w.server; },
     shot: (file) => (pictures ? b.shot(path.join(pictures, file)) : null),
     // Opens a view by its address, freshly loaded, and waits for its section.
-    async open(view) { await b.goto(`${url}#${view}`); await b.wait(`#view-${view}:not([hidden])`, 20000); await sleep(300); },
+    async open(view) { await b.goto(`${url}#${view}`); await b.wait(`#view-${view}:not([hidden])`, 20000); await b.settle(); },
     // Ends the run: the errors the page made count as a failed check, then the count is printed and the exit says it.
     async done(error) {
       if (error) ok(false, `the walk through ${name} ran to its end`, error.stack ?? String(error));
