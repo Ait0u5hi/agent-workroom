@@ -4,7 +4,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := ci
 PYTHON ?= python3
 
-.PHONY: setup ci hooks public design test-checks test-web web rust test-phone test-fence test-flow test-page test-install licences pr run install uninstall dist
+.PHONY: setup ci hooks public design test-checks test-web web web-deps rust test-phone test-fence test-flow test-page test-install licences pr run install uninstall dist
 
 # Turn the git hooks on for this clone. A contributor needs nothing else. A maintainer passes the list of private
 # names and the leak gate:  make setup PRIVATE_NAMES_FILE=/path/to/list LEAK_GATE=/path/to/gate
@@ -62,14 +62,32 @@ WEB_OUT = crates/workroom/web/ui.js crates/workroom/web/ui.css crates/workroom/w
 # 450 when the page moved to the design source's kit and shadcn/ui (Base UI, Tailwind's classes): 471 KB then. Raised
 # from 600 for the workflow graph (React Flow, about 86 KB) on top of the new pages: 620 KB then.
 WEB_BUDGET_KB = 700
-web:
-	cd $(WEB) && npm ci --no-audit --no-fund && npx tsc -p . && npm run build
+# `npm ci` runs again only when package-lock.json or Node's version changed since the last one here (a stamp in
+# node_modules, which `npm ci` empties first); in CI it always runs. Remove node_modules to make it run.
+WEB_DEPS = $(WEB)/node_modules/.workroom-installed
+WEB_DEPS_WANT = echo "$$(sha256sum < $(WEB)/package-lock.json | cut -c1-64) $$(node --version)"
+web-deps:
+	@want="$$($(WEB_DEPS_WANT))"; \
+	if [ -z "$${CI:-}" ] && [ -f $(WEB_DEPS) ] && [ "$$(cat $(WEB_DEPS))" = "$$want" ]; then \
+	  echo "web-deps: node_modules is what package-lock.json says already (npm ci not run)"; \
+	else (cd $(WEB) && npm ci --no-audit --no-fund) && echo "$$want" > $(WEB_DEPS); fi
+# What the build reads (the program's folder but its packages, the design's theme) and what it wrote, with the packages'
+# stamp. test-web builds again only when this differs from the last build here; in CI it always builds.
+WEB_BUILT = $(WEB)/node_modules/.workroom-built
+WEB_STATE = { find $(WEB) crates/workroom/web/design -path $(WEB)/node_modules -prune -o -type f -print; \
+  printf '%s\n' $(WEB_OUT); } | LC_ALL=C sort | xargs -d '\n' sha256sum | cat - $(WEB_DEPS) | sha256sum | cut -c1-64
+web: web-deps
+	cd $(WEB) && npx tsc -p . && npm run build
+	@$(WEB_STATE) > $(WEB_BUILT)
 
 # The committed files are what the source builds, and within the budget, and the page's helpers that need no browser
 # hold (tests/web-lib.mjs). Needs Node.js 22 and npm; without npm it says so and passes, but not in CI.
 test-web:
 	@if ! command -v npm >/dev/null; then echo "test-web: NOT RUN, there is no npm on this machine"; [ -z "$${CI:-}" ]; exit 0; fi
-	$(MAKE) web
+	@$(MAKE) --no-print-directory web-deps
+	@if [ -z "$${CI:-}" ] && [ -f $(WEB_BUILT) ] && [ "$$(cat $(WEB_BUILT))" = "$$($(WEB_STATE))" ]; then \
+	  echo "test-web: the page's source and built files are as the last make web here left them (not built again)"; \
+	else $(MAKE) --no-print-directory web; fi
 	node crates/workroom/tests/web-lib.mjs
 	@git diff --exit-code --stat -- $(WEB_OUT) \
 	  || { echo "test-web: the page's program is not what $(WEB) builds: run make web and commit what it wrote" >&2; exit 1; }
@@ -108,7 +126,7 @@ test-page:
 # installed, WebKit (Safari's engine). CI installs WebKit; elsewhere a missing WebKit is said and skipped.
 test-phone:
 	cargo build --locked --workspace
-	@if [ ! -d $(WEB)/node_modules ]; then cd $(WEB) && npm ci --no-audit --no-fund; fi
+	@if [ -n "$${CI:-}" ] && [ -d $(WEB)/node_modules ]; then :; else $(MAKE) --no-print-directory web-deps; fi
 	node crates/workroom/tests/phone.mjs target/debug/workroom
 
 # Build the program and serve the page on this machine.

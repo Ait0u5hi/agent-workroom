@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Contributors: `make web` runs `npm ci` only when `package-lock.json` or Node's version changed since the last one
+  in that clone, and `make test-web` builds the page again only when its source, the design's theme or the built
+  files changed; CI still installs and builds every time (#227, #259).
 - Contributors: `make hooks` says what to run (`make setup`, once per clone; its worktrees share it), and in a copy
   in no git repository, such as a sandbox's, it says NOT RUN instead of failing; the public-text check's tests make
   their own repositories there too, with `GIT_DIR` pointing nowhere (#264).
