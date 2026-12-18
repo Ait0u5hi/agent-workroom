@@ -68,7 +68,7 @@ def workflow_edges(base, others):
             step_yaml("end", "End", "done")))
         c = new("Talks later", "chat", "sleep 3\nsay working")
         h.wait(c, lambda v: v["task"]["state"] == "working")
-        queued = h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "say queued hello"})
+        queued = h.prompt(c, "say queued hello")
         v = h.wait(c, lambda v: rested(v) and len(v["turns"]) == 2 and not v["queued"], secs=60)
         told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]
         check(queued.get("queued_now") and [(e["actor"], e["detail"]["text"]) for e in h.entries("task.comment", task=c)] == [("person", "say queued hello")]
@@ -80,7 +80,7 @@ def workflow_edges(base, others):
             step_yaml("end", "End", "done")))
         k = new("Asks me", "ask", "sleep 3\nsay asking")
         h.wait(k, lambda v: v["task"]["state"] == "working")
-        late = h.ok("POST", f"/api/tasks/{k}/prompt", {"text": "say late note"})["queued_now"]
+        late = h.prompt(k, "say late note")["queued_now"]
         v = h.wait(k, lambda v: rested(v) and v["workflow"]["waiting"], secs=60)
         time.sleep(1)
         v = h.task(k)
