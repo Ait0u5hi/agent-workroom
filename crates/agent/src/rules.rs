@@ -1592,6 +1592,7 @@ mod tests {
         for sneaky in [
             "cargo test > out",
             "cargo test 2>&1 >log",
+            "cargo test >&1out",
             "cargo test $(id)",
             "cargo test & rm x",
             "cargo testx 2>&1",
