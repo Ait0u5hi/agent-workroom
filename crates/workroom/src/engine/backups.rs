@@ -30,8 +30,8 @@ impl Engine {
         let _ = std::thread::Builder::new()
             .name("backup".into())
             .spawn(move || {
-                let settings_dir = crate::settings::file_path().and_then(|p| p.parent().map(Path::to_path_buf));
-                match backup::make(&me.home, settings_dir.as_deref(), keep, now) {
+                let settings = crate::settings::file_path();
+                match backup::make(&me.home, settings.as_deref(), keep, now) {
                     Ok(made) => {
                         let _ = me.rec(
                             "workroom",

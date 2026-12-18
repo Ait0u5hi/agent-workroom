@@ -16,7 +16,7 @@
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::fsutil::private_dir;
 
@@ -75,32 +75,78 @@ pub fn list(home: &Path) -> Vec<(i64, String)> {
 }
 
 /// Copy a folder's folders and plain files, readable by their owner only; no link is followed or copied, nothing
-/// under `skip` is copied, and a file larger than `most` is left out. Gives the bytes copied.
-fn copy_tree(from: &Path, to: &Path, skip: &Path, most: u64) -> Result<u64, String> {
+/// under any of `skip` is copied, and a file larger than `most` is left out. Gives the bytes copied.
+fn copy_tree(from: &Path, to: &Path, skip: &[PathBuf], most: u64) -> Result<u64, String> {
     private_dir(to)?;
     let mut bytes = 0;
     let entries =
         fs::read_dir(from).map_err(|e| format!("{} could not be read: {e}", from.display()))?;
     for e in entries.flatten() {
         let path = e.path();
-        if path.starts_with(skip) {
+        if skip.iter().any(|s| path.starts_with(s)) {
             continue;
         }
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            continue;
-        };
-        let target = to.join(e.file_name());
-        if meta.is_dir() {
-            bytes += copy_tree(&path, &target, skip, most)?;
-        } else if meta.is_file() && meta.len() <= most {
-            fs::copy(&path, &target)
-                .map_err(|e| format!("{} could not be copied: {e}", path.display()))?;
-            fs::set_permissions(&target, fs::Permissions::from_mode(0o600))
-                .map_err(|e| format!("{} could not be made private: {e}", target.display()))?;
-            bytes += meta.len();
-        }
+        bytes += copy_entry(&path, &to.join(e.file_name()), skip, most)?;
     }
     Ok(bytes)
+}
+
+/// Copy one folder or plain file as `copy_tree` does; anything else, or a file larger than `most`, is left out.
+fn copy_entry(path: &Path, target: &Path, skip: &[PathBuf], most: u64) -> Result<u64, String> {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return Ok(0);
+    };
+    if meta.is_dir() {
+        return copy_tree(path, target, skip, most);
+    }
+    if !meta.is_file() || meta.len() > most {
+        return Ok(0);
+    }
+    fs::copy(path, target).map_err(|e| format!("{} could not be copied: {e}", path.display()))?;
+    fs::set_permissions(target, fs::Permissions::from_mode(0o600))
+        .map_err(|e| format!("{} could not be made private: {e}", target.display()))?;
+    Ok(meta.len())
+}
+
+/// What the settings folder holds beside its settings file: the default organization's `org.md`, the other
+/// organizations, named agents, workflows and prompts. When the settings folder is the data folder itself, only these
+/// and the settings file are copied.
+const SETTINGS_ENTRIES: &[&str] = &["org.md", "orgs", "agents", "workflows", "prompts"];
+
+/// Copy the settings folder of the settings file `file` into `to`, without the data folder `home` (a real path). Both
+/// are compared by their real paths, so a settings folder named another way (a relative `WORKROOM_CONFIG`, a link,
+/// `..`) is still known as holding the data folder or being in it.
+fn copy_settings(file: &Path, home: &Path, to: &Path) -> Result<u64, String> {
+    let dir = match file.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let Ok(dir) = fs::canonicalize(dir) else {
+        return Ok(0);
+    };
+    if !dir.is_dir() {
+        return Ok(0);
+    }
+    if dir == home {
+        private_dir(to)?;
+        let mut bytes = 0;
+        let names = file
+            .file_name()
+            .into_iter()
+            .chain(SETTINGS_ENTRIES.iter().map(std::ffi::OsStr::new));
+        for name in names {
+            bytes += copy_entry(&dir.join(name), &to.join(name), &[], MOST_FILE)?;
+        }
+        return Ok(bytes);
+    }
+    // A folder in the data folder holds none of the data folder's own, unless it is one of them; one that holds the
+    // data folder leaves it out.
+    let skip = if dir.starts_with(home) {
+        vec![home.join(FOLDER), home.join("keys"), home.join("hooks")]
+    } else {
+        vec![home.to_path_buf()]
+    };
+    copy_tree(&dir, to, &skip, MOST_FILE)
 }
 
 const README: &str = "A backup of Workroom's own data, made by Workroom.\n\n\
@@ -110,13 +156,10 @@ workroom.db-shm beside it) and record aside, copy those of this folder in their 
 settings folder (~/.config/workroom), and start Workroom again. Keys are not in a backup (each is kept in one file\n\
 only): if they were lost too, set the accounts' keys and the webhooks' keys again.\n";
 
-/// Make a backup of the data folder `home`, with the settings folder when there is one, and keep the newest `keep`.
-pub fn make(
-    home: &Path,
-    settings_dir: Option<&Path>,
-    keep: usize,
-    now: i64,
-) -> Result<Made, String> {
+/// Make a backup of the data folder `home`, with the folder of the settings file `settings` when there is one, and
+/// keep the newest `keep`.
+pub fn make(home: &Path, settings: Option<&Path>, keep: usize, now: i64) -> Result<Made, String> {
+    let home = &fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
     let root = home.join(FOLDER);
     private_dir(&root)?;
     let name = name_of(now);
@@ -147,13 +190,17 @@ pub fn make(
                 .map_err(|e| e.to_string())?;
             let mut bytes = fs::metadata(&into).map(|m| m.len()).unwrap_or(0);
             if record.is_dir() {
-                bytes += copy_tree(&record, &partial.join("record"), &root, u64::MAX)?;
+                bytes += copy_tree(
+                    &record,
+                    &partial.join("record"),
+                    std::slice::from_ref(&root),
+                    u64::MAX,
+                )?;
             }
             bytes
         };
-        if let Some(s) = settings_dir.filter(|s| s.is_dir()) {
-            // A data folder inside the settings folder is not copied into its own backup.
-            bytes += copy_tree(s, &partial.join("settings"), home, MOST_FILE)?;
+        if let Some(s) = settings {
+            bytes += copy_settings(s, home, &partial.join("settings"))?;
         }
         fs::write(partial.join("README.txt"), README).map_err(|e| e.to_string())?;
         Ok(bytes)
@@ -186,6 +233,81 @@ pub fn make(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A data folder with a database, a record, keys, a webhook's key and an earlier backup, under `base/home`.
+    fn data_folder(base: &Path) -> std::path::PathBuf {
+        let home = base.join("home");
+        fs::create_dir_all(home.join("record")).unwrap();
+        fs::write(home.join("record/ledger.ndjson"), "").unwrap();
+        rusqlite::Connection::open(crate::paths::db_file(&home))
+            .unwrap()
+            .execute_batch("CREATE TABLE t (x INTEGER)")
+            .unwrap();
+        for (f, text) in [
+            ("keys/a.key", "secret"),
+            ("hooks/h.secret", "secret"),
+            ("backups/20200101-000000/workroom.db", "old"),
+        ] {
+            fs::create_dir_all(home.join(f).parent().unwrap()).unwrap();
+            fs::write(home.join(f), text).unwrap();
+        }
+        fs::canonicalize(home).unwrap()
+    }
+
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut todo = vec![dir.to_path_buf()];
+        while let Some(d) = todo.pop() {
+            for e in fs::read_dir(&d).into_iter().flatten().flatten() {
+                if e.file_type().unwrap().is_dir() {
+                    todo.push(e.path());
+                } else {
+                    let rel = e
+                        .path()
+                        .strip_prefix(dir)
+                        .unwrap()
+                        .to_string_lossy()
+                        .into_owned();
+                    out.push(rel);
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    #[test]
+    fn a_settings_folder_named_another_way_still_leaves_the_data_folder_out() {
+        // The settings folder holds the data folder, and is named by a path that is not its real one (a relative
+        // `WORKROOM_CONFIG`, a link, `..`): the data folder's keys and earlier backups are still left out.
+        let t = testdir::TestDir::new("wr-backup", "settings-other-name");
+        let home = data_folder(t.path());
+        fs::write(t.path().join("config.toml"), "# mine\n").unwrap();
+        fs::create_dir_all(t.path().join("sub")).unwrap();
+        let settings = t.path().join("sub").join("..").join("config.toml");
+        let made = make(
+            &home,
+            Some(&settings),
+            7,
+            crate::cron::utc(2026, 12, 17, 9, 5),
+        )
+        .unwrap();
+        let got = files_in(&home.join(FOLDER).join(&made.name).join("settings"));
+        assert_eq!(got, ["config.toml"]);
+    }
+
+    #[test]
+    fn a_settings_file_in_the_data_folder_is_backed_up() {
+        let t = testdir::TestDir::new("wr-backup", "settings-in-data");
+        let home = data_folder(t.path());
+        fs::write(home.join("config.toml"), "# mine\n").unwrap();
+        fs::create_dir_all(home.join("prompts")).unwrap();
+        fs::write(home.join("prompts/build.md"), "build it").unwrap();
+        let file = home.join("config.toml");
+        let made = make(&home, Some(&file), 7, crate::cron::utc(2026, 12, 17, 9, 5)).unwrap();
+        let got = files_in(&home.join(FOLDER).join(&made.name).join("settings"));
+        assert_eq!(got, ["config.toml", "prompts/build.md"]);
+    }
 
     #[test]
     fn a_backups_name_is_its_time() {
