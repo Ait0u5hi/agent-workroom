@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `docs/finding-bugs.md` sets how bugs are looked for and handed on: reviews read the newest `main`, agents write one
+  sorted list and never open issues, page tests do what a person does, stand-in agents learn real agents' habits, and a
+  real agent drives the page before a deploy. `AGENTS.md` points at it.
 - `@` in the reply box shows your five newest other tasks first, under Recent tasks, above the work copy's files, so
   a repository with many files no longer pushes them out of sight; a word after `@` still looks through more.
 - New workflow offers a second example, "Example: Bug review": one agent that only reads looks over the project as it
