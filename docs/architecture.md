@@ -112,6 +112,14 @@ in with the page password, or is refused when there is none. What holds the door
   not this user's own by that same rule, and comes from no browser signed in now, may send at most 16 KB (a
   password or a setup code). A proxy of this user's, or a name made to point at 127.0.0.1, gets no more. A test in
   `api.rs` holds it on the function `handle` uses.
+- **No one address holds every connection.** At most 256 connections are served at once; one more is closed
+  unanswered. An address other than this user's own programs on this machine holds at most 32 of them (an IPv6
+  address is counted by its /64, the block one network is given), and all such addresses together at most 224, so
+  32 are kept for the page on this machine. A request's head must arrive within 10 seconds and its body at a
+  steady pace (the 408 above), so a slow sender gives its connection back. What this does not hold: a proxy in
+  front of Workroom that runs as this user on this machine is counted as this user, so whoever it serves shares
+  the room kept for this user; the proxy's own limits are what hold them apart. A test in `api.rs` holds the
+  shares.
 
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied

@@ -18,7 +18,6 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -40,6 +39,12 @@ const MAX_BODY_SIGNED_OUT: usize = 16 * 1024;
 /// The most connections served at once. One more is closed at once: a page and its live updates take a few, and
 /// anyone who reaches the port could otherwise open one thread each until the machine runs out.
 const MAX_OPEN: usize = 256;
+/// The most of them one address holds at once, unless it is this user's own program on this machine: a page and its
+/// live updates take a few, a few browsers behind one router a few more.
+const MAX_OPEN_PER_ADDRESS: usize = 32;
+/// The connections kept for this user's own programs on this machine: all other addresses together hold at most
+/// `MAX_OPEN - KEPT_FOR_ME`, so the page on this machine always gets in.
+const KEPT_FOR_ME: usize = 32;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 /// The page's React program (the whole page but its markup), built from `web-app/` and committed, so building Workroom
@@ -1181,9 +1186,8 @@ fn hook_body_limit(known: bool) -> usize {
     }
 }
 
-fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16) {
+fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, peer: Peer, port: u16) {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
-    let peer = peer_of(&stream);
     // Another account on this machine is refused before it says anything, as it always was, unless a password lets
     // it sign in. Where there are hooks its request is read first: a sender on this
     // machine (a tunnel's program, under an account of its own) reaches a hook and nothing else.
@@ -1650,11 +1654,23 @@ fn start(words: &[String]) -> Result<(), String> {
     if engine.require_consent().is_err() {
         println!("  before an agent starts: read \"Before you start\" on the page, or run `workroom setup`");
     }
-    let open = Arc::new(AtomicUsize::new(0));
+    let open = Arc::new(Slots::default());
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
         // Over the cap, the connection is closed unanswered: answering would take the thread it has no room for.
-        let Some(slot) = Slot::take(&open) else {
+        // Who it is decides how many it may hold: this user's own programs on this machine have room kept for
+        // them; any other address has its share. (A proxy on this machine running as this user is counted as this
+        // user: whoever it serves shares that room, and the proxy's own limits are what holds them apart.)
+        let peer = peer_of(&stream);
+        let from = match peer {
+            Peer::Me => None,
+            _ => Some(
+                stream
+                    .peer_addr()
+                    .map_or(String::new(), |a| address_key(a.ip())),
+            ),
+        };
+        let Some(slot) = open.take(from.as_deref()) else {
             continue;
         };
         let (engine, gate) = (engine.clone(), gate.clone());
@@ -1662,29 +1678,86 @@ fn start(words: &[String]) -> Result<(), String> {
             .name("http".into())
             .spawn(move || {
                 let _slot = slot;
-                handle(engine, gate, stream, port)
+                handle(engine, gate, stream, peer, port)
             });
     }
     Ok(())
 }
 
-/// One of the [`MAX_OPEN`] connections served at once, given back when dropped.
-struct Slot(Arc<AtomicUsize>);
+/// The connections being served, by whom.
+#[derive(Default)]
+struct Slots {
+    held: Mutex<Held>,
+}
 
-impl Slot {
-    fn take(open: &Arc<AtomicUsize>) -> Option<Slot> {
-        let was = open.fetch_add(1, Ordering::SeqCst);
-        if was >= MAX_OPEN {
-            open.fetch_sub(1, Ordering::SeqCst);
+#[derive(Default)]
+struct Held {
+    /// Every connection served now.
+    all: usize,
+    /// Those from addresses not this user's own, by [`address_key`].
+    by: HashMap<String, usize>,
+}
+
+/// One of the [`MAX_OPEN`] connections served at once, given back when dropped.
+struct Slot {
+    slots: Arc<Slots>,
+    from: Option<String>,
+}
+
+impl Slots {
+    /// A slot for a connection from `from`: None for this user's own program on this machine, which may take every
+    /// slot; else the address it comes from ([`address_key`]), which holds at most [`MAX_OPEN_PER_ADDRESS`], while
+    /// all such addresses together leave [`KEPT_FOR_ME`] free.
+    fn take(self: &Arc<Self>, from: Option<&str>) -> Option<Slot> {
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        if held.all >= MAX_OPEN {
             return None;
         }
-        Some(Slot(open.clone()))
+        if let Some(from) = from {
+            let others: usize = held.by.values().sum();
+            let here = held.by.get(from).copied().unwrap_or(0);
+            if others >= MAX_OPEN - KEPT_FOR_ME || here >= MAX_OPEN_PER_ADDRESS {
+                return None;
+            }
+            *held.by.entry(from.to_string()).or_default() += 1;
+        }
+        held.all += 1;
+        Some(Slot {
+            slots: self.clone(),
+            from: from.map(str::to_string),
+        })
+    }
+
+    #[cfg(test)]
+    fn open(&self) -> usize {
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).all
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        let mut held = self.slots.held.lock().unwrap_or_else(|e| e.into_inner());
+        held.all -= 1;
+        if let Some(from) = &self.from {
+            if let Some(n) = held.by.get_mut(from) {
+                *n -= 1;
+                if *n == 0 {
+                    held.by.remove(from);
+                }
+            }
+        }
+    }
+}
+
+/// The address a connection is counted under: an IPv4 address as it is, an IPv6 one by its /64, the block one
+/// network is given, so that the many addresses of one network count as one.
+fn address_key(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            format!("{}/64", Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
     }
 }
 
@@ -2098,12 +2171,65 @@ mod tests {
 
     #[test]
     fn only_so_many_connections_are_served_at_once() {
-        let open = Arc::new(AtomicUsize::new(0));
-        let slots: Vec<Slot> = (0..MAX_OPEN).map(|_| Slot::take(&open).unwrap()).collect();
-        assert!(Slot::take(&open).is_none(), "one more is closed");
+        let open = Arc::new(Slots::default());
+        let slots: Vec<Slot> = (0..MAX_OPEN).map(|_| open.take(None).unwrap()).collect();
+        assert!(open.take(None).is_none(), "one more is closed");
         drop(slots);
-        assert_eq!(open.load(Ordering::SeqCst), 0);
-        assert!(Slot::take(&open).is_some(), "and taken again once they end");
+        assert_eq!(open.open(), 0);
+        assert!(open.take(None).is_some(), "and taken again once they end");
+    }
+
+    /// One address that holds its connections open (a byte now and then, as slowly as the deadlines let it) gets
+    /// only its share; other addresses together leave room that only this user's own connections may take.
+    #[test]
+    fn one_address_cannot_hold_every_connection_and_this_user_always_gets_one() {
+        let open = Arc::new(Slots::default());
+        let slow = address_key("192.0.2.66".parse().unwrap());
+        let held: Vec<Slot> = std::iter::from_fn(|| open.take(Some(&slow)))
+            .take(MAX_OPEN)
+            .collect();
+        assert_eq!(
+            held.len(),
+            MAX_OPEN_PER_ADDRESS,
+            "one address gets its share"
+        );
+        assert!(
+            open.take(Some("192.0.2.7")).is_some(),
+            "another address still gets in"
+        );
+        assert!(open.take(None).is_some(), "and this user");
+        // The addresses of one IPv6 network count as one.
+        let a = address_key("2001:db8:1:2::1".parse().unwrap());
+        let b = address_key("2001:db8:1:2:ffff::9".parse().unwrap());
+        assert_eq!(a, b);
+        assert_ne!(a, address_key("2001:db8:1:3::1".parse().unwrap()));
+        assert_eq!(
+            address_key("::ffff:192.0.2.9".parse().unwrap()),
+            "192.0.2.9"
+        );
+        // Many addresses together fill all but the room kept for this user.
+        let open = Arc::new(Slots::default());
+        let mut others = Vec::new();
+        for i in 0.. {
+            let from = format!("198.51.100.{i}");
+            match open.take(Some(&from)) {
+                Some(slot) => others.push(slot),
+                None => break,
+            }
+        }
+        assert_eq!(others.len(), MAX_OPEN - KEPT_FOR_ME);
+        let mine: Vec<Slot> = std::iter::from_fn(|| open.take(None))
+            .take(MAX_OPEN)
+            .collect();
+        assert_eq!(
+            mine.len(),
+            KEPT_FOR_ME,
+            "this user's own connections get the room kept"
+        );
+        assert!(open.take(None).is_none() && open.take(Some("203.0.113.1")).is_none());
+        drop(others);
+        drop(mine);
+        assert_eq!(open.open(), 0);
     }
 
     /// Many sign-ins that arrive together are counted before any is checked: no more are checked than the limit, and
