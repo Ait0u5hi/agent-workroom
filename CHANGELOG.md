@@ -551,7 +551,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - `workroom doctor` reads at most 64 KiB of what each program it asks prints, as the Agents page does; and neither
   leaves a program that prints more waiting until its time runs out.
 - Contributors: hashes and random marks are written in hexadecimal by `ledger::hex` (`hex`, `sha256_hex`) and
-  `password::random_hex`, in place of a dozen hand-written loops.
+  `password::random_hex`, in place of a dozen hand-written loops. <!-- leak-gate: allow a function name in prose, no key -->
 - Contributors: `workroom config account ID key` and the Accounts page set and remove a key through the same two
   functions (`keys_cli::set_recorded`, `keys_cli::remove_recorded`).
 - Removing a named agent is written to the record before its file goes, as every other removal is: when the record
