@@ -478,6 +478,33 @@ try {
   await b.write(ED, "@READ"); await b.wait("#cm-menu[data-menu=at] [data-path='README.md']", 5000);
   await b.click("#cm-menu [data-path='README.md']");
   ok(await b.text("#followup .cm-dir") === "README.md" && !(await b.evaluate("!!document.querySelector('#cm-menu')")), "@ finds a file of the work copy and puts it in the message as a chip", await b.text("#followup"));
+  // Attaching from +, as a person does it: the menu's item opens the browser's file chooser, and a file picked there
+  // is in the message. A person's file chooser takes the window's focus and the menu closes behind it; here it is
+  // closed with Escape while the chooser is open, and the file must still come.
+  const chip = (name) => `[...document.querySelectorAll('#cm-chips .cm-chip')].some((e) => e.innerText.includes(${JSON.stringify(name)}))`;
+  fs.writeFileSync(`${base}/notes-to-attach.txt`, "a note to attach\n");
+  fs.writeFileSync(`${base}/not-words.bin`, Buffer.from([0x50, 0x00, 0x01, 0x02]));
+  const choose = async (file) => {
+    await b.tap("#cm-plus"); await b.wait("#cm-menu[data-menu=plus]", 5000);
+    const chooser = b.next("Page.fileChooserOpened");
+    await b.tapWords("#cm-menu [role=menuitem]", "Attach files or images");
+    const { backendNodeId, mode } = await chooser;
+    if (await b.evaluate("!!document.querySelector('#cm-menu')")) { await b.key("Escape"); await b.gone("#cm-menu", 5000); }
+    await b.send("DOM.setFileInputFiles", { files: [file], backendNodeId });
+    return mode;
+  };
+  await b.send("Page.setInterceptFileChooserDialog", { enabled: true });
+  const chooserMode = await choose(`${base}/notes-to-attach.txt`);
+  await b.until(chip("notes-to-attach.txt"), "the attached file's chip", 5000).catch(() => {});
+  ok(await b.evaluate(chip("notes-to-attach.txt")) && await b.evaluate("!document.querySelector('#cm-chips').hidden") && chooserMode === "selectMultiple",
+    "Attach files or images in + opens the file chooser (for one file or more), and the file picked there is attached as a chip after the menu has closed", `${chooserMode} ${await b.text("#cm-chips")}`);
+  await choose(`${base}/not-words.bin`);
+  await b.until("/not a text file/.test(document.querySelector('#toast')?.innerText ?? '')", "the refusal", 5000).catch(() => {});
+  ok(/not-words\.bin is not a text file/.test(await b.text("#toast")) && !(await b.evaluate(chip("not-words.bin"))), "a picked file that is neither words nor a picture is refused, and the toast says why", await b.text("#toast"));
+  await b.send("Page.setInterceptFileChooserDialog", { enabled: false });
+  // Taken off again with their ×: the messages below go without them.
+  for (let i = 0; i < 4 && await b.evaluate("!!document.querySelector('#cm-chips .cm-chip button')"); i++) { await b.evaluate("document.querySelector('#cm-chips .cm-chip button').click()"); await sleep(200); }
+  ok(await b.evaluate("!document.querySelector('#cm-chips .cm-chip') && document.querySelector('#cm-chips').hidden"), "an attachment is taken off the message with its ×", await b.text("#cm-chips"));
   await b.write(ED, "say from the queue"); await b.click("#followup-send");
   await b.wait("#queue .qi", 5000);
   ok(/goes in after this step/.test(await b.text("#queue")) && await b.visible("#cm-stop") && !(await b.visible("#followup-send")), "a message sent while the agent works waits in the box, and Stop takes Send's place", await b.text("#queue"));

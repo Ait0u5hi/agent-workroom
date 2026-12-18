@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Attaching from the reply box's + menu works: a file picked in the file chooser was dropped, both because every
+  file was refused before Workroom saw it (its list of accepted files matched none) and because the chooser's field
+  went away with the menu. The field now stays in the box, and a refused file says why.
 - Installing is one line: `scripts/install.sh` puts `workroom` and `workroom-fence` side by side in `~/.local/bin`,
   from the newest release checked against its `SHA256SUMS`, or, while there is no release, built from the source,
   saying first what is missing (Rust, a C compiler). It never runs `sudo` and edits no shell file; `--dry-run`,
