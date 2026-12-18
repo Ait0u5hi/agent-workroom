@@ -422,8 +422,9 @@ What is promised of it:
   counted under the server's name, as a tunnel is; the requests inside one connection are not counted one by one,
   as the bytes inside a tunnel are not read.
 - **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
-  address, or the host the page was started on, or a name that resolves to one of these, is refused when the session
-  would start (409): the page takes no password from this machine and answers the agent's own permission requests,
+  address, or the host the page was started on (for a page started on every address, any address of this machine's
+  interfaces, its address on the network among them), or a name that resolves to one of these, is refused when the
+  session would start (409): the page takes no password from this machine and answers the agent's own permission requests,
   so an agent joined to it could approve itself. A test in `crates/workroom/tests/flow_local_models.py` holds it. And a server's name is joined
   as a listed name is (step 4 above): never to an address of this machine, whatever DNS says, unless the name is an
   address or `localhost`. A test in `crates/proxy` holds that.
