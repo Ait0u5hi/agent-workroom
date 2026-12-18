@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS notices (id INTEGER PRIMARY KEY, key TEXT NOT NULL UN
   task_id INTEGER NOT NULL DEFAULT 0, room_id INTEGER NOT NULL DEFAULT 0, title TEXT NOT NULL,
   body TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL, read_ts INTEGER NOT NULL DEFAULT 0,
   cleared_ts INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS notices_task ON notices (task_id);
 CREATE TABLE IF NOT EXISTS news_told (id TEXT PRIMARY KEY, ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS message_turns (turn_id INTEGER PRIMARY KEY, chain INTEGER NOT NULL, hop INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS projects (id INTEGER PRIMARY KEY, name TEXT NOT NULL, path TEXT NOT NULL UNIQUE,
@@ -60,24 +61,34 @@ CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, project_id INTEGER NOT
   prompt TEXT NOT NULL, state TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', branch TEXT NOT NULL DEFAULT '',
   worktree TEXT NOT NULL DEFAULT '', base_sha TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
   mode TEXT NOT NULL DEFAULT 'ask', merge_sha TEXT NOT NULL DEFAULT '', created_ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS tasks_state ON tasks (state, id);
+CREATE INDEX IF NOT EXISTS tasks_project ON tasks (project_id);
 CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, role TEXT NOT NULL,
   agent TEXT NOT NULL, agent_session TEXT NOT NULL DEFAULT '', state TEXT NOT NULL, verdict TEXT NOT NULL DEFAULT '',
   summary TEXT NOT NULL DEFAULT '', cost_usd REAL NOT NULL DEFAULT 0, created_ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS sessions_task ON sessions (task_id, id);
 CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, prompt TEXT NOT NULL,
   state TEXT NOT NULL, unit TEXT NOT NULL DEFAULT '', outcome TEXT NOT NULL DEFAULT '', commit_sha TEXT NOT NULL DEFAULT '',
   cost_usd REAL NOT NULL DEFAULT 0, started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS turns_session ON turns (session_id, id);
 CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, task_id INTEGER NOT NULL,
   session_id INTEGER NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS events_task ON events (task_id, id);
+CREATE INDEX IF NOT EXISTS events_kind_task ON events (kind, task_id, id);
 CREATE TABLE IF NOT EXISTS frames (id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, session_id INTEGER NOT NULL,
   turn_id INTEGER NOT NULL, dir TEXT NOT NULL, body TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS frames_ts ON frames (ts);
 CREATE TABLE IF NOT EXISTS permissions (id INTEGER PRIMARY KEY, session_id INTEGER NOT NULL, task_id INTEGER NOT NULL,
   turn_id INTEGER NOT NULL, request_id TEXT NOT NULL, tool TEXT NOT NULL, input TEXT NOT NULL, state TEXT NOT NULL,
   answer TEXT NOT NULL DEFAULT '', asked_ts INTEGER NOT NULL, answered_ts INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS permissions_task_state ON permissions (task_id, state, id);
+CREATE INDEX IF NOT EXISTS permissions_turn ON permissions (turn_id, id);
 CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, tool TEXT NOT NULL,
   created_ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS rules_task ON rules (task_id);
 CREATE TABLE IF NOT EXISTS project_rules (id INTEGER PRIMARY KEY, project_id INTEGER NOT NULL, tool TEXT NOT NULL,
   prefix TEXT NOT NULL DEFAULT '', created_ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS project_rules_project ON project_rules (project_id);
 CREATE TABLE IF NOT EXISTS checks (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, head TEXT NOT NULL, command TEXT NOT NULL,
   by TEXT NOT NULL DEFAULT 'workroom', state TEXT NOT NULL, exit_code INTEGER, output TEXT NOT NULL DEFAULT '', why TEXT NOT NULL DEFAULT '',
   started_ts INTEGER NOT NULL, ended_ts INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0);
@@ -151,6 +162,25 @@ pub fn open(path: &Path) -> Result<Connection, String> {
 
 /// Columns that came after the first build. A database made by an earlier build gets them added.
 pub fn migrate(conn: &Connection) -> Result<(), String> {
+    let mut cols_by_table: std::collections::HashMap<&str, std::collections::HashSet<String>> =
+        std::collections::HashMap::new();
+    let mut has_col = |tx: &rusqlite::Transaction<'_>,
+                       table: &'static str,
+                       column: &str|
+     -> Result<bool, String> {
+        let cols = match cols_by_table.entry(table) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let names = rows(tx, &format!("PRAGMA table_info({table})"), [])?
+                    .into_iter()
+                    .filter_map(|r| r["name"].as_str().map(str::to_string))
+                    .collect();
+                e.insert(names)
+            }
+        };
+        Ok(!cols.insert(column.to_string()))
+    };
+    let tx = conn.unchecked_transaction().map_err(err)?;
     for (table, column) in [
         // the commit a reviewer of an earlier version was shown. Nothing writes it now; kept so that a database
         // of any age has the same columns
@@ -241,11 +271,8 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("resume_after_limit", "by"),
         ("resume_after_limit", "principal"),
     ] {
-        let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
-            .iter()
-            .any(|r| r["name"] == column);
-        if !have {
-            conn.execute_batch(&format!(
+        if !has_col(&tx, table, column)? {
+            tx.execute_batch(&format!(
                 "ALTER TABLE {table} ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
             ))
             .map_err(err)?;
@@ -276,16 +303,16 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
             "INTEGER NOT NULL DEFAULT 0",
         ),
     ] {
-        let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
-            .iter()
-            .any(|r| r["name"] == column);
-        if !have {
-            conn.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))
+        if !has_col(&tx, table, column)? {
+            tx.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {kind}"))
                 .map_err(err)?;
         }
     }
-    retired_states(conn)?;
-    workflows(conn)
+    tx.execute_batch("CREATE INDEX IF NOT EXISTS tasks_parent ON tasks (parent_id);")
+        .map_err(err)?;
+    retired_states(&tx)?;
+    workflows(&tx)?;
+    tx.commit().map_err(err)
 }
 
 /// Earlier versions ran a review of their own, and a task could be `reviewing` (the review's turn was running) or
@@ -581,5 +608,39 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tables, Vec::<Value>::new());
+    }
+
+    #[test]
+    fn hot_query_indexes_exist_after_migrate() {
+        let conn = Connection::open_in_memory().unwrap();
+        conn.execute_batch(SCHEMA).unwrap();
+        migrate(&conn).unwrap();
+        migrate(&conn).unwrap();
+        let have: std::collections::HashSet<String> = rows(
+            &conn,
+            "SELECT name FROM sqlite_master WHERE type = 'index'",
+            [],
+        )
+        .unwrap()
+        .into_iter()
+        .filter_map(|r| r["name"].as_str().map(str::to_string))
+        .collect();
+        for idx in [
+            "notices_task",
+            "tasks_state",
+            "tasks_project",
+            "tasks_parent",
+            "sessions_task",
+            "turns_session",
+            "events_task",
+            "events_kind_task",
+            "frames_ts",
+            "permissions_task_state",
+            "permissions_turn",
+            "rules_task",
+            "project_rules_project",
+        ] {
+            assert!(have.contains(idx), "missing index {idx}");
+        }
     }
 }

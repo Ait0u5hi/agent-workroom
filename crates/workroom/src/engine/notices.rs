@@ -67,7 +67,7 @@ impl Engine {
             db::exec(
                 c,
                 "UPDATE notices SET read_ts = ?1 WHERE task_id = ?2 AND read_ts = 0 AND cleared_ts = 0 AND ( \
-                   (kind = 'asks' AND NOT EXISTS (SELECT 1 FROM permissions p WHERE notices.key = 'ask-' || p.id AND p.state = 'pending')) \
+                   (kind = 'asks' AND NOT EXISTS (SELECT 1 FROM permissions p WHERE p.task_id = ?2 AND p.state = 'pending' AND notices.key = 'ask-' || p.id)) \
                    OR (kind IN ('ready', 'failed', 'interrupted', 'made') \
                        AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND t.state IN ('merged', 'discarded', 'working'))))",
                 params![at, task_id],

@@ -88,6 +88,11 @@ use proxy::Proxy;
 
 /// The longest line taken from the agent. A longer one ends the turn.
 const MAX_LINE: usize = 16 << 20;
+/// How much of an agent's reply or result text is kept in its conversation event.
+pub(super) const MAX_SAY_BYTES: usize = 100_000;
+/// Worst-case base64 payload for one message's attachments (excluding JSON framing).
+#[cfg(test)]
+pub(crate) const MAX_ATTACHMENTS_B64: usize = composer::MAX_ATTACHMENTS * composer::MAX_IMAGE_B64;
 /// How much patch text the page is given.
 const MAX_PATCH: usize = 400_000;
 /// Words by which the agent program says its sign-in did not work. A fenced agent cannot renew its sign-in
@@ -117,7 +122,7 @@ the task's branch and shows the person the diff. The network is closed except fo
 the working folder. A person answers your permission requests and questions in Workroom's page; when you need a decision \
 from them, ask with the AskUserQuestion tool. Create and change files with your file tools (Edit, Write), not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
-rule for edits applies to it, while every shell command waits for their answer.";
+rule for edits applies to it, while shell commands follow their rule for commands.";
 /// Added to either note in a turn that may only read the work (a step with `access: read`).
 const READER_NOTE: &str = "\n\nThis turn only reads. Your working folder is read-only in it: you cannot change, add or \
 remove a file there, nothing you write anywhere is brought back, and nothing is committed. Requests to change files are \
@@ -130,7 +135,7 @@ commits them on the task's branch and shows the person the diff. The network is 
 only inside the working folder. A person answers your permission requests in Workroom's page; when you need a decision \
 from them, say so in your reply and end your turn. Create and change files with your file editing tool, not with a \
 shell command that writes them (a heredoc script, sed -i, a redirect): the person sees a file edit as a diff and their \
-rule for edits applies to it, while every shell command waits for their answer.";
+rule for edits applies to it, while shell commands follow their rule for commands.";
 
 /// Why a request was not carried out, with the HTTP status that fits.
 #[derive(Debug)]
@@ -636,7 +641,7 @@ pub struct Engine {
     pub cfg: Config,
     db: Mutex<Connection>,
     record: Mutex<(Record, Store)>,
-    hub: Mutex<Vec<SyncSender<String>>>,
+    hub: Mutex<Vec<SyncSender<(i64, String)>>>,
     live: Mutex<HashMap<i64, Arc<Live>>>,
     starting: Mutex<()>,
     /// Sessions whose turn Workroom has started again once by itself, after the sign-in was lost in it.
@@ -915,7 +920,7 @@ impl Engine {
         let line = json!({"id": id, "ts": ts, "task_id": task_id, "session_id": session_id, "kind": kind, "data": data})
             .to_string();
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
-        hub.retain(|tx| tx.try_send(line.clone()).is_ok());
+        hub.retain(|tx| tx.try_send((id, line.clone())).is_ok());
         drop(hub);
         // An ask answered or cancelled, an item that moved on: what the bell told of it is settled, and read.
         if task_id != 0 && matches!(kind, "state" | "answer") {
@@ -924,7 +929,7 @@ impl Engine {
         id
     }
 
-    pub fn subscribe(&self) -> Receiver<String> {
+    pub fn subscribe(&self) -> Receiver<(i64, String)> {
         let (tx, rx) = sync_channel(20_000);
         lock(&self.hub).push(tx);
         rx

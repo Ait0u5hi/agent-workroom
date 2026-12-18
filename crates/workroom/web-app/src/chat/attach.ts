@@ -18,12 +18,16 @@ export const attachWords = (images: boolean) => (images
 
 async function shrink(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1568 / Math.max(bitmap.width, bitmap.height));
-  if (scale === 1 && file.size < 900_000) return dataUrl(file);
-  const c = document.createElement("canvas");
-  c.width = Math.round(bitmap.width * scale); c.height = Math.round(bitmap.height * scale);
-  c.getContext("2d")!.drawImage(bitmap, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", 0.85);
+  try {
+    const scale = Math.min(1, 1568 / Math.max(bitmap.width, bitmap.height));
+    if (scale === 1 && file.size < 900_000) return await dataUrl(file);
+    const c = document.createElement("canvas");
+    c.width = Math.round(bitmap.width * scale); c.height = Math.round(bitmap.height * scale);
+    c.getContext("2d")!.drawImage(bitmap, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.85);
+  } finally {
+    bitmap.close();
+  }
 }
 const dataUrl = (file: Blob) => new Promise<string>((ok, bad) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = () => bad(r.error); r.readAsDataURL(file); });
 

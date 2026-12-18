@@ -9,9 +9,9 @@
 use super::*;
 
 /// At most this many files and images go with one message.
-pub(super) const MAX_ATTACHMENTS: usize = 6;
+pub(crate) const MAX_ATTACHMENTS: usize = 6;
 /// An image as the page sends it, base64: the page scales a picture down before it sends it.
-const MAX_IMAGE_B64: usize = 1_400_000;
+pub(crate) const MAX_IMAGE_B64: usize = 1_400_000;
 /// A text file attached to a message.
 pub(super) const MAX_TEXT_FILE: usize = 200 * 1024;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
@@ -433,9 +433,9 @@ pub(super) fn attachments_of(body: &Value) -> R<Extra> {
             extra.files.push((name, text.to_string()));
             continue;
         }
-        let kind = a["type"].as_str().unwrap_or("").trim();
+        let kind = a["type"].as_str().unwrap_or("").trim().to_ascii_lowercase();
         let data = a["data"].as_str().unwrap_or("");
-        if !IMAGE_TYPES.contains(&kind) {
+        if !IMAGE_TYPES.contains(&kind.as_str()) {
             // Neither text nor a picture a model reads: a file for the agent to open, saved in its work copy.
             let size = doc_size(data).ok_or_else(|| {
                 no(
@@ -466,9 +466,7 @@ pub(super) fn attachments_of(body: &Value) -> R<Extra> {
                 format!("{name}: the image is too large or not readable"),
             ));
         }
-        extra
-            .images
-            .push((kind.to_string(), data.to_string(), name));
+        extra.images.push((kind, data.to_string(), name));
     }
     Ok(extra)
 }
@@ -1236,10 +1234,7 @@ impl Engine {
         }) else {
             return;
         };
-        let last = self
-            .last_author_turns()
-            .ok()
-            .and_then(|mut m| m.remove(&task_id));
+        let last = self.last_author_turn(task_id).ok().filter(|v| !v.is_null());
         let last_state = last
             .as_ref()
             .and_then(|t| t["state"].as_str())
@@ -1537,6 +1532,15 @@ mod tests {
                 .size,
             MAX_DOC
         );
+
+        // Image media types are matched case-insensitively.
+        let upper = attachments_of(
+            &json!({"attachments": [{"name": "shot.PNG", "type": " image/PNG ", "data": "AA=="}]}),
+        )
+        .unwrap();
+        assert_eq!(upper.images.len(), 1);
+        assert_eq!(upper.images[0].0, "image/png");
+        assert!(upper.docs.is_empty());
     }
 
     #[test]

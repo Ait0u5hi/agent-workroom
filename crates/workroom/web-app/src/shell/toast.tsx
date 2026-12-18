@@ -116,13 +116,15 @@ export function Toast({ el }: { el: HTMLElement }) {
   }, [el, where]);
   // What a screen reader says: one live region that is always there (the strip itself is hidden between toasts, and a
   // region that appears with its words already in it is often not read).
-  const said = useRef<HTMLDivElement | null>(null);
-  if (!said.current && typeof document !== "undefined") {
-    said.current = document.createElement("div");
-    said.current.id = "toast-say";
-    document.body.append(said.current);
-  }
-  if (!t) return said.current ? createPortal(<Say t={null} />, said.current) : null;
+  const [said, setSaid] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const node = document.createElement("div");
+    node.id = "toast-say";
+    document.body.append(node);
+    setSaid(node);
+    return () => { node.remove(); };
+  }, []);
+  if (!t) return said ? createPortal(<Say t={null} />, said) : null;
   const Ico = t.bad ? CircleAlert : CircleCheck;
   return (
     <>
@@ -130,7 +132,7 @@ export function Toast({ el }: { el: HTMLElement }) {
       <span id="toast-text" title={t.bad ? "" : t.text}>{t.text}</span>
       <button id="toast-act" type="button" hidden={!t.action} onClick={() => { putAway(el); t.action?.run(); }}>{t.action?.label ?? ""}</button>
       <button id="toast-close" className="x" type="button" aria-label="Close" onClick={() => putAway(el)}>×</button>
-      {said.current ? createPortal(<Say t={t} />, said.current) : null}
+      {said ? createPortal(<Say t={t} />, said) : null}
     </>
   );
 }

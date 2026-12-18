@@ -293,13 +293,19 @@ function commands(st: any): Cmd[] { // eslint-disable-line @typescript-eslint/no
     [Wand2, "Run setup again", "The first-run steps", () => openSetup()],
   ];
 }
-type Item = { task?: Task; cmd?: Cmd };
-function jumpResults(st: any, raw: string, projectName: (id: number) => string): Item[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+function matchTasks(st: any, raw: string, projectName: (id: number) => string, openOnly = false): Task[] { // eslint-disable-line @typescript-eslint/no-explicit-any
   const q = raw.trim().toLowerCase();
   const n = Number(/^t?(\d+)$/.exec(q)?.[1]);
   const all: Task[] = st?.tasks ?? [];
-  const tasks = (q ? all.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q)) : all.filter((t) => !["merged", "discarded"].includes(t.state)))
-    .sort((a, b) => Number(b.id === n) - Number(a.id === n) || Number(a.state === "merged") - Number(b.state === "merged") || b.id - a.id).slice(0, q ? 8 : 6);
+  const filtered = q
+    ? all.filter((t) => t.id === n || `t${t.id} ${t.title} ${projectName(t.project_id)}`.toLowerCase().includes(q))
+    : openOnly ? all.filter((t) => !["merged", "discarded"].includes(t.state)) : [];
+  return filtered.sort((a, b) => Number(b.id === n) - Number(a.id === n) || Number(a.state === "merged") - Number(b.state === "merged") || b.id - a.id);
+}
+type Item = { task?: Task; cmd?: Cmd };
+function jumpResults(st: any, raw: string, projectName: (id: number) => string): Item[] { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const q = raw.trim().toLowerCase();
+  const tasks = matchTasks(st, raw, projectName, true).slice(0, q ? 8 : 6);
   const cmds = commands(st).filter(([, words, help, , when]) => (when?.() ?? true) && (!q || `${words} ${help}`.toLowerCase().includes(q)));
   return [...tasks.map((t) => ({ task: t })), ...cmds.map((c) => ({ cmd: c }))];
 }
@@ -555,10 +561,8 @@ function TeamChats({ view, close }: { view: View; close: () => void }) {
 function PhoneFind({ st }: { st: any }) { // eslint-disable-line @typescript-eslint/no-explicit-any
   const { setOpenMobile } = useSidebar();
   const [find, setFind] = useState("");
-  const q = find.trim().toLowerCase();
-  const n = Number(/^t?(\d+)$/.exec(q)?.[1]);
-  const tasks: Task[] = st?.tasks ?? [];
-  const hits = q ? tasks.filter((t) => t.id === n || `t${t.id} ${t.title} ${placeName(st, t.project_id)}`.toLowerCase().includes(q)).slice(0, 8) : [];
+  const q = find.trim();
+  const hits = q ? matchTasks(st, q, (id) => placeName(st, id)).slice(0, 8) : [];
   return (
     <div className="pt-3">
       <label className="flex h-10 items-center gap-2 rounded-full border bg-background px-3.5 text-muted-foreground focus-within:border-ring">

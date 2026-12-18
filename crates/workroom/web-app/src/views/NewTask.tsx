@@ -220,16 +220,15 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const images = takesImages(st, chosen, namedNow ? (namedNow.account || namedNow.kind) : kind);
   // From the file chooser, a paste or a drop: each is read, and what cannot go is said in a toast.
   const take = async (list: File[]) => {
+    let added = files.length;
     for (const file of list) {
       let p: Picked;
       try { p = await readAttachment(file, images); } catch (e) { toast((e as Error).message, true); continue; }
-      // The key is made here, not in the updater: the browser has no randomUUID on a plain-http address that is not
-      // localhost, and StrictMode runs an updater twice. newId works in every context.
+      // The key and limit toast stay outside the updater: StrictMode runs updaters twice, and newId works off secure origins too.
+      if (added >= MAX_ATTACH) { toast(`A task's prompt takes at most ${MAX_ATTACH} files and pictures.`, true); continue; }
+      added += 1;
       const key = newId();
-      setFiles((now) => {
-        if (now.length >= MAX_ATTACH) { toast(`A task's prompt takes at most ${MAX_ATTACH} files and pictures.`, true); return now; }
-        return [...now, { key, p }];
-      });
+      setFiles((now) => (now.length >= MAX_ATTACH ? now : [...now, { key, p }]));
     }
   };
   const dropping = (e: DragEvent) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } };
@@ -240,6 +239,10 @@ export function NewTask({ el }: { el: HTMLElement }) {
       setMissing(why);
       const box = byId("task-prompt") as HTMLTextAreaElement | null;
       box?.focus(); box?.setSelectionRange(box.value.length, box.value.length);
+      return;
+    }
+    if (!images && files.some((f) => f.p.url)) {
+      toast("This agent does not take images. Remove the attached picture or pick another agent.", true);
       return;
     }
     const body = chat ? { title: title.trim(), prompt, ...agentModelBody(st, chosen, kind, model), mode: modeNow }
@@ -260,7 +263,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
       <div id="task-form" className="stack" onDragOver={dropping} onDrop={(e) => { const list = filesIn(e.dataTransfer); if (!list.length) return; e.preventDefault(); void take(list); }}>
         <label className="field">{chat ? "What do you want to ask?" : "What should the agent do?"}<textarea id="task-prompt" placeholder={chat ? "Ask or describe anything" : "Describe the work"} value={prompt}
           aria-invalid={missing ? true : undefined} aria-describedby={missing ? "task-prompt-missing" : undefined} onChange={(e) => { setPrompt(e.target.value); setMissing(null); }}
-          onPaste={(e) => { const list = filesIn(e.clipboardData); if (!list.length) return; e.preventDefault(); void take(list); }} /></label>
+          onPaste={(e) => { const list = filesIn(e.clipboardData); if (!list.length) return; if (!e.clipboardData.getData("text/plain")) e.preventDefault(); void take(list); }} /></label>
         {missing ? <p id="task-prompt-missing" role="alert" className="text-xs font-medium text-destructive">{missing}</p> : null}
         <input ref={picker} id="task-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or pictures to attach"
           onChange={(e) => { const list = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; void take(list); }} />

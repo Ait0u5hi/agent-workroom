@@ -289,11 +289,7 @@ pub(super) fn events(engine: &Arc<Engine>, req: &Request, stream: &mut TcpStream
     }
     loop {
         match live.recv_timeout(Duration::from_secs(15)) {
-            Ok(text) => {
-                let id = serde_json::from_str::<Value>(&text)
-                    .ok()
-                    .and_then(|v| v["id"].as_i64())
-                    .unwrap_or(0);
+            Ok((id, text)) => {
                 if id != 0 && id <= last {
                     continue;
                 }

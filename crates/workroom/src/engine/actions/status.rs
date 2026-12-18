@@ -64,7 +64,7 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT id FROM tasks WHERE flow LIKE '%\"kids\":\"waiting\"%' AND state NOT IN ('merged', 'discarded')",
+                    "SELECT id FROM tasks WHERE json_extract(flow, '$.kids') = 'waiting' AND state NOT IN ('merged', 'discarded')",
                     [],
                 )
             })
