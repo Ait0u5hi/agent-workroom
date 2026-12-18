@@ -3,7 +3,7 @@
 // web-app/node_modules, where the JavaScript is written), not other files of the page.
 //   node web-lib.mjs                       (after `npm ci` in crates/workroom/web-app)
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -90,6 +90,24 @@ try {
     assert.equal(words.stageOf({ state: "new", flow: JSON.stringify({ waiting: "asked" }) }), "yours", "asked before its first turn too");
     assert.equal(words.stageOf({ state: "merged", flow: flagged }), "finished");
     assert.equal(words.stageOf({ state: "discarded", flow: JSON.stringify({ waiting: "asked" }) }), "other");
+  });
+  // The theme's role classes the page's source uses are built into ui.css: a class with no rule draws nothing (a
+  // status pill with no fill) and nothing else says so.
+  check("every class of a theme role the page uses (bg-wb-s-green-bg and the like) has a rule in the built ui.css", () => {
+    const css = readFileSync(fileURLToPath(new URL("../web/ui.css", import.meta.url)), "utf8");
+    const used = new Set();
+    const walk = (dir) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const f = join(dir, e.name);
+        if (e.isDirectory()) walk(f);
+        else if (/\.(tsx|ts)$/.test(e.name)) for (const m of readFileSync(f, "utf8").matchAll(/(?<![\w-])(?:[a-z-]+:)*(?:bg|text|border|ring|fill|stroke|outline)-wb-[a-z-]+(?:\/\d+)?(?![\w-])/g)) used.add(m[0]);
+      }
+    };
+    walk(join(app, "src"));
+    const esc = (c) => c.replace(/[:/]/g, (x) => `\\${x}`);
+    const missing = [...used].filter((c) => !css.includes(`.${esc(c)}`));
+    assert.ok(used.size > 10, `only ${used.size} found`);
+    assert.deepEqual(missing, []);
   });
 } finally {
   rmSync(out, { recursive: true, force: true });

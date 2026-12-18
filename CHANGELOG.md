@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The quiet status fills (the green, amber, red, blue and purple backgrounds of badges and notes) show again: the page
+  used them by name, but the built style sheet had no rule for them, so they were drawn without a background.
 - The workflow graph fits a changed set of steps in view even when the change lands while the graph's box is being
   measured, instead of leaving the new steps out of view until the next change.
 - A browser that has chosen no organization works out where the work is once when the page opens: a turn that ends in
