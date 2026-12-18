@@ -90,6 +90,23 @@ function Behind({ b }: { b: Block & { t: "behind" } }) {
   </div>;
 }
 
+// How the project's command after Finish ended, when not well, and its button: Workroom runs the project's command
+// (as it is set now) again on the merge of the task's last Finish. What happened comes back as notes of the task.
+function AfterAgain({ b }: { b: Block & { t: "afterAgain" } }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    await act(() => api("POST", `/api/tasks/${b.task}/after-finish`, {}));
+    setBusy(false);
+  };
+  return <div className="event warn after-again" data-kind="note">
+    <span>{b.text}</span>
+    {b.done ? null : <div><button type="button" className="link after-finish-again" disabled={busy} onClick={() => void go()}
+      title="Runs the project's command for after Finish again, as it is set now, on the merge this task's Finish made">
+      {busy ? "Starting it…" : "Run it again"}</button></div>}
+  </div>;
+}
+
 export function BlockView({ b }: { b: Block }) {
   switch (b.t) {
     case "msg": {
@@ -112,6 +129,7 @@ export function BlockView({ b }: { b: Block }) {
       <span>{b.ts ? ` · ${hm(b.ts)}` : ""}</span>
     </div>;
     case "behind": return <Behind b={b} />;
+    case "afterAgain": return <AfterAgain b={b} />;
     case "turnEnd": return <div className={`turn-end ${b.bad ? "bad" : ""}`} data-kind="result">{b.text}</div>;
     case "check":
       return <details className={`event check ${b.passed ? "ok" : "bad"}`} data-kind="check" open={(!b.passed && !!b.output) || undefined}>

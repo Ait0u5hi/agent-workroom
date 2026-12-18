@@ -31,7 +31,10 @@ export type Block =
   | { t: "wake"; key: string; ts?: number; ids: number[]; text: string; from: { name: string; item: number }[] }
   | { t: "check"; key: string; passed: boolean; words: string; command: string; output: string }
   // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
-  | { t: "behind"; key: string; text: string; project: number; task: number; base: string; done: boolean };
+  | { t: "behind"; key: string; text: string; project: number; task: number; base: string; done: boolean }
+  // The end of the project's command after Finish that did not end well, with a button to run it again (until a run
+  // after it started).
+  | { t: "afterAgain"; key: string; text: string; task: number; done: boolean };
 
 // `review` and `decision_reversed` are events of earlier versions, which ran a review of their own and kept agents'
 // decisions: a task that has them still shows them, each as one line. Nothing makes them now.
@@ -271,7 +274,13 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
       } else if (k === "note" && d.after_finish) {
         // The project's command after Finish: its start and how it ended are each a line of their own, never folded.
-        alone({ t: "event", key: `e${e.id}`, kind: k, ...(d.warn ? { cls: "warn" } : {}), text: d.text ?? "" });
+        // One that failed offers to run it again; a later start offers it no more.
+        if (d.after_finish === "started") for (const b of blocks) if (b.t === "afterAgain") b.done = true;
+        if ((d.after_finish === "failed" || d.after_finish === "unknown") && where?.task) {
+          alone({ t: "afterAgain", key: `e${e.id}`, text: d.text ?? "", task: where.task, done: false });
+        } else {
+          alone({ t: "event", key: `e${e.id}`, kind: k, ...(d.warn ? { cls: "warn" } : {}), text: d.text ?? "" });
+        }
       } else if (k === "note" && d.after_no) {
         alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
       } else if (k === "note" && d.warn) {
