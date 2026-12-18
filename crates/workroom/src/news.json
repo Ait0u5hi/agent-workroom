@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-after-finish",
+    "date": "2026-12-18",
+    "title": "Run your own command after Finish",
+    "body": "Project settings have After Finish: a command of yours (a build and restart, a deploy) run in the project folder once you finish a task. Finish names it first; the task says how it ended.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-update-while-working",
     "date": "2026-12-18",
     "title": "Update a task from main while its agent works",

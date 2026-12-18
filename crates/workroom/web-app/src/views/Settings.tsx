@@ -457,6 +457,7 @@ export function ProjectSettingsDialog() {
           </section>
         ))}
         {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}`} p={project} /> : null}
+        {project ? <ProjectAfterFinish key={`${project.id}\n${project.after_finish ?? ""}`} p={project} /> : null}
         <ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} />
         <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
       </div>
@@ -510,6 +511,34 @@ function ProjectCheck({ p }: { p: any }) {
         <div className="setting-control"><Switch id="ps-check-asked" checked={asked} onCheckedChange={(on) => { setAsked(on); setWhy(""); }} aria-label="Run the check only when asked" /></div>
       </div>
       <div className="row"><span className="grow" /><button id="ps-check-save" type="button" disabled={same} onClick={() => void save()}>Save the check</button></div>
+      {why && <p className="del small" role="alert">{why}</p>}
+    </section>
+  );
+}
+
+// A command of the person's that Workroom runs once a task of this project is finished (merged): in the project folder,
+// on this machine, outside the sandbox, such as a build and a restart of what the project runs. Empty: none.
+function ProjectAfterFinish({ p }: { p: any }) {
+  const [command, setCommand] = useState(p.after_finish ?? "");
+  const [why, setWhy] = useState("");
+  const same = command.trim() === (p.after_finish ?? "");
+  const save = async () => {
+    setWhy("");
+    try {
+      await api("POST", `/api/projects/${p.id}/after-finish`, { command });
+      toast(command.trim() ? "Saved: Workroom runs it after each Finish of this project's tasks." : "Saved: nothing runs after Finish.");
+      await loadState().catch(() => {});
+    } catch (e) { setWhy((e as Error).message); }
+  };
+  return (
+    <section className="settings-sec" data-section="after-finish" id="ps-after"><h3 className="text-balance">After Finish</h3>
+      <p className="dim small">Once you finish a task and its work is in {p.base_branch || "the base branch"}, Workroom runs this in the project folder, on this machine and outside the sandbox, as you would in a terminal: a build, a restart of what the project runs, a deploy. It runs the work you just read and finished. The task's conversation says how it ended; it keeps going if it restarts Workroom itself.</p>
+      <div className="setting" data-key="after_finish">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-after-command">Command after Finish</label><div className="setting-help">One shell command. It is given WORKROOM_TASK, WORKROOM_BRANCH, WORKROOM_BASE, WORKROOM_MERGE_COMMIT and WORKROOM_PROJECT. Empty: nothing runs.</div></div>
+        <div className="setting-control"><input id="ps-after-command" type="text" className="mono" value={command} placeholder="e.g. make deploy (none)" autoComplete="off" spellCheck={false}
+          onChange={(e) => { setCommand(e.target.value); setWhy(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) void save(); }} /></div>
+      </div>
+      <div className="row"><span className="grow" /><button id="ps-after-save" type="button" disabled={same} onClick={() => void save()}>Save</button></div>
       {why && <p className="del small" role="alert">{why}</p>}
     </section>
   );

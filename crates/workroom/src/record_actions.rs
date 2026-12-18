@@ -97,6 +97,10 @@ pub const ACTIONS: &[Action] = &[
         "set the check command to {command}",
     ),
     a(
+        "project.after_finish",
+        "set the command for after Finish to {command}",
+    ),
+    a(
         "project.check_prepare",
         "set the check's prepare step to {prepare}",
     ),
@@ -158,6 +162,14 @@ pub const ACTIONS: &[Action] = &[
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
     a("task.merge", "finished into {into}"),
+    a(
+        "task.after_finish_start",
+        "started the command for after Finish: {command}",
+    ),
+    a(
+        "task.after_finish",
+        "the command for after Finish ended: {result}",
+    ),
     a("task.push", "pushed {branch} to {remote}"),
     a("task.draft_pr", "opened a draft pull request of {branch} into {into}"),
     a("task.discard", "discarded"),

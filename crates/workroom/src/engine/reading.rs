@@ -457,7 +457,14 @@ impl Engine {
         };
         // How many commits the branch has since it left the base: what Finish would bring, as its confirmation says.
         let commits = worktree::commits_between(&dir, base, &head).ok();
+        // What Finish runs after the merge, so its confirm can name it.
+        let after_finish = self
+            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .ok()
+            .and_then(|p| p["after_finish"].as_str().map(str::to_string))
+            .unwrap_or_default();
         Ok(json!({
+            "after_finish": after_finish,
             "base": base,
             "base_tip": base_tip,
             "head": head,
