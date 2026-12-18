@@ -26,7 +26,12 @@ setup:
 	@if [ -n "$(LEAK_GATE)" ]; then git config leakgate.path "$(LEAK_GATE)"; fi
 	@echo "setup: hooks are on for this clone"
 
-ci: hooks public design test-checks test-web rust test-fence test-flow test-page test-phone test-install licences
+# The quick checks that read the tree and write nothing in it run CI_JOBS at a time, first, so a refused word is said in
+# seconds; the rest run one after another, as before (the flow and page checks run several at a time of their own).
+CI_JOBS ?= 4
+ci: hooks
+	@$(MAKE) --no-print-directory -j$(CI_JOBS) --output-sync=target public design test-checks licences
+	@$(MAKE) --no-print-directory test-web rust test-fence test-flow test-page test-phone test-install
 	@echo "ci: every check passed"
 
 # A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.

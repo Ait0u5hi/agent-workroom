@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Contributors: `make ci` runs its quick checks (public text, design copy, the checks' tests, licences) first and
+  four at a time (`CI_JOBS`), so a refused word is said in seconds, before the long builds (#259).
 - Contributors: `make web` runs `npm ci` only when `package-lock.json` or Node's version changed since the last one
   in that clone, and `make test-web` builds the page again only when its source, the design's theme or the built
   files changed; CI still installs and builds every time (#227, #259).
