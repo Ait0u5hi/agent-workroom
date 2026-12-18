@@ -36,6 +36,8 @@ def backups(base, others):
         check(not (folder / "keys").exists() and not (folder / "hooks").exists() and (folder / "settings" / "config.toml").read_text() == "# mine\n" and not (folder / "settings" / "big.bin").exists()
               and (folder / "README.txt").exists() and not list((home / "backups").glob(".partial-*")),
               "it holds the settings folder (without a file far too large for one) and no key, and says how to go back to it")
+        check(first.get("left_out") == ["settings/big.bin: larger than 16 MiB"],
+              "the record says what was left out of the backup, and why", str(first.get("left_out")))
         modes = {stat.S_IMODE(os.stat(p).st_mode) for p in [folder, folder / "workroom.db", folder / "record", folder / "settings" / "config.toml"]}
         check(modes <= {0o700, 0o600}, "a backup is readable by its owner only", str(sorted(oct(m) for m in modes)))
 
@@ -54,6 +56,18 @@ def backups(base, others):
         clock_file.write_text(str(4 * 24 * 3600))
         time.sleep(5)
         check(len(made()) == 3, "with backup.keep 0, none is made")
+        h.kill(signal.SIGTERM)
+
+        # A backup dated later than now (made while the clock was ahead) neither stops the next nor counts as recent.
+        home = base / "h-backup-ahead"
+        (home / "backups" / "20991231-000000").mkdir(parents=True)
+        os.chmod(home, 0o700)
+        h = Workroom(home).start(); others.append(h)
+        got = until(lambda: [e["detail"] for e in h.entries("workroom.backup")], "a backup despite one dated 2099", 30, 0.3)
+        recent = h.ok("GET", "/api/health")["checks"]["backup:recent"][0]
+        check(got[0].get("name", "2099") < "2099" and (home / "backups" / got[0]["name"]).is_dir()
+              and recent["status"] == "pass" and 0 <= recent["observedValue"] < 3600,
+              "a backup dated in the future does not stop the next one, and its age is not taken for recent", f"{got} {recent}")
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the backup checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

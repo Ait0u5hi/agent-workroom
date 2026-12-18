@@ -131,23 +131,36 @@ in with the page password, or is refused when there is none. What holds the door
 
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied
-to the anchor table, which ends the intent. `workroom record verify` names every line that does not fit its hash, the
-one before it, or the anchor copy. Workroom repairs one thing only, the entry it was writing itself when it was
-stopped (a crash, a kill, the power going), and only on its next write, which is the `workroom.start` entry when it
-starts again: a whole line that is the intended one gets its anchor row, and a line cut short whose bytes are the
-start of the intended one (and perhaps zero bytes after) is cut from the file and kept beside it as
-`ledger.ndjson.cut-N`. Either way a `record.repair` entry says what was done. A line the database did not put down as
-intended is never taken in or cut, so damage anywhere else, a line added by hand at the end included, stays for
-`verify` to name. This is what databases and other logs do with a record cut short at the end (SQLite and PostgreSQL
-write-ahead logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against
-someone who can change both the file and the database: the anchor copy never did.
+to the anchor table, which ends the intent. An append that fails after its line was written (the flush, or the anchor
+copy) cuts the file back to where it ended and ends the intent, so that the action the caller then gives up is not taken
+in by the next write as one that happened. `workroom record verify` names every line that does not fit its hash, the one
+before it, or the anchor copy. Workroom repairs one thing only, the entry it was writing itself when it was stopped (a
+crash, a kill, the power going), and only on its next write, which is the `workroom.start` entry when it starts again: a
+whole line that is the intended one gets its anchor row (zero bytes after it, which a power loss can leave where the
+file grew but its end did not reach the disk, are cut), and a line cut short whose bytes are the start of the intended
+one (and perhaps zero bytes after, or only zero bytes), right after the line the intended entry chains to, is cut from
+the file and kept beside it as `ledger.ndjson.cut-N` (`.cut-N.2` and on when that name is taken, so an earlier cut is
+never written over). Either way a `record.repair` entry says what was done. A line the database did not put down as
+intended is never taken in or cut, so damage anywhere else, a line added by hand at the end included, stays for `verify`
+to name. This is what databases and other logs do with a record cut short at the end (SQLite and PostgreSQL write-ahead
+logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against someone who can
+change both the file and the database: the anchor copy never did.
 
-Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the database with
-SQLite's `VACUUM INTO` and the record copied while the record's lock keeps appends out, so the two are of one moment,
-with the settings folder; keys stay out, as each is promised to be in one file only. A backup is written as `.partial-NAME` and renamed when whole, into
-`backups/` of the data folder, folders and files readable by their owner only; it is a data folder of its own, which
-`workroom record verify --home` checks. The newest `backup.keep` (7) are kept. Projects are not in it: they are the
-person's repositories and hold every task's branch.
+Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the record copied while
+the record's lock keeps appends out, and the database after, without the lock, with SQLite's `VACUUM INTO`; the anchor
+rows of entries appended meanwhile are taken out of the copy (rows are only ever added), so the two agree as of one
+moment, and appends are not held up for the database's copy. With them goes the settings folder; keys stay out, as each
+is promised to be in one file only. The settings folder and the data folder are compared by their real paths, so a
+settings folder that holds the data folder leaves it out however it is named (a relative `WORKROOM_CONFIG`, a link), and
+when the settings file is in the data folder itself only it and the organizations, named agents, workflows and prompts
+beside it are copied. Links are not followed, and a settings file over 16 MiB or a settings entry that cannot be read is
+left out, the rest still backed up; the `workroom.backup` entry names what was left out and why. No backup is begun
+without room on the disk for the database's copy. A backup is written as `.partial-NAME` (any left by a stop is removed
+by the next) and renamed when whole, into `backups/` of the data folder, folders and files readable by their owner only;
+it is a data folder of its own, which `workroom record verify --home` checks. The newest `backup.keep` (7) are kept, the
+one just made always among them; a backup dated later than now (made while the clock was wrong) neither puts off the
+next one nor counts as recent in `GET /api/health`. Projects are not in it: they are the person's repositories and hold
+every task's branch.
 
 The page checks the record every 20 seconds while it is open. That check goes on from the last one that found the
 record intact (`report::verify_since`): when every byte that check read is still there unchanged (a SHA-256 of them,
