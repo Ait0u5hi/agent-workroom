@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Writing to an item its workflow stopped or asked you about, in a step with no `comment` list, ends the wait for you:
+  a message you queue during that turn is sent when it ends, instead of staying in the line for good.
 - A message that woke an item whose turn then could not start is not given twice when another turn took it meanwhile.
 - A message sent to an item that ends just as it is sent is closed at once, and its sender told, instead of waiting
   until the next restart.
