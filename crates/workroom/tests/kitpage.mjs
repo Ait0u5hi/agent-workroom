@@ -31,6 +31,10 @@ export async function bootWorkroom(name, { files = {}, accept = true } = {}) {
   const env = { ...process.env, WORKROOM_AGENT_PROGRAM: path.join(import.meta.dirname, "fake_claude.py"), WORKROOM_AGENT_LOGIN_FILE: "none",
     WORKROOM_AGENT_EGRESS: "", WORKROOM_CONFIG: `${base}/settings.toml` };
   let server, out = "", checks = 0, bad = 0;
+  // However the check ends (a start that timed out, a refused call, an error nothing caught), the program is stopped
+  // and its folder removed: nothing is left running or behind in /var/tmp. `stop` does the same on the way out.
+  const leave = () => { try { server?.kill("SIGTERM"); } catch { /* gone */ } try { fs.rmSync(base, { recursive: true, force: true }); } catch { /* busy */ } };
+  process.on("exit", leave);
   // Starts the program; a restart takes the same port, so the page and the calls below keep their address.
   const launch = async (port) => {
     const from = out.length;
@@ -41,7 +45,7 @@ export async function bootWorkroom(name, { files = {}, accept = true } = {}) {
   };
   const ok = (c, what, detail = "") => { checks++; console.log(`${c ? "ok    " : "FAILED"} ${what} ${c ? "" : `[${detail}]`}`); if (!c) bad++; };
   const url = await launch(0);
-  if (!url) { console.log(`${name}: the program did not start: ${out}`); process.exit(1); }
+  if (!url) { console.log(`${name}: the program did not start: ${out}`); leave(); process.exit(1); }
   const call = async (method, p, body) => {
     const r = await fetch(new URL(p, url), { method, headers: { "content-type": "application/json" }, body: method === "GET" ? undefined : JSON.stringify(body ?? {}) });
     const data = await r.json().catch(() => ({}));
@@ -51,8 +55,10 @@ export async function bootWorkroom(name, { files = {}, accept = true } = {}) {
   const get = (p) => call("GET", p), post = (p, body) => call("POST", p, body);
   let project;
   if (accept) {
-    await post("/api/consent", { hash: (await get("/api/consent")).hash });
-    project = await post("/api/projects", { path: repo, start_tracking: false });
+    try {
+      await post("/api/consent", { hash: (await get("/api/consent")).hash });
+      project = await post("/api/projects", { path: repo, start_tracking: false });
+    } catch (e) { leave(); throw e; }
   }
   return {
     bin, url, base, repo, env, project, ok, get, post, out: () => out,
@@ -127,10 +133,13 @@ export async function startWorkroom(name) {
   const pictures = process.argv[3];
   const w = await bootWorkroom(name);
   const { url, base, ok } = w;
-  const b = await openBrowser(`${base}/chrome`);
-  // The first-run steps are done in this browser.
-  await b.goto(url);
-  await b.evaluate("localStorage.setItem('workroom.setup', 'done')");
+  let b;
+  try {
+    b = await openBrowser(`${base}/chrome`);
+    // The first-run steps are done in this browser.
+    await b.goto(url);
+    await b.evaluate("localStorage.setItem('workroom.setup', 'done')");
+  } catch (e) { await b?.close(); await w.stop(); throw e; }
   return {
     ...w, b, ...kit(b),
     // After the spread, so that it reads the program of now, after a restart too.

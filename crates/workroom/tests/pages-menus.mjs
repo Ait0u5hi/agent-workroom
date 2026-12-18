@@ -97,6 +97,36 @@ try {
   const gone = await b.until("document.querySelector('#toast').hidden", "the next note to go", 7000).then(() => true, () => false);
   ok(gone, "a note after a strip put away with focus on its close button still goes by itself");
 
+  // A note slides in once, also when the action that said it moves the page on (Discard, then the Overview); once gone,
+  // the next view does not bring it back.
+  const chat3 = await post("/api/chats", { title: "A third question", prompt: "say Here it is." });
+  await b.until(`fetch('/api/tasks/${chat3.id}').then((r) => r.json()).then((v) => v.task.state === 'idle')`, "the third chat to answer", 40000);
+  await b.goto(`${w.url}#task-${chat3.id}`); await b.wait("#task:not([hidden])", 20000);
+  await b.until("!document.querySelector('#act-discard').hidden", "Discard to be offered", 10000);
+  await b.evaluate(`(() => { window.__slid = []; const el = document.querySelector('#toast');
+    new MutationObserver((ms) => { for (const m of ms) if (!/\\bin\\b/.test(m.oldValue ?? '') && el.classList.contains('in')) window.__slid.push(document.querySelector('#toast-text')?.textContent); })
+      .observe(el, { attributes: true, attributeFilter: ['class'], attributeOldValue: true }); })()`);
+  await b.click("#act-discard");
+  await b.until("[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].some((e) => e.innerText.trim() === 'Discard chat')", "the Discard chat button");
+  await b.evaluate("[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].find((e) => e.innerText.trim() === 'Discard chat').click()");
+  await b.until("location.hash === '#overview' && /Chat discarded/.test(document.querySelector('#toast-text')?.textContent ?? '') && !document.querySelector('#toast').hidden", "the note on the Overview");
+  await b.until("document.querySelector('#toast').hidden", "the note to go", 7000).catch(() => {});
+  await b.evaluate("location.hash = 'tasks'"); await sleep(800);
+  ok(JSON.stringify(await b.evaluate("window.__slid")) === JSON.stringify(["Chat discarded."]) && await b.evaluate("document.querySelector('#toast').hidden"),
+    "a note carried to the next view slides in once, and once gone does not come back on the view after", JSON.stringify(await b.evaluate("window.__slid")));
+  // An answer that comes after the person went to another view is about the one they left: its note is not shown here.
+  const slow = (await post("/api/tasks", { project_id: w.project.id, title: "Runs a while", prompt: "sleep 60" })).id;
+  await post(`/api/tasks/${slow}/start`);
+  await b.goto(`${w.url}#task-${slow}`); await b.wait("#task:not([hidden])", 20000);
+  await b.until("!document.querySelector('#act-stop').hidden", "Stop to be offered", 20000);
+  await b.evaluate(`(() => { const f = window.fetch; window.fetch = (u, o) => (/\\/stop$/.test(String(u)) ? new Promise((r) => setTimeout(r, 1500)).then(() => f(u, o)) : f(u, o)); })()`);
+  await b.click("#act-stop");
+  await b.evaluate("location.hash = 'workflows'");
+  await b.until(`fetch('/api/tasks/${slow}').then((r) => r.json()).then((v) => v.task.state !== 'working')`, "the stop", 20000);
+  await sleep(1500);
+  ok(await b.evaluate("document.querySelector('#toast').hidden || !/Stopped/.test(document.querySelector('#toast-text')?.textContent ?? '')"),
+    "a note answered after the person left its view does not follow them to the next", await b.text("#toast"));
+
   // Motion: a view comes in over 240 ms and a menu opens over 180 ms; with reduced motion, neither moves.
   const motion = (css) => b.evaluate(`(() => { const e = document.querySelector(${JSON.stringify(css)}); const s = e && getComputedStyle(e); return s ? [s.animationName, s.animationDuration] : null; })()`);
   await w.open("tasks");

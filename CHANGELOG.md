@@ -93,6 +93,28 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Security: a link an agent leaves in its own folder (its home folder in the sandbox) is removed before the next
   turn, never followed. Before, Workroom's cleaning there between turns followed such a link and could remove or
   change files of yours where it led (an ACP or Hermes agent could point `.hermes` or `.copilot` at your own).
+- "Account added" offers Done alone, and a tool saved that asks "Before you start" again offers Read it now or Later:
+  neither offers Cancel for what is already saved.
+- A note in the strip at the bottom no longer follows you: one whose answer comes after you went to another view is
+  not shown there, a note slides in once (not again when Discard takes you to the Overview), and a note put away does
+  not come back.
+- A browser signed in with the page password has Sign out in the ··· menu beside Settings. It ends the browser's
+  session and shows the sign-in page again. This user's own browser on the machine, which never signs in, has none.
+- A notification of an ask names a file from the top of the task's work (`notes.py`), not by the sandbox's long
+  folder in front of it.
+- The bell no longer keeps settled things unread: an ask answered, or cancelled by a Stop or a restart, and an item
+  told ready, failed or interrupted that has since been merged, discarded or set to work again count as read by
+  themselves.
+- A project that names a workflow for its new tasks can be moved to another organization from the Organizations page:
+  the move asks which of that organization's workflows its new tasks get, or none (its default), instead of being
+  refused with a command to type.
+- A turn cut by a restart of Workroom or by a Stop no longer reads "ready for you": the item's head, its note and its
+  Needs you card say "interrupted by a restart" or "stopped", and that a follow-up goes on. Finish is still offered,
+  but not as the main button, with a line that the last turn did not finish. The bell tells of a turn a restart cut
+  ("Interrupted"); a turn you stopped yourself still tells it nothing.
+- A request to run a command says what the command reaches: under Claude Code no network at all (its command sandbox
+  takes the network from commands), beside what the agent itself reaches, such as a model server of your own. In a
+  team chat it says the agent works in its own scratch folder in that team chat.
 - Giving a project another schedule word in its settings asks first, as the Schedules page does, since the word it
   carries now is taken away.
 - A board card's panel says an item is done in its workflow in the same words as the item's page and the Overview.
@@ -130,6 +152,156 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   carry out there, so it reads and reports, and the task keeps plan mode for the next step that writes. A plan request
   that comes in such a step all the same says the agent can only read here ("Go on, reading only"), not that it will
   make changes, and letting it go on switches no mode.
+- An item whose step names an agent of an account that reached its usage limit stays on the account `agent.fallback`
+  moved it to, in its conversation: its follow-ups no longer each start a new conversation with no memory.
+- A turn cut by its account's usage limit starts again after a restart even when another agent asked the item something
+  meanwhile; the question no longer takes its place at the start, losing the cut request.
+- At a start, a message you queued for an item goes before another agent's waiting question wakes it, as after a turn,
+  and a queued message left from before the stop goes by itself.
+- An item that waits for you (its workflow stopped, as after a restart mid-run, or a step asked you) no longer runs
+  its `children_done` list by itself when its made items end; it runs once you go on.
+- Another agent's question that arrives while an item's workflow acts on it (a command, a list of actions) starts the
+  item's agent when that run ends, instead of waiting for its next turn.
+- An item whose made items all ended during its turn runs its `children_done` list when that turn fails on a fault of
+  Workroom's own or its second try is refused, instead of waiting for good.
+- Writing to an item its workflow stopped or asked you about, in a step with no `comment` list, ends the wait for you:
+  a message you queue during that turn is sent when it ends, instead of staying in the line for good.
+- A message that woke an item whose turn then could not start is not given twice when another turn took it meanwhile.
+- A message sent to an item that ends just as it is sent is closed at once, and its sender told, instead of waiting
+  until the next restart.
+- A turn whose thread could not be started no longer uses up a turn you allowed past a budget, and no longer leaves
+  on the item the agent its workflow's step put there for it.
+- An agent that takes a workflow item over is told what it takes over for the message that is sent, as the person
+  last changed it while it waited, not as it was when it was picked to go.
+- A message written while an item's account rests after its usage limit goes by itself after the reset as promised,
+  also when the item's last turn failed or was stopped, and 15 seconds after the reset, as the cut turn does, rather
+  than at the first look after it.
+- An item that `agent.fallback` would move to an account that then refuses the turn (its budget is used up) is no
+  longer moved halfway: the record, its account and its conversation stay as they were, and the cut turn starts again
+  at its own account's reset. An item moved to another kind of agent leaves the first program's model and thinking
+  level to the new program's own.
+- A turn its account's usage limit cut starts again once, as promised: a start again that is cut too is not started a
+  third time (nor bounced between the accounts of `agent.fallback`), and asks the request as it was first asked, not
+  wrapped twice. It is in the record as asked by whoever asked the cut turn, and goes on along its chain of messages
+  between agents. When another item's limit moved the account's reset later, or the start is refused at the reset
+  (a budget), it waits or is tried again instead of being dropped. The note on a cut item says that a message you
+  send waits for the reset, and that giving the item another account goes on sooner.
+- An account resting for days (a seven-day limit) keeps that rest when a later turn on it is cut with no time given,
+  instead of being taken as free again after an hour.
+- A usage limit that Claude Code says was lifted again later in the turn (allowed again, or on paid overage) no longer
+  rests the account when the turn then fails for another reason.
+- Another program's "Rate limit reached for requests" or "context length limit reached" no longer rests its account
+  for an hour and starts the turn again by itself: only Claude Code's own words for its usage limit are read so.
+- An example workflow's agents run only as a login a task of its organization may choose: a login that only a
+  project of another organization runs is refused, as the example's own words say.
+- New workflow > Copy of a workflow whose `schedules:` list is written at the key's own column, or as a flow list
+  over several lines, comments the whole list out; before, only part of it was, and the copy was refused.
+- The Usage page shows the usage when the machine's time zone database does not know the browser's zone: `GET
+  /api/usage` counts in the machine's zone then, says it in `tz` and names the unknown one in `tz_unknown`, where it
+  answered 400 before.
+- Adding an organization takes over only a real folder of its id in the settings folder's `orgs/`: a link to a
+  folder elsewhere (whose workflows would then run as the organization's own) and a plain file of that name are
+  refused with 409, saying which, instead of being used or failing with 500.
+- `GET /api/health`'s `clock:looked` warns when a look of the clock thread stops with an error, and fails after
+  three in a row, instead of passing; a slow look that gets on (the daily tidy) passes for up to 30 minutes instead
+  of failing after two, so a monitor does not restart Workroom in the middle of it; and a slow start no longer
+  fails it before the first look.
+- Merge, Discard and the daily tidy take a task's worktree out at once and delete its files afterwards, so a
+  worktree of gigabytes of build output no longer holds up every turn start, reopen and merge meanwhile. A message
+  to a task whose worktree folder a removal left half done makes the worktree again instead of failing each time.
+- The tidy of merged tasks loses nothing it did not mean to: a worktree that holds a file the ignore rules leave
+  out of every commit (a `.env` copied in by hand) stays, and the task names the file; build output and the folders
+  the project's check carries in do not keep it. The daily look forgets only the missing worktrees in Workroom's
+  own folder, no longer a worktree of yours whose disk is not plugged in. A task merged before Workroom kept its
+  last commit still shows its change after its branch is deleted.
+- New workflow > Example: Build and review starts its test command field from a project's check command only when
+  that is one line, and takes a command with a tab; before, a project's command of several lines showed as one
+  line and "Make it" was refused.
+- Build and review with a check command: the Checking step takes an item at most three times, as the build does,
+  and then the item comes to you; before, a build moved back by hand after three rounds left the item flagged in
+  Building. The example in docs/workflows.md says so too.
+- A message to a finished item of your own workflow whose move back to its work step cannot be made still reopens
+  it, once, and the item says why it stays in its step; before, it stayed finished and each message rebuilt its
+  worktree again. The agent the message starts is no longer told the choice that took the item into its final step.
+- What a program prints when Workroom asks it something (its version, whether it is signed in) is no longer lost
+  when it is not UTF-8 or is cut at 64 KiB in the middle of a character.
+- A named agent on an account (an ACP program of its own, say) can be saved with a thinking level that account's
+  program offers; it was checked against the kind's own login only, and refused.
+- "Before you start" tells accounts apart by their ids: two accounts with the same label are each said (with their
+  ids), and one whose label is the new-work account's is no longer left out, its billing to an API key included.
+- `workroom doctor` says no sign-in is needed only when new work runs as an account on a model server or with an
+  API key everywhere it is made: a default that is not offered, or a project that runs its own agent, no longer
+  passes the check while every turn there would fail to sign in.
+- `workroom setup` lists as choices for new work only the accounts `agent.kinds` offers, and names the others as
+  to be offered first: `workroom config set agent.default` refuses those.
+- New work nobody chose an agent for (a webhook's, a schedule's or another item's item, a quick chat) is refused,
+  and says why, while `agent.default` names an agent that is not offered for its project now (its program is gone,
+  or the project's own `agent.kinds` leaves it out), instead of running as the project's own login, which may be
+  a paid sign-in. A project with its own `agent.kind` runs that, whatever `agent.default` says.
+- A word a setting does not take (an old `messages.reach` word written by hand, or set in WORKROOM_MESSAGES_REACH)
+  no longer makes every save of any other setting fail, nor a restart from the page, nor keeps agents on the
+  wider value from before when the file is read again: it reads as its narrowest (`off`, `wait`), and Settings
+  and Accounts say so. It is still refused when that setting itself is saved.
+- A removed account's models and modes are no longer offered from a report one of its tasks kept, nor put back by
+  an answer of its program that came in after it was removed or changed.
+- Workroom starts again when a project it knows holds an account's login folder (one added before that was
+  refused): the account is not used, and the settings say why, until its login is moved or the account removed.
+  Before, the start was refused, and nothing could be changed.
+- Offering accounts on the Accounts page several at once no longer loses a switch: each reads agent.kinds where
+  it writes it. With agent.kinds set by WORKROOM_AGENT_KINDS, offering an account or no longer offering it (on the
+  page, or when adding one) is refused and says where the list is, instead of changing only the file and saying it
+  was done.
+- A team chat no longer waits forever for an agent whose answer cannot come: a turn whose retry after a lost sign-in
+  cannot start, or that Workroom gave up, is said to have ended without an answer, and the next in line goes on. A
+  turn stopped from the agent's own chat is no answer and asks no teammate. An agent whose own chat was discarded
+  leaves the line (nothing is made for it), and a team chat waiting for an agent busy in its own chat goes on after
+  a restart.
+- A team chat message is refused when any @handle in it names nobody in the team chat, and the refusal names each
+  one (`@writer and @nobdy` no longer goes to the writer alone). An @word that goes on as a path or a dotted name
+  (`@types/node`, `@example.org`), or that is in `code`, is no handle and is sent as it is. `@qa-` names an agent
+  whose id ends in a dash.
+- A team chat's Stop that cannot be written to the record now stops nothing and says so, instead of clearing the
+  room while the agent went on answering. A team chat that fails part way while it is made leaves nothing behind,
+  whichever step failed, so trying again makes it once.
+- Team chats on a wider screen: an open room takes the window's height under the page's head, so what was said scrolls
+  on its own and the message box and Send stay at the bottom, in view, as on a phone; before, a room with more said
+  than fitted pushed the box below the window on a laptop.
+- The quiet status fills (the green, amber, red, blue and purple backgrounds of badges and notes) show again: the page
+  used them by name, but the built style sheet had no rule for them, so they were drawn without a background.
+- The workflow graph fits a changed set of steps in view even when the change lands while the graph's box is being
+  measured, instead of leaving the new steps out of view until the next change.
+- A browser that has chosen no organization works out where the work is once when the page opens: a turn that ends in
+  another organization's project no longer switches the organization pages under you and closes a half-written new
+  agent (or workflow, schedule or team chat).
+- An item on a workflow of your own that the workflow flagged, or that asked you, and that you then merged or discarded
+  by hand leaves Needs you and the count in the side column, as the board already showed.
+- A page check that cannot start (the program does not say where it is, a first call is refused, the browser does not
+  open) stops the program it started and removes its folder in /var/tmp, instead of leaving them behind.
+- Settings: "Accounts to go on with at a usage limit" (`agent.fallback`) can be set on the page. Its default no longer
+  shows as an item of the list that every Add saved with it (and the server refused), and a list of one account is
+  kept, so the list can be written one name at a time; one alone moves nothing until a second is named.
+- Adding an account while new work runs as one that cannot run a turn (no key yet, a server that does not answer, no
+  sign-in for agents) starts with "Use it for new work" on, and says why in the words of the account's row, as setup
+  does; a key or server account no longer counts as ready just because it has no sign-in.
+- Accounts: a login that a project's own settings run is labelled so, and its "Offered for new tasks" switch shows
+  whether `agent.kinds` names it, so switching it no longer answers "is not offered" and flips back; an ACP agent's
+  login has no switch. `GET /api/accounts` adds `in_agent_kinds` and `offer_switch`.
+- New workflow from an example: Make it pressed while your accounts are still being read waits for them, so the agents
+  it adds run as the login the dialog picks instead of Claude Code's own; accounts that cannot be read are said, with
+  Try again, instead of "No account is offered", and nothing is made until they are.
+- The What's new window reads its list again each time it opens, so a tab left open across an update shows the new
+  entries.
+- An install updated from before the What's new list is told what is new even when it has made no item yet: a
+  project, team chat, account, setting or organization of your own shows it is not a new install.
+- The bell's notification of a message held for you says it is no longer held as soon as the message is let go or
+  dropped elsewhere, instead of saying it waits for you until something else happens.
+- A board card's panel offers no plain Start for a new item on a workflow of your own: as on the item's page, it offers
+  "Run the agent here" (outside the workflow's steps) and says that a move to a step that starts its agent starts it.
+- A board card's side panel follows the item itself: its step and whether something runs come from the item's own
+  view, read again on each of its events and every few seconds while something runs, so it no longer shows a step
+  and "running" the workflow has moved the item on from when the board's read lags.
+- A board card can be dragged by its title with a mouse, and a long press on it on a phone picks it up instead of
+  opening the link's menu.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
   whether there is work to finish.
 - `cargo test` leaves no folders behind in the temp folder.

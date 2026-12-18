@@ -2,6 +2,7 @@
 // API, see a refusal in the server's own words, keep a key that no page then shows, add a budget, add and remove a
 // tool, and a phone's width with nothing pushed out sideways.
 //   node pages-accounts.mjs WORKROOM [PICTURE-FOLDER]
+import fs from "node:fs";
 import http from "node:http";
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
@@ -57,6 +58,9 @@ try {
   await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011");
   await b.click("#account-form-save");
   await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
+  // It is saved already: nothing is left to cancel, so Done is the one way on.
+  const addedButtons = await b.evaluate("[...document.querySelectorAll('[data-slot=dialog-content] form button')].map((x) => x.innerText.trim()).filter(Boolean)");
+  ok(!addedButtons.includes("Cancel") && addedButtons.includes("Done"), "Account added offers Done, not Cancel", JSON.stringify(addedButtons));
   await press("Done"); await noDialog();
   let acc = (await get("/api/accounts")).accounts.find((a) => a.id === "llama-on-this-machine");
   ok(acc && acc.base_url === "http://127.0.0.1:8011" && acc.model === "llama-3.3-70b" && acc.context_tokens === 65536 && acc.signed_in === "none",
@@ -132,6 +136,53 @@ try {
   await answer("Remove account");
   await b.until("!document.querySelector('#account-list li[data-account=work-plan]')", "the removed account to go");
   ok(!(await get("/api/accounts")).accounts.some((a) => a.id === "work-plan"), "an account removed through the page is gone from the API");
+
+  // A login a project's own agent runs (its agent.kind) is offered there without agent.kinds naming it: its switch
+  // says what agent.kinds says, which is what it changes, and the row says the project runs it.
+  // A copilot program on the PATH, for a project to run: one that says its version, and nothing more.
+  fs.mkdirSync(`${w.base}/bin`, { recursive: true });
+  fs.writeFileSync(`${w.base}/bin/copilot`, "#!/bin/sh\necho 0.0.1\n", { mode: 0o755 });
+  w.env.PATH = `${w.base}/bin:${w.env.PATH}`;
+  await w.restart();
+  await post(`/api/projects/${w.project.id}/settings`, { key: "agent.kind", value: "copilot" });
+  await w.open("accounts");
+  await b.reload();
+  await b.wait("#account-list li[data-account=copilot]", 20000);
+  const cop = (await get("/api/accounts")).accounts.find((a) => a.id === "copilot");
+  ok(cop?.offered === true && cop.in_agent_kinds === false && cop.offer_switch === true, "the API says the login is offered, but not by agent.kinds", JSON.stringify(cop && { offered: cop.offered, in: cop.in_agent_kinds, sw: cop.offer_switch }));
+  const copRow = () => b.text("#account-list li[data-account=copilot]");
+  ok(/A project’s own settings run it/.test(await copRow()) && await b.evaluate("document.querySelector('#account-list li[data-account=copilot] [data-offered=no] #account-offer-copilot') !== null"),
+    "its row says a project's own settings run it, and its switch is off, as agent.kinds does not name it", await copRow());
+  const kindsNamed = async () => ((await get("/api/settings")).settings.find((x) => x.key === "agent.kinds")?.value ?? "").split(",").map((x) => x.trim());
+  await b.click("#account-offer-copilot");
+  await b.until("!!document.querySelector('#account-list li[data-account=copilot] [data-offered=yes]')", "the switch to turn on", 10000).catch(() => {});
+  ok((await kindsNamed()).includes("copilot") && await b.evaluate("!!document.querySelector('#account-list li[data-account=copilot] [data-offered=yes]')"),
+    "turned on, agent.kinds names it and the switch stays on", JSON.stringify(await kindsNamed()));
+  await b.click("#account-offer-copilot");
+  await b.until("!!document.querySelector('#account-list li[data-account=copilot] [data-offered=no]')", "the switch to turn off", 10000).catch(() => {});
+  ok(!(await kindsNamed()).includes("copilot") && await b.evaluate("!!document.querySelector('#account-list li[data-account=copilot] [data-offered=no]')") && !/is not offered/.test(await b.text("#toast")),
+    "turned off again, agent.kinds no longer names it, the switch stays off, and nothing is refused", await b.text("#toast"));
+  await post(`/api/projects/${w.project.id}/settings`, { key: "agent.kind", unset: true });
+
+  // What new work runs as cannot run a turn (a model server that does not answer): the Add form starts with "Use it
+  // for new work" on, and says why, in the words the account's row uses. A server has no sign-in, so "not signed in"
+  // is not the test of it.
+  const defaultBefore = (await get("/api/settings")).settings.find((x) => x.key === "agent.default")?.file_value ?? null;
+  await post("/api/accounts", { id: "dead-server", kind: "claude", label: "Dead server", base_url: "http://127.0.0.1:9", model: "m", offer: true, default: true });
+  await w.open("accounts");
+  await b.reload();
+  await b.wait("#account-list li[data-account=dead-server] [data-new-work=yes]", 20000);
+  await b.click("#account-add"); await b.wait("#account-form");
+  await b.wait("#account-default", 5000);
+  const useItOn = await b.evaluate("(() => { const s = document.querySelector('label[for=account-default] [role=switch]'); return s?.getAttribute('aria-checked') === 'true'; })()");
+  const useItWords = await b.text("label[for=account-default]");
+  ok(useItOn && /in place of Dead server, which cannot run a turn yet \((no connection|not answering)\)/.test(useItWords),
+    "with new work on an account that cannot run a turn, Add starts with Use it for new work on, and says why", `${useItOn} ${useItWords}`);
+  await b.key("Escape"); await noDialog();
+  await post("/api/settings", defaultBefore ? { key: "agent.default", value: defaultBefore } : { key: "agent.default", unset: true });
+  await post("/api/accounts/dead-server/remove");
+  await b.reload();
+  await b.wait("#account-list li[data-account=claude]", 20000);
 
   // A model the server does not list: said when the account is added, with the models the server offers, and on
   // its row. The account is kept as typed.
@@ -243,7 +294,9 @@ try {
   // The form itself names “Before you start” too: wait for the note that comes after saving, not for those words.
   await b.until("/asks you again/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the note that Before you start asks again").catch(() => {});
   ok(/asks you again/.test(await dialogText()), "saving a tool says that “Before you start” asks again", await dialogText());
-  await press("Cancel"); await noDialog();
+  const savedButtons = await b.evaluate("[...document.querySelectorAll('[data-slot=dialog-content] form button')].map((x) => x.innerText.trim()).filter(Boolean)");
+  ok(!savedButtons.includes("Cancel") && savedButtons.includes("Later") && savedButtons.includes("Read it now"), "the tool saved offers Read it now or Later, not Cancel", JSON.stringify(savedButtons));
+  await press("Later"); await noDialog();
   const tool = (await get("/api/mcp")).tools.find((t) => t.id === "docs");
   ok(tool?.command === "/bin/cat" && tool.args.join(" ") === "--root /srv/docs" && tool.env.DOCS_LANG === "en", "a tool added through the page is in GET /api/mcp", JSON.stringify(tool));
   await b.wait("#tool-list li[data-tool=docs]");
@@ -269,7 +322,7 @@ try {
   await b.type("#tool-form input[name=command]", "/bin/ls");
   await b.click("#tool-form-save");
   await b.until("/Before you start/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '') || !document.querySelector('[data-slot=dialog-content]')", "the tool to be saved");
-  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Cancel"); await noDialog(); }
+  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Later"); await noDialog(); }
   let padded = (await get("/api/mcp")).tools.find((t) => t.id === "padded");
   ok(padded?.command === "/bin/ls" && JSON.stringify(padded.args) === '["--prefix",""]' && padded.env.PAD === " two words ",
     "changing a tool's program on the page keeps its arguments and variables as they were", JSON.stringify(padded));
@@ -277,7 +330,7 @@ try {
   await b.type("#tool-form textarea[name=args]", "--a\n\n --b");
   await b.click("#tool-form-save");
   await b.until("/Before you start/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '') || !document.querySelector('[data-slot=dialog-content]')", "the tool to be saved");
-  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Cancel"); await noDialog(); }
+  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Later"); await noDialog(); }
   padded = (await get("/api/mcp")).tools.find((t) => t.id === "padded");
   ok(JSON.stringify(padded?.args) === '["--a",""," --b"]' && padded.command === "/bin/ls", "arguments typed on the page are kept as written", JSON.stringify(padded));
   await post("/api/mcp/padded/remove");

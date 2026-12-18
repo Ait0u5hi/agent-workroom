@@ -783,16 +783,7 @@ impl Engine {
 
     /// Has the task ended: merged, discarded, or in a final step of its workflow?
     fn ended(&self, task: &Value) -> bool {
-        if TaskState::is_closed(task) {
-            return true;
-        }
-        self.version(task["workflow_sha"].as_str().unwrap_or(""))
-            .ok()
-            .and_then(|p| {
-                workflows::step_of(&p, task["step"].as_str().unwrap_or(""))
-                    .map(|s| s["final"] == json!(true))
-            })
-            .unwrap_or(false)
+        self.db(|c| Ok(ended_in(c, task))).unwrap_or(false)
     }
 
     /// The other items a task's agent may message, as `messages.reach` says: open ones only, each with its title,
@@ -996,20 +987,11 @@ impl Engine {
         // Whether the recipient waits in a call for this answer, asked before the answer is kept: once it is, the
         // call can take it, and stop waiting, at once.
         let for_a_call = reply_to != 0 && lock(&self.awaiting).awaits(to, reply_to);
-        let id = self.db(|c| {
-            let id = db::insert(
-                c,
-                "INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, reply_to, \
-                 chain, hop, state, why, created_ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-                params![caller.task_id, caller.turn_id, caller.actor, caller.name, to, text, needs_reply as i64,
-                    reply_to, chain, hop, state, held_why.clone().unwrap_or_default(), now()],
-            )?;
-            // A message that starts a chain is its first link.
-            if chain == 0 {
-                db::exec(c, "UPDATE messages SET chain = ?1 WHERE id = ?1", params![id])?;
-            }
-            Ok(id)
-        })?;
+        let row = json!({"from_task": caller.task_id, "from_turn": caller.turn_id, "from_actor": caller.actor,
+            "from_name": caller.name, "to_task": to, "text": text, "needs_reply": needs_reply as i64,
+            "reply_to": reply_to, "chain": chain, "hop": hop, "state": state,
+            "why": held_why.clone().unwrap_or_default()});
+        let (id, ended_since) = self.db(|c| write_message(c, &row))?;
         let chain = if chain == 0 { id } else { chain };
         self.rec(
             &caller.actor,
@@ -1034,6 +1016,22 @@ impl Engine {
         let mut in_event = shown;
         in_event["dir"] = json!("in");
         self.emit(to, 0, "message", in_event);
+        // The recipient ended after it was found among the peers, before the message was written: its messages were
+        // closed as it ended, before this one was there. It is closed now, as they were, so that it does not wait for
+        // good and the sender hears it.
+        if ended_since {
+            self.messages_to_ended(to);
+            let state = self
+                .row("messages", id)
+                .map(|m| m["state"].clone())
+                .unwrap_or(json!(state));
+            return Ok((
+                json!({"id": id, "state": state,
+                    "said": format!("item {to} ended before it was given your message")})
+                .to_string(),
+                None,
+            ));
+        }
         if let Some(why) = held_why {
             let to_title = self
                 .row("tasks", to)
@@ -1284,13 +1282,7 @@ impl Engine {
             Ok(_) => Ok(()),
             Err(e) => {
                 for id in &taken {
-                    let _ = self.db(|c| {
-                        db::exec(
-                            c,
-                            "UPDATE messages SET state = 'waiting', delivered_ts = 0 WHERE id = ?1",
-                            params![id],
-                        )
-                    });
+                    let _ = self.db(|c| untaken_back(c, *id));
                 }
                 Err(format!(
                     "item {task_id}'s agent could not be started: {}",
@@ -1743,9 +1735,167 @@ impl Engine {
     }
 }
 
+/// A message a wake took for a turn that did not start waits again, unless it has gone on meanwhile: the start put it
+/// back itself ([`Engine::messages_back`]) and another turn took it, or another took it as it was put back. Only one
+/// that is still the wake's (taken, and given to no turn) is put back; otherwise it would wait again while a turn has
+/// it, and be given twice.
+fn untaken_back(c: &Connection, id: i64) -> Result<usize, String> {
+    db::exec(
+        c,
+        "UPDATE messages SET state = 'waiting', delivered_ts = 0 WHERE id = ?1 AND state = 'delivered' AND delivered_turn = 0",
+        params![id],
+    )
+}
+
+/// Has the task ended (merged, discarded, or in a final step of its workflow), as the database says now.
+fn ended_in(c: &Connection, task: &Value) -> bool {
+    if TaskState::is_closed(task) {
+        return true;
+    }
+    db::one(
+        c,
+        "SELECT parsed FROM workflow_versions WHERE sha = ?1",
+        params![task["workflow_sha"].as_str().unwrap_or("")],
+    )
+    .ok()
+    .flatten()
+    .and_then(|r| serde_json::from_str::<Value>(r["parsed"].as_str().unwrap_or("")).ok())
+    .and_then(|p| {
+        workflows::step_of(&p, task["step"].as_str().unwrap_or(""))
+            .map(|s| s["final"] == json!(true))
+    })
+    .unwrap_or(false)
+}
+
+/// Write a message the sender may send, and say whether its recipient has ended by now. The look is made after the
+/// write, in the same hold of the database: an item that ends from here on finds the message among those it closes,
+/// and one that ended before was looked at too early to see it, which the caller is told.
+fn write_message(c: &Connection, m: &Value) -> Result<(i64, bool), String> {
+    let s = |k: &str| m[k].as_str().unwrap_or("").to_string();
+    let i = |k: &str| m[k].as_i64().unwrap_or(0);
+    let id = db::insert(
+        c,
+        "INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, reply_to, \
+         chain, hop, state, why, created_ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
+        params![i("from_task"), i("from_turn"), s("from_actor"), s("from_name"), i("to_task"), s("text"),
+            i("needs_reply"), i("reply_to"), i("chain"), i("hop"), s("state"), s("why"), now()],
+    )?;
+    // A message that starts a chain is its first link.
+    if i("chain") == 0 {
+        db::exec(
+            c,
+            "UPDATE messages SET chain = ?1 WHERE id = ?1",
+            params![id],
+        )?;
+    }
+    let ended = db::one(
+        c,
+        "SELECT * FROM tasks WHERE id = ?1",
+        params![i("to_task")],
+    )?
+    .is_some_and(|t| ended_in(c, &t));
+    Ok((id, ended))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A database with three items: 1 at work, 2 open in its workflow's first step, 3 open on the same workflow.
+    fn three_items() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(crate::db::SCHEMA).unwrap();
+        crate::db::migrate(&c).unwrap();
+        let parsed = json!({"steps": [{"id": "doing"}, {"id": "done", "final": true}]}).to_string();
+        c.execute(
+            "INSERT INTO workflow_versions (sha, workflow, text, parsed, created_ts) VALUES ('w1', 'mine', '', ?1, 1)",
+            params![parsed],
+        )
+        .unwrap();
+        for id in 1..=3 {
+            c.execute(
+                "INSERT INTO tasks (id, project_id, title, prompt, state, workflow, workflow_sha, step, created_ts) \
+                 VALUES (?1, 1, 'T', 'p', 'idle', 'mine', 'w1', 'doing', 1)",
+                params![id],
+            )
+            .unwrap();
+        }
+        c
+    }
+
+    fn message_to(to: i64) -> Value {
+        json!({"from_task": 1, "from_turn": 1, "from_actor": "agent:qa", "from_name": "QA", "to_task": to,
+            "text": "Done?", "needs_reply": 1, "reply_to": 0, "chain": 0, "hop": 0, "state": "waiting", "why": ""})
+    }
+
+    /// The recipient was among the sender's peers, then ended (its waiting messages were closed then, none yet) before
+    /// the message was written: the write says so, so the message is closed too and does not wait for good.
+    #[test]
+    fn a_message_written_after_its_recipient_ended_is_known_to_be_too_late() {
+        let c = three_items();
+        let (id, ended) = write_message(&c, &message_to(2)).unwrap();
+        assert!(!ended, "an open item takes it");
+        let chain: i64 = c
+            .query_row(
+                "SELECT chain FROM messages WHERE id = ?1",
+                params![id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(chain, id, "a message that starts a chain is its first link");
+        // Merged, and moved into its final step, between the look at the peers and the write.
+        c.execute_batch(
+            "UPDATE tasks SET state = 'merged' WHERE id = 2; UPDATE tasks SET step = 'done' WHERE id = 3;",
+        )
+        .unwrap();
+        assert!(write_message(&c, &message_to(2)).unwrap().1);
+        assert!(write_message(&c, &message_to(3)).unwrap().1);
+        // An item that is not there any more is not said to have ended: the giving says it is gone.
+        assert!(!write_message(&c, &message_to(9)).unwrap().1);
+    }
+
+    /// A wake whose turn did not start puts back only what is still its own: not what the start put back itself
+    /// and another turn took meanwhile.
+    #[test]
+    fn a_failed_wake_puts_back_only_what_no_turn_took() {
+        let c = three_items();
+        let mut ids = Vec::new();
+        for text in ["one", "two", "three"] {
+            let mut m = message_to(2);
+            m["text"] = json!(text);
+            ids.push(write_message(&c, &m).unwrap().0);
+        }
+        // 1: taken by the wake, given to no turn. 2: the start put it back, and it waits. 3: put back by the start,
+        // then taken by another turn (7).
+        c.execute(
+            "UPDATE messages SET state = 'delivered', delivered_ts = 5 WHERE id = ?1",
+            params![ids[0]],
+        )
+        .unwrap();
+        c.execute(
+            "UPDATE messages SET state = 'delivered', delivered_turn = 7, delivered_ts = 6 WHERE id = ?1",
+            params![ids[2]],
+        )
+        .unwrap();
+        for id in &ids {
+            untaken_back(&c, *id).unwrap();
+        }
+        let state = |id: i64| -> (String, i64) {
+            c.query_row(
+                "SELECT state, delivered_turn FROM messages WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(state(ids[0]), ("waiting".into(), 0));
+        assert_eq!(state(ids[1]), ("waiting".into(), 0));
+        assert_eq!(
+            state(ids[2]),
+            ("delivered".into(), 7),
+            "the other turn keeps it"
+        );
+    }
 
     #[test]
     fn a_held_message_is_explained_to_the_person_in_their_words_and_to_the_agent_in_its_own() {

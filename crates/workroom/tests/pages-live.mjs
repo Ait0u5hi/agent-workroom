@@ -44,6 +44,30 @@ try {
   ok((await get(`/api/tasks/${t}`)).task.state === "working", "while the turn still runs, before anything else would read the task again");
   await post(`/api/tasks/${t}/stop`).catch(() => {});
   await waitFor(async () => (await get(`/api/tasks/${t}`)).task.state !== "working", "the turn to stop");
+
+  // A turn cut by a Stop after it wrote a file: the item is not "ready for you". Its head, its note and the Overview's
+  // Needs you card say it was stopped and that a follow-up goes on, not the last thing it did; Finish is still there,
+  // but not as the main button, and says the last turn did not finish.
+  const cutId = (await post("/api/tasks", { project_id: pid, title: "Cut short", prompt: "writenow half.txt half\nsleep 120" })).id;
+  await post(`/api/tasks/${cutId}/start`);
+  await waitFor(async () => (await get(`/api/tasks/${cutId}`)).events.some((e) => e.kind === "tool_result"), "the file to be written");
+  await post(`/api/tasks/${cutId}/stop`);
+  await waitFor(async () => { const v = await get(`/api/tasks/${cutId}`); return v.task.state === "idle" && v.turns.at(-1)?.state === "stopped"; }, "the stop");
+  await b.evaluate(`location.hash = "task-${cutId}"`);
+  await b.until(`document.querySelector('#t-key')?.dataset.id === '${cutId}' && /stopped/.test(document.querySelector('#t-state')?.textContent ?? '') && !document.querySelector('#act-merge')?.hidden`, "the stopped task's page", 20000).catch(() => {});
+  const head = await b.evaluate(`[document.querySelector('#t-state')?.textContent, document.querySelector('#t-note')?.textContent].join(' | ')`);
+  ok(/^stopped \| Stopped by you: send a follow-up to go on\.$/.test(head), "a stopped turn's item says it was stopped and that a follow-up goes on, not that it is ready", head);
+  const merge = await b.evaluate(`(() => { const m = document.querySelector('#act-merge'); return { shown: !!m && !m.hidden, primary: !!m?.classList.contains('primary'), title: m?.title ?? '' }; })()`);
+  ok(merge.shown && !merge.primary && /last turn did not finish/.test(merge.title), "Finish is offered, not as the main button, and says the last turn did not finish", JSON.stringify(merge));
+  await b.click("[data-tab=changes]");
+  await b.until(`!!document.querySelector('#fin-merge') && !document.querySelector('#fin-merge').hidden`, "Review & finish", 20000).catch(() => {});
+  const fin = await b.evaluate(`[document.querySelector('#fin-cut')?.innerText ?? '', document.querySelector('#fin-merge')?.classList.contains('primary')].join(' | ')`);
+  ok(/^The last turn did not finish: .* \| false$/.test(fin), "Review & finish says the last turn did not finish, and Finish is not its main button", fin);
+  await b.evaluate(`location.hash = "overview"`);
+  await b.until(`!!document.querySelector('.need[data-task="${cutId}"]')`, "the Needs you card", 20000).catch(() => {});
+  const card = await b.evaluate(`document.querySelector('.need[data-task="${cutId}"]')?.textContent ?? ''`);
+  ok(/stopped/.test(card) && /Stopped by you: send a follow-up to go on/.test(card) && !/your turn/.test(card) && !/half\.txt/.test(card),
+    "the Needs you card says the turn was stopped, not the last thing it did", card);
 } catch (e) {
   ok(false, "the walk ended early", e.stack);
 } finally {

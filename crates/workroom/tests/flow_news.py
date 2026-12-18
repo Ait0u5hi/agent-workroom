@@ -62,3 +62,21 @@ def news(base, others):
           "an install from before the list hears of every entry once", str(told[:1]))
     restart()
     check(len(news_notices()) == 3, "and is not told again at the next start")
+
+    # An install from before the list that made no item yet, but was set up (a project, an organization of its own):
+    # it is not a new install, and hears of every entry once too.
+    for name, what, setup in (("project", "a project", lambda u: u.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-news-used"))})),
+                              ("organization", "an organization", lambda u: u.ok("POST", "/api/orgs", {"name": "Newsroom"}))):
+        uhome = base / f"h-news-{name}"
+        u = Workroom(uhome, extra_env={"WORKROOM_CONFIG": str(base / f"news-{name}" / "settings.toml")})
+        u.start(); others.append(u)
+        setup(u)
+        check(u.ok("GET", "/api/state")["tasks"] == [], f"the install with {what} has made no item")
+        u.kill(signal.SIGTERM)
+        con = sqlite3.connect(uhome / "workroom.db")
+        con.execute("DELETE FROM news_told")
+        con.commit(); con.close()
+        u.start()
+        told = [n for n in u.ok("GET", "/api/notices")["notices"] if n["kind"] == "news"]
+        check(len(told) == 1 and told[0]["title"] == f"What's new: {len(NEWS)} changes since you last looked",
+              f"an install from before the list with {what} and no item hears of every entry once", str(told[:1]))

@@ -3,7 +3,7 @@
 // web-app/node_modules, where the JavaScript is written), not other files of the page.
 //   node web-lib.mjs                       (after `npm ci` in crates/workroom/web-app)
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -12,9 +12,16 @@ const app = fileURLToPath(new URL("../web-app/", import.meta.url));
 const ts = createRequire(join(app, "package.json"))("typescript");
 mkdirSync(join(app, "node_modules/.cache"), { recursive: true });
 const out = mkdtempSync(join(app, "node_modules/.cache/web-lib-"));
-async function load(name) {
+// `stubs`: for a file that imports other files of the page, what each of them is here instead ({ "./appState":
+// "export const getAppState = () => null;" }): the file is judged alone.
+async function load(name, stubs = {}) {
   const source = readFileSync(join(app, "src/lib", `${name}.ts`), "utf8");
-  const js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  let js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
+  for (const [from, text] of Object.entries(stubs)) {
+    const stub = `${name}-stub-${from.replace(/\W/g, "")}.mjs`;
+    writeFileSync(join(out, stub), text);
+    js = js.replaceAll(`from "${from}"`, `from "./${stub}"`);
+  }
   const file = join(out, `${name}.mjs`);
   writeFileSync(file, js);
   return import(pathToFileURL(file).href);
@@ -61,6 +68,31 @@ try {
     assert.equal(wf.workflowId("Default", []), "default-2");
     assert.ok(wf.freeWord(["x".repeat(40)], "x".repeat(40)).length <= wf.MAX_WORD);
   });
+  check("the example's check field starts from a project's check command only when it is one line, tabs and all", () => {
+    assert.equal(wf.checkPrefill("  make test \n"), "make test");
+    assert.equal(wf.checkPrefill("make\ttest"), "make\ttest");
+    assert.equal(wf.checkPrefill("npm ci\nnpm test"), "");
+    assert.equal(wf.checkPrefill("a\r\nb"), "");
+    assert.equal(wf.checkPrefill(undefined), "");
+  });
+  check("a copy comments out the whole schedules block: indented, a list at column 0, or a flow list over lines", () => {
+    const head = "schema: 1\nid: a\nname: A\nstart: todo\n\n";
+    const steps = "steps:\n  - id: todo\n    name: To do\n    category: backlog\n";
+    for (const block of [
+      "schedules:\n  - id: morning\n    cron: \"0 9 * * *\"\n",
+      "schedules:\n- id: morning\n  cron: \"0 9 * * *\"\n\n- id: evening   # late\n  cron: \"0 18 * * *\"\n",
+      "schedules: [\n  {id: morning, cron: \"0 9 * * *\"},\n  {id: \"a]b\", cron: \"0 18 * * *\"}  # ] in a comment\n]\n",
+      "schedules: [{id: morning, cron: \"0 9 * * *\"}]\n",
+    ]) {
+      const out = wf.copyText(head + block + "\n" + steps, "b", "B").split("\n");
+      const at = out.findIndex((l) => l.startsWith("# schedules:"));
+      const end = out.indexOf("steps:");
+      assert.ok(at > 0 && end > at, out.join("\n"));
+      for (const l of out.slice(at, end)) assert.ok(l === "" || l.startsWith("# "), `${JSON.stringify(l)} in\n${out.join("\n")}`);
+      assert.equal(out.slice(end).join("\n"), steps, out.join("\n"));
+      assert.ok(out.includes("id: b") && out.includes("name: B"), out.join("\n"));
+    }
+  });
   const time = await load("time");
   const now = 1_800_000_000;
   check("a short age is said in the fewest letters, and a missing time says nothing", () => {
@@ -75,6 +107,32 @@ try {
     assert.equal(time.rel(now - 300, now), "5 min ago");
     assert.equal(time.rel(now + 3 * 3600 + 20 * 60, now), "in 3 h 20 min");
     assert.equal(time.rel(now - 3 * 86400, now), "3 days ago");
+  });
+  const words = await load("words", { "./appState": "export const getAppState = () => null;", "./time": "export const restEnds = () => '';" });
+  check("an item merged or discarded by hand after its workflow flagged it, or asked, no longer waits on the person", () => {
+    const flagged = JSON.stringify({ waiting: "flagged", why: "the step's agent did not start" });
+    assert.equal(words.stageOf({ state: "idle", flow: flagged }), "yours", "open and flagged, it waits on the person");
+    assert.equal(words.stageOf({ state: "new", flow: JSON.stringify({ waiting: "asked" }) }), "yours", "asked before its first turn too");
+    assert.equal(words.stageOf({ state: "merged", flow: flagged }), "finished");
+    assert.equal(words.stageOf({ state: "discarded", flow: JSON.stringify({ waiting: "asked" }) }), "other");
+  });
+  // The theme's role classes the page's source uses are built into ui.css: a class with no rule draws nothing (a
+  // status pill with no fill) and nothing else says so.
+  check("every class of a theme role the page uses (bg-wb-s-green-bg and the like) has a rule in the built ui.css", () => {
+    const css = readFileSync(fileURLToPath(new URL("../web/ui.css", import.meta.url)), "utf8");
+    const used = new Set();
+    const walk = (dir) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const f = join(dir, e.name);
+        if (e.isDirectory()) walk(f);
+        else if (/\.(tsx|ts)$/.test(e.name)) for (const m of readFileSync(f, "utf8").matchAll(/(?<![\w-])(?:[a-z-]+:)*(?:bg|text|border|ring|fill|stroke|outline)-wb-[a-z-]+(?:\/\d+)?(?![\w-])/g)) used.add(m[0]);
+      }
+    };
+    walk(join(app, "src"));
+    const esc = (c) => c.replace(/[:/]/g, (x) => `\\${x}`);
+    const missing = [...used].filter((c) => !css.includes(`.${esc(c)}`));
+    assert.ok(used.size > 10, `only ${used.size} found`);
+    assert.deepEqual(missing, []);
   });
 } finally {
   rmSync(out, { recursive: true, force: true });
