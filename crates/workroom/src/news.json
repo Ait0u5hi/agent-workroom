@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-links",
+    "date": "2026-12-18",
+    "title": "Link tasks across projects",
+    "body": "A task's Details have Links: say that it waits on another task, in any project, or blocks, uses or relates to one. The Overview lists what waits on other tasks, and a blocked task is told when what it waits on ends. Workflows can move it on by themselves with the new trigger unblocked.",
+    "open": "overview",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-after-finish-again",
     "date": "2026-12-18",
     "title": "Run After Finish again",

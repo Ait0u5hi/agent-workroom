@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Links between tasks in any projects: one blocks another, uses it, or relates to it (docs/links.md). A task's
+  Details list its links and make new ones; the Overview lists what waits on other tasks and the board marks it. A
+  blocked task is told as each blocker ends, and workflows get the trigger `unblocked`, which runs once every task
+  that blocks an item has ended. A loop of tasks that would wait on each other is refused. API: `GET|POST
+  /api/tasks/N/links`, `POST /api/links/ID/remove`, `links` in `/api/state`; record `link.add`, `link.remove`.
+  A task's Details also say the goal it is in.
+
 - A command for after Finish that did not end well has Run it again in the task's conversation: once the cause is
   fixed, the project's command runs again on the merge of the task's last Finish, without finishing anything again.
   Agents are now told that git reads the task's history read-only there (and not to commit, branch or push), and what

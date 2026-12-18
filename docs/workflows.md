@@ -237,7 +237,8 @@ A step's keys:
 | `outcomes` | | words, each with the step it leads to |
 
 What sets actions off (`on`): `enter` (an item comes into the step), `turn_end` (its agent's turn ended), `comment`
-(a person wrote to it) and `children_done` (the items it made are all finished).
+(a person wrote to it), `children_done` (the items it made are all finished) and `unblocked` (every task that
+blocks it, in any project, has ended; [links.md](links.md)).
 
 The actions, each list carried out in the order written:
 
@@ -283,6 +284,7 @@ through it by hand. The built-in `simple` has no `on` anywhere, so a task on it 
 | `turn_end` | a turn of the item's agent ended in this step, whoever started the turn. A turn that failed or that you stopped sets nothing off: the item waits for you, with the reason |
 | `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the step's agent as a follow-up ([Who gets your message](#who-gets-your-message)). A message written while a turn runs waits and goes when the turn ends, by the same rule, or when the workflow's actions that follow the turn have ended. It does not go by itself into an item that then waits for you (a `wait_for_person`, or a stop): it stays in the line, shown, until you send it. A message you send to an item that waits for you, in a step with no `comment` list, is your answer: the item waits for you no more, and what you queue during that turn goes when it ends |
 | `children_done` | the items this one made have all ended: each is in a final step, or was merged or discarded. While a turn of the item's agent runs, the list waits, and runs when that turn has ended. While the item waits for you (its workflow stopped, a step asked you, or it waits to be let in), the list waits too, and runs once you go on: a move, an outcome or a message of yours. An item that comes into the step after its items have all ended runs the list then |
+| `unblocked` | every task linked as blocking this one ([links.md](links.md)), in any project, has ended: each is in a final step of its own workflow, or was merged or discarded. It waits as `children_done` does (for a turn, for you), and runs once for each set of blockers: a blocker linked later that has not ended makes the item wait again, and its end runs the list again. An item that comes into the step after its blockers have all ended runs the list then |
 
 The actions of a list run in the order written, one list at a time for an item. While a list runs, the item is
 not moved, merged or discarded by hand (the answer is 409); stopping the item stops what runs.
@@ -460,7 +462,7 @@ the commit, the base branch, and how many commits and files it brings.
 **After a restart nothing runs again.** What a workflow is doing on an item is written to the item before it
 starts. A Workroom that starts and finds an item mid-turn or mid-command leaves it in its step, waiting for you,
 and says so. What never ran is not held back: an item whose items all ended while Workroom was stopped, or just
-before it stopped, gets its `children_done` at the start.
+before it stopped, gets its `children_done` at the start, and an item whose blockers all ended meanwhile its `unblocked`.
 
 **In the record** (every action it can hold is listed in [record.md](record.md)). Everything a workflow does is there under the actor `workflow:ORG/ID`, with the person or the
 event that set it off as `principal` (`person`, `turn:N`, `item:N`, `children`, and for an item that was not made

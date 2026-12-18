@@ -163,6 +163,8 @@ pub const ACTIONS: &[Action] = &[
     // Tasks.
     a("task.create", "new task: {title}"),
     a("task.goal", "put the task in the goal {goal}"),
+    a("link.add", "linked task {from} to task {to} ({kind})"),
+    a("link.remove", "took away the link of task {from} to task {to} ({kind})"),
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
     a("task.merge", "finished into {into}"),
