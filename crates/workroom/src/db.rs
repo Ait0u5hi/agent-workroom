@@ -229,6 +229,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
     for (table, column, kind) in [
         // where a waiting message stands among its task's: they go lowest first; 0 for one kept before there was
         ("queued", "pos", "INTEGER NOT NULL DEFAULT 0"),
+        // 1 for a waiting message that waits because its item's account rested after its usage limit: it goes once
+        // the limit has reset, however the item's last turn ended (`engine::rest`)
+        ("queued", "rest", "INTEGER NOT NULL DEFAULT 0"),
         // the project a check ran for
         ("checks", "project_id", "INTEGER NOT NULL DEFAULT 0"),
         // the item that made this one by a create_items action of its workflow; 0 for one a person made

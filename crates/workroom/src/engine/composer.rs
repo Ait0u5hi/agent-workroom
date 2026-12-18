@@ -713,7 +713,8 @@ impl Engine {
         let resting = task["state"] != TaskState::New
             && self.resting(&self.agent_id(task_id)).is_some()
             && self.fallback_to(task_id).is_none();
-        if resting || self.running_session(task_id)?.is_some() {
+        let running = self.running_session(task_id)?.is_some();
+        if resting || running {
             if waiting.len() >= MAX_QUEUED {
                 return Err(no(
                     409,
@@ -724,9 +725,11 @@ impl Engine {
             let id = self.db(|c| {
                 db::insert(
                     c,
-                    "INSERT INTO queued (task_id, text, extra, created_ts, pos) VALUES (?1, ?2, ?3, ?4, \
+                    "INSERT INTO queued (task_id, text, extra, created_ts, rest, pos) VALUES (?1, ?2, ?3, ?4, ?5, \
                      (SELECT COALESCE(MAX(pos), 0) + 1 FROM queued WHERE task_id = ?1))",
-                    params![task_id, text, stored, now()],
+                    // Waiting for the account's reset, not for a turn: it goes after the reset, whatever the item's
+                    // last turn came to, as the person was told.
+                    params![task_id, text, stored, now(), resting && !running],
                 )
             })?;
             self.rec(
@@ -944,7 +947,10 @@ impl Engine {
             .unwrap_or("done")
             .to_string();
         let now = next["now"].as_i64() == Some(1);
-        if !now && last_state != "done" {
+        // One that waited for the account's reset goes after it, also when the cut turn that was to go first was
+        // not started again, failed or was stopped: the person was told it goes by itself.
+        let after_rest = next["rest"].as_i64() == Some(1);
+        if !now && !after_rest && last_state != "done" {
             return;
         }
         if !now && !actions::Flow::of(&task).waiting_for_person().is_empty() {
@@ -1005,7 +1011,7 @@ pub(super) fn take_queued(c: &Connection, id: i64) -> Result<Option<Value>, Stri
 pub(super) fn queued_back(c: &Connection, row: &Value) -> Result<(), String> {
     db::exec(
         c,
-        "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        "INSERT INTO queued (id, task_id, text, extra, now, created_ts, pos, rest) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![
             row["id"].as_i64(),
             row["task_id"].as_i64(),
@@ -1013,7 +1019,8 @@ pub(super) fn queued_back(c: &Connection, row: &Value) -> Result<(), String> {
             row["extra"].as_str().unwrap_or(""),
             row["now"].as_i64().unwrap_or(0),
             row["created_ts"].as_i64().unwrap_or(0),
-            row["pos"].as_i64().unwrap_or(0)
+            row["pos"].as_i64().unwrap_or(0),
+            row["rest"].as_i64().unwrap_or(0)
         ],
     )
     .map(|_| ())

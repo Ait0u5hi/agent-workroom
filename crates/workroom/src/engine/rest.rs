@@ -159,6 +159,18 @@ impl Engine {
         })
     }
 
+    /// Whether an account's rest has ended less than `AFTER_RESET_SECS` ago.
+    fn just_reset(&self, account: &str, now: i64) -> bool {
+        self.db(|c| {
+            db::rows(
+                c,
+                "SELECT 1 FROM account_rest WHERE account = ?1 AND until <= ?2 AND until + ?3 > ?2",
+                params![account, now, AFTER_RESET_SECS],
+            )
+        })
+        .is_ok_and(|r| !r.is_empty())
+    }
+
     /// Where an item whose account rests goes on, by `agent.fallback`: the next account of the list after its own
     /// (going round) that does not rest and that the settings offer for the item's project. None when its account
     /// does not rest, is not in the list, or no other account can take it.
@@ -381,11 +393,12 @@ impl Engine {
     /// one whose start is refused otherwise (a budget, the consent) is tried again later, a few times. The row goes
     /// when the turn has begun (`begin_turn_with`).
     pub(super) fn resume_tick(self: &Arc<Self>, now: i64) {
+        // A rest is kept for the margin after its reset too, so that what waited for it goes only then.
         let _ = self.db(|c| {
             db::exec(
                 c,
-                "DELETE FROM account_rest WHERE until <= ?1",
-                params![now],
+                "DELETE FROM account_rest WHERE until + ?2 <= ?1",
+                params![now, AFTER_RESET_SECS],
             )
         });
         let Ok(due) = self.db(|c| {
@@ -503,12 +516,17 @@ impl Engine {
                 }
             }
         }
-        // Messages that waited for a reset: each item's first goes now, as after a turn.
+        // Messages that waited for a reset: each item's first goes now, as after a turn, once the margin after the
+        // reset has passed, as the cut turn does (an account whose rest has ended is free again for anything else).
         let waiting = self
             .db(|c| db::rows(c, "SELECT DISTINCT task_id FROM queued", params![]))
             .unwrap_or_default();
         for w in waiting {
-            self.send_queued(w["task_id"].as_i64().unwrap_or(0));
+            let task_id = w["task_id"].as_i64().unwrap_or(0);
+            if self.just_reset(&self.agent_id(task_id), now) {
+                continue;
+            }
+            self.send_queued(task_id);
         }
     }
 }

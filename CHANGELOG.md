@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A message written while an item's account rests after its usage limit goes by itself after the reset as promised,
+  also when the item's last turn failed or was stopped, and 15 seconds after the reset, as the cut turn does, rather
+  than at the first look after it.
 - An item that `agent.fallback` would move to an account that then refuses the turn (its budget is used up) is no
   longer moved halfway: the record, its account and its conversation stay as they were, and the cut turn starts again
   at its own account's reset. An item moved to another kind of agent leaves the first program's model and thinking

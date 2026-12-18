@@ -89,24 +89,32 @@ def two_cut(base, others):
 
 def cut_twice(base, others):
     """An account whose limit never lets the turn through: the cut turn starts again once, and not again, with the
-    request as it first was. Returns what checks it at the end."""
+    request as it first was. A message written while the account rests after that goes by itself after the reset,
+    though the item's last turn failed, and not before the margin after the reset. Returns what checks it at the end."""
     h = Workroom(base / "h-limit3").start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-limit3"))})["id"]
-    t = h.new_task(project, "limitalways 3\nsay never", title="Always limited", start=True)
+    t = h.new_task(project, "limitalways 20\nsay never", title="Always limited", start=True)
 
     def finish():
         try:
             v = h.wait(t, lambda v: len(v["turns"]) == 2 and idle(v), secs=90)
-            # Long enough for a second start again at the reset (3 s and 15 after it) to have come, had it been made.
-            time.sleep(25)
+            q = h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "say after the reset"})
+            # Long enough for a second start again of the cut turn to have been made, had it been: none is planned.
+            time.sleep(2)
             v = h.task(t)
             notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note"]
             check([x["state"] for x in v["turns"]] == ["failed", "failed"] and v["task"]["resumes_at"] is None
                   and any("does not start this turn a third time" in n for n in notes),
                   "a turn that was started again after a limit and is cut again is not started again a second time",
                   str([x["state"] for x in v["turns"]]) + str(notes[-2:]))
-            check(v["turns"][1]["prompt"].count("The request was:") == 1 and v["turns"][1]["prompt"].endswith("limitalways 3\nsay never"),
+            check(v["turns"][1]["prompt"].count("The request was:") == 1 and v["turns"][1]["prompt"].endswith("limitalways 20\nsay never"),
                   "the start again asks the request as it first was, not wrapped twice", v["turns"][1]["prompt"][:400])
+            check(q.get("queued_now") and len(v["turns"]) == 2, "a message written while the account rests waits", str(q.get("queued")))
+            v = h.wait(t, lambda v: len(v["turns"]) == 3 and idle(v), secs=60)
+            rest = record_of(h, t, "account.rest")[-1]
+            check(v["turns"][2]["state"] == "done" and "after the reset" in says(v)[-1] and v["turns"][2]["started_ts"] >= rest["until"] + 15,
+                  "the message that waited for the reset goes by itself after it, 15 seconds on, though the item's last turn failed",
+                  str([(x["state"], x["started_ts"]) for x in v["turns"]]) + str(rest["until"]))
             h.kill(signal.SIGTERM)
         except Exception as e:
             check(False, "the checks of a turn cut twice could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
