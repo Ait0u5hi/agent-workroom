@@ -13,7 +13,7 @@ pub(super) const MAX_ATTACHMENTS: usize = 6;
 /// An image as the page sends it, base64: the page scales a picture down before it sends it.
 const MAX_IMAGE_B64: usize = 1_400_000;
 /// A text file attached to a message.
-const MAX_TEXT_FILE: usize = 200 * 1024;
+pub(super) const MAX_TEXT_FILE: usize = 200 * 1024;
 const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 /// How many files of the work copy one search gives, and how many are looked through.
 const FILES_SHOWN: usize = 50;
@@ -688,6 +688,9 @@ impl Engine {
     /// Workroom this is also how a session is resumed.
     pub fn prompt_or_queue(self: &Arc<Self>, task_id: i64, body: &Value) -> R<Value> {
         let text = body["text"].as_str().unwrap_or("").trim().to_string();
+        // A past task the person picked goes as its summary, which the server builds (`referred.rs`).
+        let (body, referred) = self.with_referred(task_id, body)?;
+        let body = &body;
         let extra = attachments_of(body)?;
         if text.is_empty() && extra.images.is_empty() && extra.files.is_empty() {
             return Err(no(400, "a follow-up needs text"));
@@ -739,6 +742,7 @@ impl Engine {
                 "queue",
                 json!({"queued": self.queued(task_id)?}),
             );
+            self.note_referred(task_id, &referred);
             // The turn may have ended while this was stored.
             self.send_queued(task_id);
             let mut view = self.task_view(task_id)?;
@@ -748,6 +752,7 @@ impl Engine {
         // Where the step the task is in says what a person's message sets off (`on: comment`), that is what
         // happens with it, and only that.
         if self.flow_comment(task_id, &text, &extra)? {
+            self.note_referred(task_id, &referred);
             return self.task_view(task_id);
         }
         self.not_while_flowing(task_id)?;
@@ -756,6 +761,7 @@ impl Engine {
         }
         let s = self.author_session(task_id)?;
         self.begin_turn_with(s["id"].as_i64().unwrap_or(0), &text, "person", extra)?;
+        self.note_referred(task_id, &referred);
         self.task_view(task_id)
     }
 

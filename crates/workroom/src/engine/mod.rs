@@ -58,6 +58,7 @@ mod orgs;
 mod probe;
 mod prompts;
 mod recover;
+mod referred;
 mod rest;
 mod restart;
 mod rooms;
@@ -1642,6 +1643,11 @@ impl Engine {
     }
 
     pub fn diff(&self, task_id: i64) -> R<Value> {
+        self.diff_cut(task_id, MAX_PATCH)
+    }
+
+    /// The task's change as `diff` gives it, with its patch cut at `max_patch` bytes: 0 for the list of files alone.
+    pub(super) fn diff_cut(&self, task_id: i64, max_patch: usize) -> R<Value> {
         let task = self.row("tasks", task_id)?;
         let (worktree, base) = (
             task["worktree"].as_str().unwrap_or(""),
@@ -1657,7 +1663,7 @@ impl Engine {
         // merges onto where it is then, not onto `base`.
         let mut base_tip = String::new();
         let (d, head, dir) = if wt.is_dir() {
-            let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
+            let d = worktree::diff(wt, base, max_patch).map_err(|e| no(500, e))?;
             if !TaskState::is_closed(&task) {
                 let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
                 base_tip = worktree::head_of(
@@ -1683,7 +1689,7 @@ impl Engine {
                     json!({"base": base, "head": head, "branch": task["branch"], "stat": "", "files": [], "patch": "", "cut": false}),
                 );
             }
-            let d = worktree::diff_to(repo, base, &head, MAX_PATCH).map_err(|e| no(500, e))?;
+            let d = worktree::diff_to(repo, base, &head, max_patch).map_err(|e| no(500, e))?;
             (d, head, repo.to_path_buf())
         };
         // How many commits the branch has since it left the base: what Finish would bring, as its confirmation says.
