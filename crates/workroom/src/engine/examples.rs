@@ -90,7 +90,9 @@ const MAX_CHECK: usize = 2000;
 /// back to the builder, who is then shown what the command printed. So the reviewer, which runs nothing itself, is
 /// given that output (its step shows `command_output`). The command is one line for `sh -c`, as a project's check
 /// command is. Refused with a 400 when it is not one line; the example's text is this program's own, so a text
-/// these lines are not found in is a mistake here, not the person's.
+/// these lines are not found in is a mistake here, not the person's. The step may be entered as often as the build
+/// (`max_visits`), and then the item comes to the person, as from the build: without an `on_cap` a build that came
+/// back a fourth time (a person moved it back by hand) would have nowhere to go.
 fn with_check(text: &str, command: &str) -> R<String> {
     if command.len() > MAX_CHECK || command.chars().any(char::is_control) {
         return Err(no(
@@ -100,7 +102,7 @@ fn with_check(text: &str, command: &str) -> R<String> {
     }
     let step = format!(
         "  - id: check\n    name: Checking\n    category: active\n    manual: false                  \
-         # only a finished build leads here\n    on:\n      enter:\n        - run_command: {{ run: [\"sh\", \"-c\", {}], \
+         # only a finished build leads here\n    max_visits: 3\n    on_cap: needs-me\n    on:\n      enter:\n        - run_command: {{ run: [\"sh\", \"-c\", {}], \
          timeout: 600 }}\n        - use_outcome\n    outcomes:\n      ok:     review\n      failed: build                \
          # back to the builder, who is shown the output; build's max_visits bounds the loop\n\n",
         quoted(command)
@@ -471,6 +473,43 @@ mod tests {
             .iter()
             .map(|w| w.as_str().unwrap().to_string())
             .collect()
+    }
+
+    /// Every step an item comes back to by the workflow's own moves (build, check, review: each an `active` step a
+    /// loop goes through) says where it goes once it has been there `max_visits` times; one that did not would leave
+    /// the item flagged where it stands.
+    #[test]
+    fn every_step_of_a_loop_in_the_example_with_a_check_names_its_on_cap() {
+        let e = &EXAMPLES[0];
+        for t in [
+            e.workflow.to_string(),
+            with_check(e.workflow, "make test").unwrap(),
+        ] {
+            let p = workflows::parse(e.id, &t).unwrap_or_else(|w| panic!("{w:?}\n{t}"));
+            let ids: Vec<&str> = p.workflow.steps.iter().map(|s| s.id.as_str()).collect();
+            let looping: Vec<_> = p
+                .workflow
+                .steps
+                .iter()
+                .filter(|s| s.category == "active")
+                .collect();
+            assert!(looping.len() >= 2, "{ids:?}");
+            for s in looping {
+                assert!(
+                    ids.contains(&s.on_cap.as_str()),
+                    "step {} names no on_cap a step has: {:?}",
+                    s.id,
+                    s.on_cap
+                );
+            }
+        }
+        let p = workflows::parse(e.id, &with_check(e.workflow, "make test").unwrap()).unwrap();
+        let check = p.workflow.steps.iter().find(|s| s.id == "check").unwrap();
+        let build = p.workflow.steps.iter().find(|s| s.id == "build").unwrap();
+        assert_eq!(
+            (check.max_visits, check.on_cap.as_str()),
+            (build.max_visits, "needs-me")
+        );
     }
 
     #[test]

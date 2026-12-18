@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Build and review with a check command: the Checking step takes an item at most three times, as the build does,
+  and then the item comes to you; before, a build moved back by hand after three rounds left the item flagged in
+  Building. The example in docs/workflows.md says so too.
 - A message to a finished item of your own workflow whose move back to its work step cannot be made still reopens
   it, once, and the item says why it stays in its step; before, it stayed finished and each message rebuilt its
   worktree again. The agent the message starts is no longer told the choice that took the item into its final step.

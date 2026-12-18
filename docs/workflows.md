@@ -101,6 +101,8 @@ steps:
     name: Checking
     category: active
     manual: false                  # nobody drags an item in here
+    max_visits: 3                  # as often as build: a build moved back by hand comes here once more
+    on_cap: needs-me
     on:
       enter:
         - run_command: { run: ["make", "test"], timeout: 600 }
@@ -166,7 +168,7 @@ What the example's review step is, and is not:
   it ("Command that tests the work"; `"check": "make test"` in `POST /api/orgs/ORG/workflow-examples/ID`): given
   one, the workflow it writes has a step `check` ("Checking") between `build` and `review` that runs it with
   `sh -c`, goes on to the review when it passes and back to the builder, who is then shown its output, when it
-  fails. Without one, put such a step in yourself, as in the workflow above. Review & finish shows the last
+  fails; like the build, it takes an item at most three times, and then the item comes to you. Without one, put such a step in yourself, as in the workflow above. Review & finish shows the last
   command a step ran on the item under "How it was tested", beside the project's own check.
 - **Its findings are its reply.** The builder's step says `show: [last_message]`, so when the reviewer ends with
   `changes` the builder is given what the reviewer wrote. No file in the work carries the findings, and none is
