@@ -168,7 +168,9 @@ are never offered and not taken when you type them: a program that runs the code
 such as `-c` or `-lc`, and one that only starts another (`sudo`, `env`, `nohup`, `timeout 10`, `time`, and the
 runners `uv run`, `npm exec`, `pnpm dlx`, `poetry run`) is looked through to the one it starts (`timeout 10 cargo
 test`, but not `sudo bash`). Such words that an earlier version took are taken out at the next start, each with an
-entry in the record and a note in the task it was given in. A rule that refuses a kind of request wins over "always
+entry in the record and a note in the task it was given in. A program allowed by its name alone (`make`, offered for
+`make` with nothing after it) does not cover an option before what it runs (`make -f other.mk`, `git -c ...`), and one
+that reads with some options and writes with others (`find`, `sort`, `sed`) covers only the uses that read. A rule that refuses a kind of request wins over "always
 allow" given in a task. One thing is not a rule
 and does not change: a question an agent puts to you is yours to answer. An agent
 cannot change your rules, since the settings file is outside its sandbox. A rule made stricter holds at once, from the

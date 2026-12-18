@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Security: "always allow" given for a program alone (`make`, `git`) no longer covers an option before what it
+  runs (`make -f other.mk`, `git -c alias.x=!sh`), and one given for `find`, `sort` or `sed` covers only the uses that
+  read (`find -exec` asks).
 - An ACP agent's command sent as `bash -lc LINE` is judged by its line, part by part, as Claude Code's commands are,
   so "always allow" works for it.
 - Security: "Always allow" no longer offers words that end at a wrapper or an interpreter (`nohup python3`, `sudo bash`,
