@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-change-previews",
+    "date": "2026-12-18",
+    "title": "See a changed document as it is",
+    "body": "In Review & finish, pick a changed Markdown file and it is drawn; a CSV file shows as a table with its new rows marked; a picture shows as it was and as it is. Changes, beside Preview, shows the lines added and taken out.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-everyday-folders",
     "date": "2026-12-18",
     "title": "Adding a folder of documents",

@@ -1746,6 +1746,69 @@ impl Engine {
         }))
     }
 
+    /// One file of the task's change as it was where the work started (`side` "old") and as it is (`side` "new"), for
+    /// the Changes view's previews (rendered Markdown, a table, a picture): text up to 1 MB, a picture (PNG, JPEG, GIF
+    /// or WebP, by its name) up to 5 MB as base64. Read from the same commits as the diff, never from the files on
+    /// disk; `kind` is `missing` where that side has no such file (a new one, a removed one).
+    pub fn task_file(&self, task_id: i64, path: &str, side: &str) -> R<Value> {
+        const TEXT: usize = 1 << 20;
+        const PICTURE: usize = 5 << 20;
+        use base64ct::Encoding;
+        let task = self.row("tasks", task_id)?;
+        let base = task["base_sha"].as_str().unwrap_or("").to_string();
+        let worktree = task["worktree"].as_str().unwrap_or("");
+        let wt = Path::new(worktree);
+        let (dir, head) = if !worktree.is_empty() && wt.is_dir() && worktree::is_worktree(wt) {
+            (wt.to_path_buf(), worktree::head(wt).unwrap_or_default())
+        } else {
+            let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+            let repo = PathBuf::from(project["path"].as_str().unwrap_or(""));
+            let branch = task["branch"].as_str().unwrap_or("");
+            let head = if !branch.is_empty() && worktree::branch_exists(&repo, branch) {
+                worktree::head_of(&repo, branch).unwrap_or_default()
+            } else {
+                task["head_sha"].as_str().unwrap_or("").to_string()
+            };
+            (repo, head)
+        };
+        let commit = match side {
+            "old" => base,
+            "new" => head,
+            _ => return Err(no(400, "`side` is old or new")),
+        };
+        if commit.is_empty() {
+            return Err(no(409, "the task has no work to show yet"));
+        }
+        let lower = path.to_ascii_lowercase();
+        let picture = [
+            ("png", "image/png"),
+            ("jpg", "image/jpeg"),
+            ("jpeg", "image/jpeg"),
+            ("gif", "image/gif"),
+            ("webp", "image/webp"),
+        ]
+        .iter()
+        .find(|(end, _)| lower.ends_with(&format!(".{end}")))
+        .map(|(_, t)| *t);
+        let max = if picture.is_some() { PICTURE } else { TEXT };
+        let Some((bytes, cut)) = worktree::blob_at(&dir, &commit, path, max) else {
+            return Ok(json!({"path": path, "side": side, "kind": "missing"}));
+        };
+        Ok(match picture {
+            Some(t) if !cut => {
+                json!({"path": path, "side": side, "kind": "image", "type": t, "size": bytes.len(),
+                "data": base64ct::Base64::encode_string(&bytes)})
+            }
+            Some(_) => json!({"path": path, "side": side, "kind": "too_large", "max": max}),
+            None if bytes.contains(&0) => {
+                json!({"path": path, "side": side, "kind": "binary", "size": bytes.len()})
+            }
+            None => {
+                json!({"path": path, "side": side, "kind": "text", "text": String::from_utf8_lossy(&bytes), "cut": cut})
+            }
+        })
+    }
+
     pub fn record_entries(&self, task_id: Option<i64>, limit: usize) -> R<Value> {
         let path = crate::paths::record_file(&self.home);
         let _lock = ledger::record::read_lock(&path);

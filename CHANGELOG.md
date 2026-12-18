@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Review & finish previews a changed file as what it is: Markdown drawn (HTML in it stays text, as in the
+  conversation), a CSV or TSV file as a table with its new rows marked, a picture as it was and as it is. Changes shows
+  its diff, as before. `GET /api/tasks/N/file?path=P&side=old|new` reads a file from the commits the diff compares.
 - Adding a folder of everyday files: tracking it leaves out what the system and office programs leave beside the
   files (`.DS_Store`, `Thumbs.db`, `~$` lock files, iCloud stand-ins), the check names files of 50 MB or more, and a
   folder in Dropbox, iCloud Drive, OneDrive or Google Drive gets a note before git starts tracking it there.

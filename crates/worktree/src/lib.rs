@@ -576,6 +576,40 @@ pub fn file_at(worktree: &Path, commit: &str, name: &str, max: usize) -> Option<
         .map(|(text, _)| text)
 }
 
+/// The bytes of a plain file at `path` (from the top) in a commit, the first `max` of them, and whether there were
+/// more; None when the commit has no plain file there (none at all, a folder, a link, a submodule). For showing a
+/// file as it was and as it is (a picture, a table), never for writing it anywhere.
+pub fn blob_at(dir: &Path, commit: &str, path: &str, max: usize) -> Option<(Vec<u8>, bool)> {
+    use std::io::Read;
+    if path.is_empty() || path.starts_with('/') || commit.starts_with('-') {
+        return None;
+    }
+    let listed = git(dir, &["ls-tree", "-z", "--full-tree", commit, "--", path]).ok()?;
+    let entry = listed.split('\0').next()?;
+    let (head, named) = entry.split_once('\t')?;
+    let mut words = head.split(' ');
+    let (mode, kind, blob) = (words.next()?, words.next()?, words.next()?);
+    if named != path || kind != "blob" || !mode.starts_with("100") {
+        return None;
+    }
+    let mut child = command(dir, &["cat-file", "blob", blob])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let _ = stdout.take(max as u64 + 1).read_to_end(&mut out);
+    }
+    let cut = out.len() > max;
+    if cut {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    out.truncate(max);
+    Some((out, cut))
+}
+
 /// What the person has under way in this folder that a merge must not walk into, in words.
 pub fn in_progress(dir: &Path) -> Option<&'static str> {
     if merge_head(dir).is_some() {
@@ -1665,6 +1699,37 @@ mod tests {
         commit_all(&dir, "first", "test").unwrap().unwrap();
         let wt = temp.join("t1");
         (temp, dir, wt)
+    }
+
+    #[test]
+    fn a_files_bytes_are_read_from_a_commit_and_only_a_plain_file_s() {
+        let (_temp, dir, _wt) = repo("blobat");
+        std::fs::create_dir(dir.join("pics")).unwrap();
+        std::fs::write(
+            dir.join("pics/dot.png"),
+            [0x89u8, b'P', b'N', b'G', 0, 1, 2],
+        )
+        .unwrap();
+        let head = commit_all(&dir, "pic", "test").unwrap().unwrap();
+        assert_eq!(
+            blob_at(&dir, &head, "pics/dot.png", 100),
+            Some((vec![0x89, b'P', b'N', b'G', 0, 1, 2], false))
+        );
+        assert_eq!(
+            blob_at(&dir, &head, "pics/dot.png", 3),
+            Some((vec![0x89, b'P', b'N'], true))
+        );
+        assert_eq!(
+            blob_at(&dir, &head, "pics", 100),
+            None,
+            "a folder is no file"
+        );
+        assert_eq!(blob_at(&dir, &head, "gone.txt", 100), None);
+        assert_eq!(blob_at(&dir, &head, "../a.txt", 100), None);
+        assert_eq!(
+            blob_at(&dir, &head, "a.txt", 100),
+            Some((b"one\n".to_vec(), false))
+        );
     }
 
     #[test]

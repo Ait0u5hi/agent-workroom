@@ -6,11 +6,14 @@
 // Review & finish says in one line each what Update and Finish do; Finish says when files edited by hand in the work
 // copy are not part of it; and for a project with a remote, Push branch and Open draft PR show the exact commands
 // first, run only when pressed, in the project folder with the person's own git and gh, and are written to the record.
+// Previews in Review & finish (issue 251): a changed Markdown file is drawn (and HTML in it stays text), a CSV file is a
+// table with its new rows marked, a picture is shown as it was and as it is; the diff is one press away.
 //   node pages-task.mjs WORKROOM [PICTURE-FOLDER]
 import { git, startWorkroom, waitFor } from "./kitpage.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 
 // A stand-in for gh, first on the PATH Workroom is started with: it writes what it was given and answers as gh does.
 const tools = fs.mkdtempSync(path.join(os.tmpdir(), "pages-task-gh-"));
@@ -145,5 +148,45 @@ try {
   const refused = await post(`/api/tasks/${t}/publish`, { action: "push", shown: ["git push origin main"] }).then(() => "ran", (e) => e.message);
   ok(/409/.test(refused) && /not the ones you were shown/.test(refused), "the server runs only what the page showed", refused);
   await w.shot("review-push-and-pr.png");
+
+  // Previews: a picture the project has, changed, and a Markdown and a CSV file added, by hand in the work copy and
+  // committed at the end of the next turn.
+  // A picture of one pixel of a colour: a PNG made here, chunk by chunk.
+  const chunk = (type, data) => { const len = Buffer.alloc(4); len.writeUInt32BE(data.length); const td = Buffer.concat([Buffer.from(type), data]); const crc = Buffer.alloc(4); crc.writeUInt32BE(zlib.crc32(td)); return Buffer.concat([len, td, crc]); };
+  const png = (r, g, bl) => Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", Buffer.from("0000000100000001080200000000", "hex").subarray(0, 13)),
+    chunk("IDAT", zlib.deflateSync(Buffer.from([0, r, g, bl]))), chunk("IEND", Buffer.alloc(0))]);
+  fs.writeFileSync(`${w.repo}/cover.png`, png(255, 0, 0));
+  fs.writeFileSync(`${w.repo}/list.csv`, "name,kind\nfern,plant\n");
+  git(w.repo, "add", "-A"); git(w.repo, "commit", "-q", "-m", "cover and list");
+  const p = await make("Write the field notes", "say starting");
+  await post(`/api/tasks/${p}/start`);
+  await waitFor(async () => { const v = await get(`/api/tasks/${p}`); return v.task.state === "idle" && v.task.worktree ? v : null; }, "the notes task's first turn");
+  const pwt = (await get(`/api/tasks/${p}`)).task.worktree;
+  fs.writeFileSync(`${pwt}/notes.md`, "# Field notes\n\nThe **fern** grew. <b>not bold</b>\n");
+  fs.writeFileSync(`${pwt}/list.csv`, "name,kind\nfern,plant\n\"moss, green\",plant\n");
+  fs.writeFileSync(`${pwt}/cover.png`, png(0, 0, 255));
+  await post(`/api/tasks/${p}/prompt`, { text: "say done" });
+  await waitFor(async () => { const v = await get(`/api/tasks/${p}`); return v.task.state === "idle" && v.turns.length === 2 ? v : null; }, "the turn that commits them");
+  await b.click(`.tnav[data-task="${p}"]`);
+  await b.wait(`#t-key[data-id="${p}"]`, 10000);
+  await b.click('#tabs [data-tab="changes"]');
+  await b.click('#rv-files [data-file="notes.md"]');
+  await b.wait('#preview[data-preview="markdown"] h1', 10000);
+  ok(await b.text("#preview h1") === "Field notes" && await b.text("#preview strong") === "fern" && /<b>not bold<\/b>/.test(await b.text("#preview")) && !(await b.evaluate("!!document.querySelector('#preview b')")),
+    "a Markdown file is drawn, and HTML in it is shown as text", await b.text("#preview"));
+  await b.click('.rv-view [data-view="diff"]');
+  await b.wait("#diff .add", 5000);
+  ok(/\+# Field notes/.test(await b.text("#diff")), "the diff is one press away", await b.text("#diff"));
+  await b.click('.rv-view [data-view="preview"]');
+  await b.click('#rv-files [data-file="list.csv"]');
+  await b.wait('#preview[data-preview="table"] table', 10000);
+  const rows = await b.evaluate("[...document.querySelectorAll('#preview tbody tr')].map((r) => [r.className, ...[...r.cells].map((c) => c.innerText)].join('|'))");
+  ok(await b.text("#preview thead") === "name\tkind" && JSON.stringify(rows) === JSON.stringify(["|fern|plant", "add|moss, green|plant"]),
+    "a CSV file is a table, a quoted comma kept in its cell, and the new row marked", `${await b.text("#preview thead")} ${JSON.stringify(rows)}`);
+  await b.click('#rv-files [data-file="cover.png"]');
+  await b.wait('#preview[data-preview="image"] img', 10000);
+  const pics = await b.evaluate("[...document.querySelectorAll('#preview figure')].map((f) => f.innerText.trim() + ':' + (f.querySelector('img').naturalWidth))");
+  ok(JSON.stringify(pics) === JSON.stringify(["before:1", "after:1"]), "a picture is shown as it was and as it is", JSON.stringify(pics));
+  await w.shot("review-previews.png");
 } catch (e) { await w.done(e); }
 await w.done();

@@ -599,6 +599,12 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "tasks", id, "carry"]) => engine.carry_chat(id_of(id)?),
         ("GET", ["api", "tasks", id]) => engine.task_view(id_of(id)?),
         ("GET", ["api", "tasks", id, "diff"]) => engine.diff(id_of(id)?),
+        // One changed file as it was and as it is, for the Changes view's previews.
+        ("GET", ["api", "tasks", id, "file"]) => engine.task_file(
+            id_of(id)?,
+            req.query.get("path").map_or("", |q| q.as_str()),
+            req.query.get("side").map_or("", |q| q.as_str()),
+        ),
         // A past task's summary, for the reply box of another task (`engine::referred`).
         ("GET", ["api", "tasks", id, "summary"]) => engine.task_summary_view(id_of(id)?),
         ("POST", ["api", "tasks", id, "start"]) => engine.start_task(id_of(id)?),

@@ -12,6 +12,7 @@ import { Markdown } from "../lib/Markdown";
 import { useVerified } from "../shell/record";
 import { act } from "../lib/api";
 import { useConfirm } from "@/components/workbench/confirm";
+import { FilePreview, previewOf } from "./Preview";
 
 export type DiffFile = { path: string; add: number; del: number; lines: string[] };
 export function parsePatch(patch?: string): DiffFile[] {
@@ -64,6 +65,8 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
   cut?: boolean;
 }) {
   const [file, setFile] = useState<string | null>(null);
+  // A file that has a preview (Markdown, a table, a picture) shows it first; its diff is one press away.
+  const [raw, setRaw] = useState(false);
   useRecordActions();
   const rec = useQuery({ queryKey: ["task", id, "record6"], queryFn: () => api("GET", `/api/record?task=${id}&limit=6`).catch(() => null) });
   // What the person reads is what Finish takes.
@@ -127,8 +130,13 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
           </div>
         </div>
         <div className="box rv-diff">
-          <div className="rv-diff-head"><span id="rv-file" className="mono">{diff?.patch ? file ?? `${files.length} file${files.length === 1 ? "" : "s"}` : ""}</span><span id="rv-cut" className="dim small">{diff?.cut ? "the patch is cut for length" : ""}</span></div>
-          {diff ? <Diff files={files} file={file} patch={diff.patch} /> : <div id="diff" className="diff numbered" />}
+          <div className="rv-diff-head"><span id="rv-file" className="mono">{diff?.patch ? file ?? `${files.length} file${files.length === 1 ? "" : "s"}` : ""}</span>
+            {file && previewOf(file) && diff?.head ? <span className="seg rv-view" role="group" aria-label="How the file is shown">
+              <button type="button" data-view="preview" className={raw ? undefined : "on"} aria-pressed={!raw} onClick={() => setRaw(false)}>Preview</button>
+              <button type="button" data-view="diff" className={raw ? "on" : undefined} aria-pressed={raw} title="The lines added and taken out (the diff)" onClick={() => setRaw(true)}>Changes</button></span> : null}
+            <span id="rv-cut" className="dim small">{diff?.cut ? "the patch is cut for length" : ""}</span></div>
+          {file && previewOf(file) && diff?.head && !raw ? <FilePreview id={id} path={file} head={diff.head} />
+            : diff ? <Diff files={files} file={file} patch={diff.patch} /> : <div id="diff" className="diff numbered" />}
         </div>
         <div className="box rv-review">
           {chat ? null : <>
