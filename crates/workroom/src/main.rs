@@ -15,6 +15,7 @@ mod engine;
 mod first_project;
 mod folders;
 mod fsutil;
+mod goals;
 mod hooks;
 mod keys;
 mod keys_cli;

@@ -98,15 +98,18 @@ The setting `messages.reach` (`WORKROOM_MESSAGES_REACH`, or `workroom config set
 | Value | Reach |
 |---|---|
 | `project` (the default) | The agent of every other item of the same project |
+| `goal` | Those, and the agent of every item of the same [goal](goals.md) in the organization's other projects |
 | `family` | Only the item that made this one, the items this one made, and the items made beside it |
 | `off` | None. No agent is given the tools, and Workroom serves nothing in the sandbox |
 
-Never an item of another project, a quick chat, or an item that has ended (merged, discarded, or in a final step).
-A quick chat's agent is not given the tools.
+Never an item of another project outside the item's goal, an item of another organization, a quick chat, or an item
+that has ended (merged, discarded, or in a final step). A quick chat's agent is not given the tools. `list_peers`
+says how each is reached: `in your project`, `in your goal, in another project`, or how it is of the family.
 
 ### What crosses projects: only your own pick
 
-No agent reaches another project, by a message or otherwise. What another task found crosses only when you carry it:
+No agent reaches another project, by a message or otherwise, unless you set `messages.reach` to `goal` and both items
+are in one goal. Otherwise what another task found crosses only when you carry it:
 type `@` in a task's reply box and pick a task under **Recent tasks** (or type a word of its title), of any project or a
 quick chat of yours. Its summary goes with your message as a text file, `task-N-its-title.md`, the way an attached file
 goes. Workroom builds it from the task as it keeps it (`GET /api/tasks/N/summary`): the title, the project, where it
@@ -117,7 +120,7 @@ by its number and Workroom puts its own summary in as the message is taken, so t
 what a page sent. The record says you referred to it (`task.referred`, in the task you wrote in). The other task is not
 told and not changed, and its agent is not asked anything.
 
-"Before you start" names the setting when it is `project` or `family`, and asks again when you turn it on or widen
+"Before you start" names the setting when it is `project`, `goal` or `family`, and asks again when you turn it on or widen
 it. Turning it off asks nothing.
 
 ## Each agent's own say

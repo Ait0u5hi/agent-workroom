@@ -191,6 +191,29 @@ impl Engine {
                 },
             )
         })?;
+        // The goal of the organization the task is put in, when it names one: active, as its file says it now. An
+        // item another item made is in that item's goal, as it was given it, unless it names its own. A quick chat
+        // is in none.
+        let named_goal = body["goal"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let (goal_id, goal_name, goal_notes) = match named_goal {
+            Some(_) if chat => return Err(no(400, "a quick chat belongs to no goal")),
+            Some(id) => {
+                let g = super::goals::goal_for_task(&org_id, id)?;
+                (g.id, g.name, g.notes)
+            }
+            None => match made.as_ref().filter(|m| m.parent != 0) {
+                Some(m) => self
+                    .task(m.parent)
+                    .ok()
+                    .filter(|p| !p.goal.is_empty() && self.org_of_task(m.parent) == org_id)
+                    .map(|p| (p.goal, p.goal_name, p.goal_notes))
+                    .unwrap_or_default(),
+                None => Default::default(),
+            },
+        };
         // A named agent gives the task its agent program, its instructions, and the model, thinking level and mode
         // the form leaves unchosen. It is one of the task's organization: another organization's is not found.
         let named = match body["agent"]
@@ -333,11 +356,11 @@ impl Engine {
             db::insert(
                 c,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
-                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages) \
-                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)",
+                 workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes) \
+                 VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
                 params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.as_ref().map_or(0, |m| m.parent),
-                    made.as_ref().map_or("", |m| m.source), agent_tools, agent_messages],
+                    made.as_ref().map_or("", |m| m.source), agent_tools, agent_messages, goal_id, goal_name, goal_notes],
             )
         })?;
         if attached.attached() {
@@ -382,6 +405,10 @@ impl Engine {
         if !org.notes.is_empty() {
             // The organization's standing notes in full, as its file said them then: its author is told them.
             detail["org_notes"] = json!({"name": org.name, "notes": org.notes});
+        }
+        if !goal_id.is_empty() {
+            // The goal, and its notes in full as the task was given them: its agent is told them.
+            detail["goal"] = json!({"id": goal_id, "name": goal_name, "notes": goal_notes});
         }
         if let Some(m) = &made {
             // Made by a workflow, a schedule or a hook: the item that made it, or the schedule or hook, and the

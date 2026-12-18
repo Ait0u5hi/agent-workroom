@@ -19,6 +19,9 @@ There are no dates. The order is what the next piece needs.
   tasks choose among that organization's agents, and the record says which organization each step belongs to
   ([agents.md](agents.md#organizations)). In files, on the command line, over the API, and on the page's
   Organizations and Agents views
+- Goals: what work across an organization's projects is for, one file each; a task is in one, its agent is told
+  the goal's notes, and agents of one goal may message across projects with `messages.reach` `goal`
+  ([goals.md](goals.md)). Over the API and in files
 - Workflow files: an organization's steps as one YAML file each, checked, listed and changed over the API and on
   the command line; a task knows its workflow, the version it was made with and its step; a board per project
   ([workflows.md](workflows.md)). On the page, the Workflows view shows each workflow as a graph whose boxes you
