@@ -1,0 +1,62 @@
+# A bug review that you set up yourself: one agent that only reads looks over the project as it is now and writes one
+# sorted list of findings, then the item waits for you. Nothing is filed and nobody is told: what to do with each
+# finding is yours to decide.
+# Nothing of this is built in. Copy it into an organization's folder and change it:
+#
+#   workflows/bug-review.yaml   this file
+#   prompts/bug-review.md       what the reviewer is told
+#   agents/bug-reviewer.md      the named agent that reviews
+#
+# See docs/workflows.md for the format.
+schema: 1
+id: bug-review
+name: Bug review
+about: An agent that only reads lists what is wrong in the project as it is, then I decide
+start: todo
+
+steps:
+  - id: todo
+    name: To do
+    category: backlog
+
+  - id: review
+    name: Reviewing
+    category: active
+    agent: bug-reviewer
+    prompt: prompts/bug-review.md
+    access: read                   # the reviewer reads the work and cannot change it
+    max_visits: 3                  # at most three reviews by the workflow's own moves
+    on_cap: needs-me               # after that the item comes to you
+    on:
+      enter:    [start_agent]
+      turn_end: [use_outcome]
+      comment:  [start_agent]      # a message of yours starts it again, with what you wrote
+    outcomes:
+      done:    findings
+      blocked: needs-me
+
+  - id: findings
+    name: Findings for me
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      done:  finished
+      again: review                # another look, after a change to the project or with a message of yours
+
+  - id: needs-me
+    name: Needs me
+    category: waiting
+    on:
+      enter: [wait_for_person]
+    outcomes:
+      retry: review
+      stop:  dropped
+
+  - id: finished
+    name: Done
+    category: done
+
+  - id: dropped
+    name: Stopped
+    category: stopped

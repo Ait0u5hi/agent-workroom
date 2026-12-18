@@ -181,6 +181,20 @@ What the example's review step is, and is not:
 - **It is told what its step's prompt tells it.** What the person asked the builder along the way (follow-ups,
   answers to questions) is not passed on unless the builder says it in its last message.
 
+### A bug review of the project as it is
+
+[`examples/workflows/bug-review.yaml`](examples/workflows/bug-review.yaml) has one agent step and no build: a named
+agent that only reads ([`agents/bug-reviewer.md`](examples/workflows/agents/bug-reviewer.md), `access: read`)
+looks over the project as it is, or the part the item names, and writes one sorted list of findings in its reply;
+then the item waits for you in "Findings for me", where `done` ends it and `again` asks for another look. New
+workflow offers it as "Example: Bug review" (it takes no check command). Its prompt
+([`prompts/bug-review.md`](examples/workflows/prompts/bug-review.md)) asks for what makes such a list usable: say
+which copy was reviewed, since the item's copy is the project's base and may be behind its remote (Workroom says
+so in the item when it is); for each finding where it is, what goes wrong, how to see it and how sure the agent is;
+each finding checked against the work as it is before it is listed; findings grouped by cause, with duplicates
+marked; and a short ranked top 5 at the end. The agent files no issue and contacts nobody: what to file, fix or
+drop is yours. It works for any work the agent can read, code or not.
+
 ## The format
 
 The file's keys, all of them. A key that is not here refuses the file.
