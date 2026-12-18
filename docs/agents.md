@@ -150,14 +150,21 @@ resets; paid overage does not count). The turn ends, and Workroom:
   turn is sent only to be turned away. A message you write to an item that runs on it waits in the item's line
   instead, as it does while a turn runs, and goes by itself once the limit has reset;
 - starts the cut turn again by itself 15 seconds after the reset, in the same conversation and on the same account,
-  once. Until then nothing that follows a turn runs for it (the check, the workflow's outcome, a message that waits).
-  A turn started on the item meanwhile, on another account, takes over from it.
+  once: with the request as it was first asked, in the record as asked by whoever asked it, and on the chain of
+  messages between agents the cut turn was on. A turn that was such a start already and is cut again is not started a
+  third time. Until then nothing that follows a turn runs for it (the check, the workflow's outcome, a message that
+  waits). A turn started on the item meanwhile, on another account, takes over from it. When the account rests again
+  by then (another item's limit moved the reset later), the cut turn waits for that reset; when its start is refused
+  for another reason (a budget is used up), Workroom tries again every 10 minutes, six times.
 
 **Going on with another account (`agent.fallback`).** Off unless you list accounts, in order: `claude,work,b`.
 An item whose account is in the list and rests goes on, before its next turn, with the next account of the list that
 does not rest and that `agent.kinds` offers for its project, going round from its own. Its cut turn starts again at
-once, not at the reset. The move is in the record (`task.account_fallback`, from and to) and on the item, and the
-item stays on the new account afterwards. A conversation is kept by the account it was had with, so the other
+once, not at the reset. The move is in the record (`task.account_fallback`, from and to) and on the item once the
+turn on the new account has begun, and the item stays on the new account afterwards; when that turn is refused (the
+new account's budget is used up, say), the item is not moved, and its cut turn starts again at its own account's
+reset. To an account of another kind of agent, the item's model and thinking level, which named the first program's,
+are left to the new program's own. A conversation is kept by the account it was had with, so the other
 account starts a new one, in the same work copy and branch, and its agent is told it was moved and should look at
 what is there first. With no list, or no account free, the item waits for its own account's reset, as above.
 

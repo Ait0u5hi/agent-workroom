@@ -551,6 +551,10 @@ struct TurnCtx {
     /// What the turn's agent was told for taking the item over from another agent (`agent_for_turn`), empty when
     /// it took nothing over: told again by a retry that starts a new conversation.
     switch_told: String,
+    /// Who started the turn (the record's actor of its prompt), and what set that off (the record's principal),
+    /// for a start again of it by Workroom after its account's usage limit cut it.
+    by: String,
+    principal: Option<String>,
 }
 
 #[derive(Default)]

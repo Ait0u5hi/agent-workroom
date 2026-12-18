@@ -125,6 +125,29 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A message that woke an item whose turn then could not start is not given twice when another turn took it meanwhile.
 - A message sent to an item that ends just as it is sent is closed at once, and its sender told, instead of waiting
   until the next restart.
+- A turn whose thread could not be started no longer uses up a turn you allowed past a budget, and no longer leaves
+  on the item the agent its workflow's step put there for it.
+- An agent that takes a workflow item over is told what it takes over for the message that is sent, as the person
+  last changed it while it waited, not as it was when it was picked to go.
+- A message written while an item's account rests after its usage limit goes by itself after the reset as promised,
+  also when the item's last turn failed or was stopped, and 15 seconds after the reset, as the cut turn does, rather
+  than at the first look after it.
+- An item that `agent.fallback` would move to an account that then refuses the turn (its budget is used up) is no
+  longer moved halfway: the record, its account and its conversation stay as they were, and the cut turn starts again
+  at its own account's reset. An item moved to another kind of agent leaves the first program's model and thinking
+  level to the new program's own.
+- A turn its account's usage limit cut starts again once, as promised: a start again that is cut too is not started a
+  third time (nor bounced between the accounts of `agent.fallback`), and asks the request as it was first asked, not
+  wrapped twice. It is in the record as asked by whoever asked the cut turn, and goes on along its chain of messages
+  between agents. When another item's limit moved the account's reset later, or the start is refused at the reset
+  (a budget), it waits or is tried again instead of being dropped. The note on a cut item says that a message you
+  send waits for the reset, and that giving the item another account goes on sooner.
+- An account resting for days (a seven-day limit) keeps that rest when a later turn on it is cut with no time given,
+  instead of being taken as free again after an hour.
+- A usage limit that Claude Code says was lifted again later in the turn (allowed again, or on paid overage) no longer
+  rests the account when the turn then fails for another reason.
+- Another program's "Rate limit reached for requests" or "context length limit reached" no longer rests its account
+  for an hour and starts the turn again by itself: only Claude Code's own words for its usage limit are read so.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
   whether there is work to finish.
 - `cargo test` leaves no folders behind in the temp folder.

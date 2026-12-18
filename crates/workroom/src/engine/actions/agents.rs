@@ -190,6 +190,7 @@ impl Engine {
             told,
             recorded,
             shown,
+            earlier,
         }))
     }
 
