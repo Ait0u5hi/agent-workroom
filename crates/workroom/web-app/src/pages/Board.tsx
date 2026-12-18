@@ -14,14 +14,13 @@ import { useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { queryClient } from "../lib/query";
 import { go, place, replace, useRoute } from "../lib/route";
-import { doneNothingLeft, finishLeft, turnFailed } from "../lib/words";
 import { useOrgAgents } from "../lib/queries";
 import { useNow } from "../lib/time";
 import { CATEGORY_DOT, useWorkflows, useWorkflowsLive, workflowPlace } from "../lib/workflows";
 import { toast } from "../shell/toast";
 import { openProjectDialog } from "../views/AddProject";
 import { newTask } from "../views/NewTask";
-import { CardPanel, type CardState } from "./CardPanel";
+import { CardPanel, stateOf } from "./CardPanel";
 import { FinishBadge } from "../task/finish";
 import { Page } from "./Page";
 
@@ -306,20 +305,6 @@ function Lanes({ board, queryKey, tasks, projectId, onShow, opened, openCard }: 
       )}
     </>
   );
-}
-
-function stateOf(card: Card, app: any): CardState | null { // eslint-disable-line @typescript-eslint/no-explicit-any
-  const state = app?.state ?? card.state;
-  if (state === "discarded") return "discarded";
-  if (state === "merged") return "done";
-  if (card.status.busy || state === "working") return "running";
-  if (app && turnFailed(app)) return "failed";
-  // Its workflow ended in a final step of the done kind with work on its branch: Finish is left. With none, it is done.
-  if (app && !(app.pending > 0) && finishLeft(app)) return "finish";
-  if (app && !(app.pending > 0) && doneNothingLeft(app)) return "done";
-  if (app?.pending > 0 || card.status.waiting || card.status.needs_person || state === "idle") return "review";
-  if (state === "new") return "queued";
-  return null;
 }
 
 function CardView({ card, app, now, lanes, dragging, open, onDown, onOpen, onMove }: {

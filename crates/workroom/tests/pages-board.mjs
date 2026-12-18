@@ -171,6 +171,35 @@ try {
   await sleep(300);
   await b.goto(`${w.url}#board?workflow=letters`);
 
+  // ----------------------------------------------------------------- the panel follows the item, not the board's read
+  // The board is read again at most every 400 ms, and the workflow lets go of an item without an event: the panel
+  // reads the item itself, so a board read that lags (here, held back on purpose) does not leave it on a step the
+  // workflow has moved the item on from.
+  const unfreeze = await b.onLoad(`(() => {
+    const real = window.fetch.bind(window); let kept = null;
+    window.fetch = async (u, o) => {
+      if (window.__boardFrozen && String(u).includes('/api/board') && kept) return kept.clone();
+      const r = await real(u, o); if (String(u).includes('/api/board')) kept = r.clone(); return r;
+    };
+  })()`);
+  const stale = (await post("/api/tasks", { project_id: pid, title: "Rake the leaves", prompt: "sleep 2\nsay OUTCOME: done", workflow: "checked" })).id;
+  await b.goto(`${w.url}#board?workflow=checked&card=${stale}`);
+  await b.reload();
+  await b.wait(`${PANEL}[data-card-panel="${stale}"]`, 20000);
+  await sleep(600);
+  await b.evaluate("window.__boardFrozen = true");
+  await post(`/api/tasks/${stale}/move`, { step: "build" });
+  await waitFor(async () => { const v = await view(stale); return v.task.step === "wait" && v.task.state === "idle" && !v.workflow.busy; }, "the workflow to move the item on");
+  await b.until(`/Waiting for me/.test(document.querySelector('#cp-step')?.innerText ?? '') && !/Running/.test(document.querySelector('${PANEL} header')?.innerText ?? '')`, "the panel to follow the item", 15000).catch(() => {});
+  const followed = await b.text(`${PANEL} header`);
+  ok(/Waiting for me/.test(await b.text("#cp-step")) && !/Running/.test(followed) && await b.evaluate(`!!document.querySelector('[data-lane=todo] [data-card="${stale}"]')`),
+    "with the board's read held back, the panel still shows the step the workflow moved the item to, not running", followed);
+  await b.evaluate("window.__boardFrozen = false");
+  await unfreeze();
+  await b.key("Escape");
+  await sleep(300);
+  await b.goto(`${w.url}#board?workflow=letters`);
+
   // ------------------------------------------------------------------------------------------------ the whole item
   await b.key("Escape");
   await sleep(300);
