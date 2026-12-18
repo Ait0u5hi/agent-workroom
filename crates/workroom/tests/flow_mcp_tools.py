@@ -232,6 +232,36 @@ def mcp_tools(base, others):
               "a task whose tool is gone still takes a change of its mode for its next turn", str(said))
         cfg.write_text(kept)
         time.sleep(0.2)
+
+        # A request asked before its tool changed is not allowed always for what the tool is now: once, or not at all.
+        tp = h.new_task(project, "mcpcall echo echo hi", title="Asked before", agent="with-tools", start=True)
+        asked = h.wait(tp, lambda v: v["permissions"])["permissions"][0]
+        h.ok("POST", "/api/mcp/echo", {"args": ["--as", "echo3"]})
+        status, said = h.call("POST", f"/api/permissions/{asked['id']}/answer", {"decision": "allow_always", "scope": "project"})
+        answer_all(h, tp, "deny")
+        db = sqlite3.connect(home / "workroom.db")
+        given = [r[0] for r in db.execute("SELECT tool FROM rules UNION ALL SELECT tool FROM project_rules")]
+        check(status == 409 and "changed" in said.get("error", "") and "mcp__echo__echo" not in given,
+              "an \"always allow\" asked for before its tool changed is refused, and nothing is kept", str(said) + str(given))
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        # Changed in a text editor: the answers given for what the tool was go as they do with a change on the page.
+        # So do an ACP agent's, which name the kind of a call and not its tool, of the tasks that have the tool.
+        db.execute("INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?, 'mcp__echo__echo', '', 0), (?, 'acp:other', '', 0), (?, 'Bash', 'ls', 0)",
+                   (tp, tp, tp))
+        db.execute("INSERT INTO project_rules (project_id, tool, prefix, created_ts) VALUES (?, 'mcp__echo__echo', '', 0), (?, 'acp:other', '', 0)", (project, project))
+        db.commit()
+        by_hand = cfg.read_text()
+        cfg.write_text(by_hand.replace('"echo3"', '"echo4"'))
+        time.sleep(0.2)
+        h.ok("GET", "/api/state")
+        given = sorted(r[0] for r in db.execute("SELECT tool FROM rules UNION ALL SELECT tool FROM project_rules"))
+        db.close()
+        dropped = h.entries("settings.mcp.grants_dropped")
+        check(given == ["Bash", "Bash", "mcp__echo-two__t"] and dropped and dropped[-1]["detail"]["id"] == "echo" and dropped[-1]["detail"]["grants_dropped"] == 4,
+              "a tool changed in a text editor takes its \"always allow\" answers with it, an ACP agent's too, and the record says how many",
+              str(given) + str(dropped)[:300])
+        cfg.write_text(kept)
+        time.sleep(0.2)
         h.kill(signal.SIGTERM)
 
         # An ACP agent is given its servers in `session/new`: a program always, a remote one only when it says it takes them.

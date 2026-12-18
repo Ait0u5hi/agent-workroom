@@ -664,8 +664,12 @@ offered to that program.
 tool's name and its input; "Always allow" holds for that tool of that server, in the task or in every task of the
 project, and can be taken back in the project's settings; `deny` refuses them all. Changing or removing a tool takes
 out every "always allow" for its tools (`mcp__ID__...`), of every task and project, and the record's
-`settings.mcp.change` or `.remove` says how many (`grants_dropped`): they were given for what the tool was. An ACP agent's request comes by
-the kind the agent gives it, usually `other`. Under the wall, Claude Code's hook is asked before an MCP tool's call
+`settings.mcp.change` or `.remove` says how many (`grants_dropped`): they were given for what the tool was. A change
+made in a text editor or with `workroom config` takes them out too, when Workroom next reads the file
+(`settings.mcp.grants_dropped`); one made while Workroom was not running is not seen. A request asked before its tool
+changed can be allowed once, not always. An ACP agent's request comes by
+the kind the agent gives it, usually `other`, so a change of a tool also takes out the ACP agents' "always allow"
+answers (`acp:...`) of every task that has the tool, and of those tasks' projects. Under the wall, Claude Code's hook is asked before an MCP tool's call
 as before any other, and a request that names the sign-in is refused by rule.
 
 **"Before you start" names the tools.** Each tool is in the text, with its program and words or its address. Adding

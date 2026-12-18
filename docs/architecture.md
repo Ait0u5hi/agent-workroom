@@ -333,6 +333,9 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   list and no server. An ACP agent is given the same servers in `session/new`, a remote one only when it said it
   takes them. A tool that is gone from the settings, or whose program is not there, stops the task: it is not run
   with fewer.
+- **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
+  when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
+  the tasks that have it and of their projects; a request asked before the change is allowed once at most.
 - **The files of an organization cannot bring one.** An agent's file holds ids only; an id that is no table of the
   settings leaves that agent out. What a tool runs or reaches is written where the machine's settings are, and
   "Before you start" names each tool and asks again when one is added or changed.

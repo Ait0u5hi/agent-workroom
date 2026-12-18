@@ -940,8 +940,17 @@ impl Engine {
             Ok(agents)
         });
         now.0 = seen;
+        let mut changed_tools = Vec::new();
         match read {
             Ok(agents) => {
+                // A tool changed or gone: what was answered "always allow" for it goes (`tools_changed_by_hand`).
+                changed_tools = now
+                    .1
+                    .mcp
+                    .iter()
+                    .filter(|was| !agents.mcp.contains(was))
+                    .map(|was| was.id.clone())
+                    .collect();
                 now.1 = Arc::new(agents);
                 now.2 = None;
             }
@@ -950,7 +959,11 @@ impl Engine {
                 now.2 = Some(why);
             }
         }
-        now.1.clone()
+        let agents = now.1.clone();
+        // After the agents' lock: the database has a lock of its own.
+        drop(now);
+        self.tools_changed_by_hand(&changed_tools);
+        agents
     }
 
     /// Whether `host:port` is this program's own page: its port, on a name or address of this machine that the page
