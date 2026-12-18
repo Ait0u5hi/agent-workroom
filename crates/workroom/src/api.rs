@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::doctor;
-use crate::engine::{no, now, Config, Engine, Refusal, R};
+use crate::engine::{lock, no, now, Config, Engine, Refusal, R};
 use crate::password;
 use crate::settings::{self, Settings};
 
@@ -289,10 +289,7 @@ struct Kept {
 
 fn kept(body: &'static str) -> &'static Kept {
     static ALL: OnceLock<Mutex<HashMap<usize, &'static Kept>>> = OnceLock::new();
-    let mut all = ALL
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
+    let mut all = lock(ALL.get_or_init(Default::default));
     all.entry(body.as_ptr() as usize).or_insert_with(|| {
         use sha2::{Digest, Sha256};
         let sum = Sha256::digest(body.as_bytes());
@@ -932,33 +929,26 @@ impl Gate {
         let bytes = password::random::<16>()?; // leak-gate: allow password module call, no secret
         let code = hex(&bytes);
         let print = password::fingerprint(&code); // leak-gate: allow password module call, no secret
-        *self.setup.lock().unwrap_or_else(|e| e.into_inner()) = Some(print);
+        *lock(&self.setup) = Some(print);
         Ok(code)
     }
 
     /// Is a setup code waiting to be used?
     fn in_setup(&self) -> bool {
-        self.setup
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .is_some()
+        lock(&self.setup).is_some()
     }
 
     /// Too many wrong passwords or codes lately, from this address or from all together? Then nothing is checked
     /// for a while.
     fn too_many(&self, from: &str, at: i64) -> bool {
-        too_many_in(
-            &mut self.wrong.lock().unwrap_or_else(|e| e.into_inner()),
-            from,
-            at,
-        )
+        too_many_in(&mut lock(&self.wrong), from, at)
     }
 
     /// Take one try from `from`: refused (false) when it has too many lately, else counted as wrong at once, under
     /// the same lock, before anything is checked. A right one is then forgiven ([`Gate::forgive`]). So however many
     /// sign-ins arrive together, no more are checked than the limits allow.
     fn take_try(&self, from: &str, at: i64) -> bool {
-        let mut wrong = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
+        let mut wrong = lock(&self.wrong);
         if too_many_in(&mut wrong, from, at) {
             return false;
         }
@@ -968,7 +958,7 @@ impl Gate {
 
     /// A try taken with [`Gate::take_try`] that was right after all.
     fn forgive(&self, from: &str, at: i64) {
-        let mut wrong = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
+        let mut wrong = lock(&self.wrong);
         if let Some(times) = wrong.get_mut(from) {
             if let Some(i) = times.iter().rposition(|t| *t == at) {
                 times.remove(i);
@@ -977,9 +967,7 @@ impl Gate {
     }
 
     fn guessed_wrong(&self, from: &str, at: i64) {
-        self.wrong
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+        lock(&self.wrong)
             .entry(from.to_string())
             .or_default()
             .push_back(at);
@@ -989,7 +977,7 @@ impl Gate {
     fn new_session(&self, hash: &str, at: i64) -> Result<String, (u16, String)> {
         let bytes = password::random::<32>(); // leak-gate: allow password module call, no secret
         let token = hex(&bytes.map_err(|_| (500, "no random bytes for a session".to_string()))?);
-        let mut sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let mut sessions = lock(&self.sessions);
         sessions.retain(|_, s| s.expires > at);
         sessions.insert(
             session_key(&token),
@@ -1014,7 +1002,7 @@ impl Gate {
     ) -> Result<String, (u16, String)> {
         let from = &counted_as(from);
         // Held to the end, so two browsers with the code cannot both choose.
-        let mut setup = self.setup.lock().unwrap_or_else(|e| e.into_inner());
+        let mut setup = lock(&self.setup);
         if self.password().is_some() {
             return Err((
                 409,
@@ -1066,7 +1054,7 @@ impl Gate {
             return false;
         };
         let under = password::fingerprint(hash); // leak-gate: allow password module call, no secret
-        let sessions = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+        let sessions = lock(&self.sessions);
         sessions
             .get(&session_key(token))
             .is_some_and(|s| s.expires > at && s.under == under)
@@ -1090,7 +1078,7 @@ impl Gate {
             ));
         }
         let right = {
-            let _one = self.checking.lock().unwrap_or_else(|e| e.into_inner());
+            let _one = lock(&self.checking);
             password::verify(given, hash) // leak-gate: allow password module call, no secret
         };
         if !right {
@@ -1102,10 +1090,7 @@ impl Gate {
 
     fn sign_out(&self, req: &Request) {
         if let Some(token) = cookie_of(req) {
-            self.sessions
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .remove(&session_key(token));
+            lock(&self.sessions).remove(&session_key(token));
         }
     }
 }
@@ -1742,7 +1727,7 @@ impl Slots {
     /// slot; else the address it comes from ([`address_key`]), which holds at most [`MAX_OPEN_PER_ADDRESS`], while
     /// all such addresses together leave [`KEPT_FOR_ME`] free.
     fn take(self: &Arc<Self>, from: Option<&str>) -> Option<Slot> {
-        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        let mut held = lock(&self.held);
         if held.all >= MAX_OPEN {
             return None;
         }
@@ -1763,13 +1748,13 @@ impl Slots {
 
     #[cfg(test)]
     fn open(&self) -> usize {
-        self.held.lock().unwrap_or_else(|e| e.into_inner()).all
+        lock(&self.held).all
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        let mut held = self.slots.held.lock().unwrap_or_else(|e| e.into_inner());
+        let mut held = lock(&self.slots.held);
         held.all -= 1;
         if let Some(from) = &self.from {
             if let Some(n) = held.by.get_mut(from) {

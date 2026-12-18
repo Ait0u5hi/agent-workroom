@@ -649,33 +649,12 @@ impl Engine {
             })
         })
         .collect();
-        let deadline = std::time::Instant::now() + timeout;
-        let (mut timed_out, mut stopped) = (false, false);
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None)
-                    if std::time::Instant::now() >= deadline
-                        || stop.is_some_and(|s| s.load(Ordering::SeqCst)) =>
-                {
-                    if std::time::Instant::now() >= deadline {
-                        timed_out = true;
-                    } else {
-                        stopped = true;
-                    }
-                    if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
-                        let _ =
-                            rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-                    }
-                    let _ = child.kill();
-                    if let Some(unit) = run.unit() {
-                        kill_unit(unit);
-                    }
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(100)),
-                Err(_) => break None,
+        let waited = worktree::wait::wait_bounded(&mut child, timeout, stop, |child| {
+            kill_group(child);
+            if let Some(unit) = run.unit() {
+                kill_unit(unit);
             }
-        };
+        });
         if let Some(unit) = run.unit() {
             kill_unit(unit);
             forget_unit(unit);
@@ -684,12 +663,14 @@ impl Engine {
             let _ = r.join();
         }
         let output = std::mem::take(&mut *lock(&output));
-        let end = match status {
-            None => FencedEnd::Unread,
+        let end = match waited {
+            Err(_) => FencedEnd::Unread,
             // A stop that a person asked for comes before the clock: it was their word that ended it.
-            Some(_) if stopped && !timed_out => FencedEnd::Stopped,
-            Some(_) if timed_out => FencedEnd::TimedOut,
-            Some(status) => FencedEnd::Ended(fence.outcome(&run, status)),
+            Ok(worktree::wait::Waited::Stopped) => FencedEnd::Stopped,
+            Ok(worktree::wait::Waited::TimedOut) => FencedEnd::TimedOut,
+            Ok(worktree::wait::Waited::Ended(status)) => {
+                FencedEnd::Ended(fence.outcome(&run, status))
+            }
         };
         Fenced { end, output }
     }

@@ -179,9 +179,14 @@ impl Engine {
         let why = loop {
             match answer.recv_timeout(Duration::from_millis(250)) {
                 Ok(handed) => return Ok((told(&handed), true)),
-                // The turn ended, and with it what waits for the person.
+                // The turn ended, and with it what waits for the person. A program that let go of the call and
+                // then ended its turn gave the call up; the turn's end can come before the next look below.
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    break "your turn has ended".to_string()
+                    break if !live.stop_asked.load(Ordering::SeqCst) && !call.waits() {
+                        "the call was given up".to_string()
+                    } else {
+                        "your turn has ended".to_string()
+                    };
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
             }
@@ -202,16 +207,19 @@ impl Engine {
                 return Ok((told(&handed), true));
             }
         }
-        let closed = self
-            .db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE id = ?2 AND state = 'pending'",
-                    params![now(), perm_id],
-                )
-            })
-            .unwrap_or(0);
-        if closed == 1 {
+        // Cancelled here, or already by the turn's end, which takes away what its turn waited for without a word:
+        // either way the person is told why, once, by this call.
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE permissions SET state = 'cancelled', answered_ts = ?1 WHERE id = ?2 AND state = 'pending'",
+                params![now(), perm_id],
+            )
+        });
+        let cancelled = self
+            .row("permissions", perm_id)
+            .is_ok_and(|p| p["state"] == "cancelled");
+        if cancelled {
             self.emit(
                 task_id,
                 sid,

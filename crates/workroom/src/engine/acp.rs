@@ -23,7 +23,21 @@ const PROMPT: i64 = 4;
 /// The first id of the requests that set the task's model, thinking level and mode, one after another, before the prompt.
 const CHOICE: i64 = 10;
 /// A JSON-RPC error: the method is not offered.
-const NO_SUCH_METHOD: i64 = -32601;
+pub(super) const NO_SUCH_METHOD: i64 = -32601;
+
+/// Whether the agent takes pictures in a prompt, from its answer to `initialize`. Read here and at start
+/// (`probe.rs`) alike.
+pub(super) fn takes_images(init: &Value) -> bool {
+    init["agentCapabilities"]["promptCapabilities"]["image"]
+        .as_bool()
+        .unwrap_or(false)
+}
+
+/// The commands an `available_commands_update` offers, as the reply box's menu takes them. Read here and at start
+/// (`probe.rs`) alike.
+pub(super) fn commands_offered(update: &Value) -> Value {
+    composer::commands_of(&update["availableCommands"], |c| c["input"]["hint"].clone())
+}
 
 /// Where an ACP turn stands, kept between the lines the agent sends.
 #[derive(Default)]
@@ -236,9 +250,7 @@ impl Engine {
                     .unwrap_or("the agent");
                 let version = info["version"].as_str().unwrap_or("");
                 self.note(task_id, "workroom", "agent.acp", json!({"session": sid, "agent": clip(name, 200), "version": clip(version, 100), "protocol": PROTOCOL_VERSION}));
-                end.acp.images = r["agentCapabilities"]["promptCapabilities"]["image"]
-                    .as_bool()
-                    .unwrap_or(false);
+                end.acp.images = takes_images(r);
                 // What the agent offers is kept with the task, and for the tasks of the same agent that have not run
                 // (their menus, and the New task form): its answer here and those below, each a part of it.
                 let said = json!({"protocol": "acp", "images": end.acp.images});
@@ -609,7 +621,7 @@ impl Engine {
             }
             "agent_thought_chunk" => end.acp.thought.push_str(&text_of(&u["content"])),
             "available_commands_update" => {
-                let said = json!({"commands": composer::commands_of(&u["availableCommands"], |c| c["input"]["hint"].clone())});
+                let said = json!({"commands": commands_offered(u)});
                 self.refresh_offer(task_id, &said);
                 self.report(task_id, said);
             }

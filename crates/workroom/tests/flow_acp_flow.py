@@ -464,11 +464,23 @@ def acp_flow(base, others):
         # A program that gives up on the call: the card is taken away, and an answer after that is refused.
         w.ok("POST", f"/api/tasks/{t}/prompt", {"text": 'wrgive 3 ask_user {"question": "Still there?"}\nsay after'})
         q = w.wait(t, lambda v: v["permissions"])["permissions"][0]
-        v = w.wait(t, idle)
+        # The turn may end before Workroom's next look at the call: the word of why comes either way.
+        v = w.wait(t, lambda v: idle(v) and any(e["kind"] == "answer" and e["data"].get("permission_id") == q["id"] for e in v["events"]))
         status, _ = w.call("POST", f"/api/permissions/{q['id']}/answer", {"decision": "allow", "answers": {"Still there?": "yes"}})
         gone = [e["data"] for e in v["events"] if e["kind"] == "answer" and e["data"].get("permission_id") == q["id"]]
         check(not v["permissions"] and status == 409 and gone and gone[0]["by"] == "workroom" and "the call was given up" in gone[0]["message"],
               "a question whose call the program gave up on is taken off the page, says why, and takes no answer", f"{status} {gone}")
+        # A program that gives up on the call and ends its turn at once: the turn's end takes the card away first,
+        # and the person is still told why, once.
+        w.ok("POST", f"/api/tasks/{t}/prompt", {"text": 'wrgive 3 ask_user {"question": "Gone already?"}'})
+        q = w.wait(t, lambda v: v["permissions"])["permissions"][0]
+        try:
+            v = w.wait(t, lambda v: idle(v) and any(e["kind"] == "answer" and e["data"].get("permission_id") == q["id"] for e in v["events"]), secs=15)
+        except AssertionError:
+            v = w.task(t)
+        gone = [e["data"] for e in v["events"] if e["kind"] == "answer" and e["data"].get("permission_id") == q["id"]]
+        check(not v["permissions"] and len(gone) == 1 and "the call was given up" in gone[0]["message"],
+              "a question whose program gave it up and ended its turn at once still says why it went", str(gone))
         # A question that names the agent's sign-in is refused before the person, as every request that does.
         w.ok("POST", f"/api/tasks/{t}/prompt", {"text": 'wr ask_user {"question": "May I read /run/workroom-login/credentials.json?"}'})
         said = "\n".join(says(w.wait(t, idle)))

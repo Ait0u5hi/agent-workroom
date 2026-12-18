@@ -1,10 +1,10 @@
 //! Asking a program on this machine something (its version, whether it is signed in): it is run with no input, what
-//! it prints is read up to a bound, and it is stopped when it takes too long.
+//! it prints is read up to a bound, and it is stopped when it takes too long (`worktree::wait`).
 
-use std::io::Read;
 use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
+use worktree::wait::{wait_bounded, Drain, Waited};
 
 /// The most of each of a program's two outputs that is kept. The rest is read and dropped, so a program that prints
 /// more is not left waiting for a reader.
@@ -37,65 +37,47 @@ pub fn ask(
     }
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
     // Read while it runs: a program that prints more than a pipe holds would otherwise wait for a reader.
-    let read = |pipe: Option<Box<dyn Read + Send>>| {
-        std::thread::spawn(move || pipe.map(|mut p| read_text(&mut p)).unwrap_or_default())
-    };
-    let stdout = read(
-        child
-            .stdout
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
-    let stderr = read(
-        child
-            .stderr
-            .take()
-            .map(|p| Box::new(p) as Box<dyn Read + Send>),
-    );
+    let stdout = Drain::start(child.stdout.take(), MAX_ANSWER);
+    let stderr = Drain::start(child.stderr.take(), MAX_ANSWER);
     let started = Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
-            break s;
-        }
-        if started.elapsed() > wait {
-            let _ = child.kill();
-            let _ = child.wait();
+    let status = match wait_bounded(&mut child, wait, None, |_| {}).map_err(|e| e.to_string())? {
+        Waited::Ended(status) => status,
+        Waited::TimedOut | Waited::Stopped => {
             return Err(format!(
                 "it did not answer within {} seconds",
                 wait.as_secs()
-            ));
+            ))
         }
-        std::thread::sleep(Duration::from_millis(20));
     };
+    // A program it started may hold an output open after it ended: their ends are waited for while the time lasts,
+    // and at least a second; what was read is kept either way.
+    let until = (started + wait).max(Instant::now() + Duration::from_secs(1));
+    let left = || until.saturating_duration_since(Instant::now());
+    let stdout = stdout.text(left());
+    let stderr = stderr.text(left());
     Ok(Printed {
         status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
+        stdout,
+        stderr,
     })
-}
-
-/// The first MAX_ANSWER bytes of what a program printed, as text, and the rest read and dropped (so the program does
-/// not wait for a reader). Bytes that are not UTF-8, a character cut at the limit among them, are shown as U+FFFD:
-/// the text before them is kept, not lost with them.
-fn read_text(p: &mut impl Read) -> String {
-    let mut bytes = Vec::new();
-    let _ = p.take(MAX_ANSWER).read_to_end(&mut bytes);
-    let _ = std::io::copy(p, &mut std::io::sink());
-    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn read_text(bytes: Vec<u8>) -> String {
+        Drain::start(Some(std::io::Cursor::new(bytes)), MAX_ANSWER).text(Duration::from_secs(5))
+    }
+
     #[test]
     fn printed_text_is_kept_when_it_is_cut_mid_character_or_is_not_utf8() {
         let mut cut = "a".repeat(MAX_ANSWER as usize - 1).into_bytes();
         cut.extend("é and more".as_bytes());
-        let text = read_text(&mut std::io::Cursor::new(cut));
+        let text = read_text(cut);
         assert_eq!(text.len(), MAX_ANSWER as usize - 1 + '\u{FFFD}'.len_utf8());
         assert!(text.starts_with("aaa") && text.ends_with('\u{FFFD}'));
-        let text = read_text(&mut std::io::Cursor::new(b"version 1.2 \xff ok\n".to_vec()));
+        let text = read_text(b"version 1.2 \xff ok\n".to_vec());
         assert_eq!(text, "version 1.2 \u{FFFD} ok\n");
     }
 
@@ -132,5 +114,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(p.stdout, "/\nyes\n");
+    }
+
+    #[test]
+    fn a_program_that_leaves_something_running_on_its_output_is_answered_when_it_ends() {
+        // What it started holds both outputs open for half a minute; the answer comes once the time asked for is up
+        // at the latest, with what was printed.
+        let started = Instant::now();
+        let p = ask(
+            Path::new("/bin/sh"),
+            &["-c", "echo version 1; sleep 30 &"],
+            Duration::from_secs(2),
+            &[],
+            None,
+        )
+        .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(p.status.success());
+        assert_eq!(p.stdout, "version 1\n");
     }
 }
