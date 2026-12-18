@@ -62,7 +62,7 @@ use std::net::{IpAddr, Shutdown, SocketAddr, TcpStream, ToSocketAddrs};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::Duration;
 
 const MAX_HEAD: usize = 8192;
@@ -961,7 +961,7 @@ impl TlsFar {
     /// socket is written to.
     fn send_waiting(&self) -> std::io::Result<()> {
         loop {
-            let out = std::mem::take(&mut self.tls.lock().unwrap_or_else(|e| e.into_inner()).1);
+            let out = std::mem::take(&mut lock(&self.tls).1);
             if out.is_empty() {
                 return Ok(());
             }
@@ -1008,10 +1008,10 @@ impl Far {
         match self {
             Far::Plain(tcp) => (&**tcp).write_all(data),
             Far::Tls(far) => {
-                let _writing = far.writing.lock().unwrap_or_else(|e| e.into_inner());
+                let _writing = lock(&far.writing);
                 while !data.is_empty() {
                     {
-                        let mut tls = far.tls.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut tls = lock(&far.tls);
                         let n = tls.0.writer().write(data)?;
                         data = &data[n..];
                         take_records(&mut tls)?;
@@ -1030,9 +1030,9 @@ impl Far {
                 let _ = tcp.shutdown(Shutdown::Write);
             }
             Far::Tls(far) => {
-                let _writing = far.writing.lock().unwrap_or_else(|e| e.into_inner());
+                let _writing = lock(&far.writing);
                 {
-                    let mut tls = far.tls.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut tls = lock(&far.tls);
                     tls.0.send_close_notify();
                     let _ = take_records(&mut tls);
                 }
@@ -1063,7 +1063,7 @@ impl Far {
         loop {
             let mut open = true;
             {
-                let mut tls = far.tls.lock().unwrap_or_else(|e| e.into_inner());
+                let mut tls = lock(&far.tls);
                 let mut taken = &raw[..read];
                 loop {
                     if !taken.is_empty() {
@@ -1280,8 +1280,14 @@ fn serve_keyed(conn: UnixStream, head: &[u8], keyed: &Keyed, counts: &Counts) {
     far.close();
 }
 
+/// A lock that a thread which panicked while holding it does not poison for the others: what it guards is still
+/// used, as everywhere in Workroom (`engine::lock`).
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn count(counts: &Counts, place: &str, passed: bool) {
-    let mut c = counts.lock().unwrap_or_else(|e| e.into_inner());
+    let mut c = lock(counts);
     let place = if c.len() >= MAX_PLACES && !c.contains_key(place) {
         OTHER_PLACES
     } else {
@@ -1427,10 +1433,7 @@ impl Proxy {
 
     /// The counts so far: for each place, how many requests passed and how many were refused.
     pub fn summary(&self) -> BTreeMap<String, (u64, u64)> {
-        self.counts
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        lock(&self.counts).clone()
     }
 }
 

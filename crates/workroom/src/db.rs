@@ -257,6 +257,12 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("resume_after_limit", "chain", "INTEGER NOT NULL DEFAULT 0"),
         ("resume_after_limit", "hop", "INTEGER NOT NULL DEFAULT 0"),
         ("resume_after_limit", "tries", "INTEGER NOT NULL DEFAULT 0"),
+        // the cut turn itself, which never counts as a turn that went on after it (0 in a row from before)
+        (
+            "resume_after_limit",
+            "cut_turn",
+            "INTEGER NOT NULL DEFAULT 0",
+        ),
     ] {
         let have = rows(conn, &format!("PRAGMA table_info({table})"), [])?
             .iter()

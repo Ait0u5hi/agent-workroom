@@ -340,11 +340,39 @@ fn kill_unit(unit: &str) {
 pub(super) fn end_program(child: &Mutex<Child>) {
     let mut child = lock(child);
     if let Ok(None) = child.try_wait() {
-        if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
-            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-        }
+        kill_group(&child);
     }
     let _ = child.kill();
+}
+
+/// End the process group that `child` leads (it was started with `process_group(0)`), so that what it started ends
+/// with it. Only for a program that has not been waited for yet: until then its number, and so its group's, cannot
+/// be given to another process.
+fn kill_group(child: &Child) {
+    if let Some(pid) = i32::try_from(child.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    }
+}
+
+/// One line read from an agent program's output, at most `max` bytes, into `buf` (emptied first).
+enum Line {
+    Read,
+    /// The output ended, or could not be read.
+    End,
+    /// Longer than `max`: the rest of it is not read.
+    TooLong,
+}
+
+fn read_line(reader: &mut impl BufRead, buf: &mut Vec<u8>, max: usize) -> Line {
+    buf.clear();
+    match reader.take(max as u64 + 1).read_until(b'\n', buf) {
+        Ok(0) | Err(_) => Line::End,
+        Ok(_) if buf.len() > max => Line::TooLong,
+        Ok(_) => Line::Read,
+    }
 }
 
 /// Take a scope that has ended out of systemd's list. A scope whose program was ended while the scope was still
@@ -2051,6 +2079,19 @@ fn names_the_page(host: &str, port: u16, started: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agents_lines_are_read_up_to_the_bound_and_a_longer_one_is_said() {
+        let mut r = BufReader::new(&b"one\ntwo is long\nend"[..]);
+        let mut buf = Vec::new();
+        assert!(matches!(read_line(&mut r, &mut buf, 8), Line::Read));
+        assert_eq!(buf, b"one\n");
+        assert!(matches!(read_line(&mut r, &mut buf, 8), Line::TooLong));
+        let mut r = BufReader::new(&b"last"[..]);
+        assert!(matches!(read_line(&mut r, &mut buf, 8), Line::Read));
+        assert_eq!(buf, b"last", "a last line without its end is still a line");
+        assert!(matches!(read_line(&mut r, &mut buf, 8), Line::End));
+    }
 
     #[test]
     fn refusals_say_what_is_missing_one_way_and_by_where_it_was_named() {

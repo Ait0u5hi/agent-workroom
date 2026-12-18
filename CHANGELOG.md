@@ -28,6 +28,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Contributors: `make hooks` says what to run (`make setup`, once per clone; its worktrees share it), and in a copy
   in no git repository, such as a sandbox's, it says NOT RUN instead of failing; the public-text check's tests make
   their own repositories there too, with `GIT_DIR` pointing nowhere (#264).
+- A turn ends as soon as its agent program does: it no longer waits up to two seconds for the threads that watch its
+  quiet time and its sign-in to take their next look (#234).
+- Adding a project by its address, and the fetch of a base's remote branch, no longer wait for an SSH connection kept
+  open for later (`ControlPersist`) once git has ended; asking a program on this machine (its version, whether it is
+  signed in) likewise answers once the time is up even when it left something running on its output (#231).
 - The page checks wait for what they need (an element, a text, the page settled) instead of fixed sleeps, so they run
   faster and fail less on a busy machine (#229).
 - New task takes attachments as the reply box does (Attach files, a paste, a drop), and they go with the task's
