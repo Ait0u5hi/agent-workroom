@@ -557,13 +557,6 @@ impl Engine {
                 ),
                 json!({"kind": "left"}),
             );
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "UPDATE rooms SET queue = ?1 WHERE id = ?2",
-                    params![serde_json::to_string(&queue).unwrap_or_default(), id],
-                )
-            });
             if queue.is_empty() {
                 let _ = self.room_line(
                     id,
@@ -573,6 +566,13 @@ impl Engine {
                     json!({"kind": "settled"}),
                 );
             }
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE rooms SET queue = ?1 WHERE id = ?2",
+                    params![serde_json::to_string(&queue).unwrap_or_default(), id],
+                )
+            });
             drop(_one);
             self.room_changed(id);
             return self.room_next(id);
@@ -808,16 +808,8 @@ impl Engine {
                         )
                     });
                 }
-                let _ = self.db(|c| {
-                    db::exec(
-                        c,
-                        "UPDATE rooms SET current = 0, turn = 0 WHERE id = ?1",
-                        params![id],
-                    )
-                });
-                let _ = self.rec("workroom", "room.turn", &format!("room/{id}"),
-                    json!({"task": task_id, "turn": turn_id, "state": if lost.is_some() { json!("failed") } else { turn["state"].clone() },
-                        "chars": if lost.is_some() { 0 } else { text.chars().count() }}));
+                // The settled line is written before the room stops counting the agent as answering, so nobody
+                // reading the room sees it at rest without the line that says so.
                 let after = self.room_row(id).unwrap_or(Value::Null);
                 if Self::room_queue(&after).is_empty() {
                     let _ = self.room_line(
@@ -828,6 +820,16 @@ impl Engine {
                         json!({"kind": "settled"}),
                     );
                 }
+                let _ = self.db(|c| {
+                    db::exec(
+                        c,
+                        "UPDATE rooms SET current = 0, turn = 0 WHERE id = ?1",
+                        params![id],
+                    )
+                });
+                let _ = self.rec("workroom", "room.turn", &format!("room/{id}"),
+                    json!({"task": task_id, "turn": turn_id, "state": if lost.is_some() { json!("failed") } else { turn["state"].clone() },
+                        "chars": if lost.is_some() { 0 } else { text.chars().count() }}));
             }
             self.room_changed(id);
         }
