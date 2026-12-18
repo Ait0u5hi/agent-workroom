@@ -294,3 +294,23 @@ fn a_tool_call_is_summed_up_in_one_line() {
     );
     assert!(summarize("Other", &json!({"k": 1})).contains("\"k\""));
 }
+
+#[test]
+fn the_agent_is_told_git_reads_and_what_finish_does_so_it_does_not_guess() {
+    // Since the read-only git view, telling the agent "do not run git" kept it from the history it can read; and an
+    // agent that was not told what Finish does told the person Finish would run the whole check.
+    for note in [AUTHOR_NOTE, AUTHOR_NOTE_ACP] {
+        assert!(!note.contains("do not run git"), "{note}");
+        assert!(
+            note.contains("Git there reads the project's history read-only"),
+            "{note}"
+        );
+        assert!(note.contains("do not commit, branch or push"), "{note}");
+        assert!(
+            note.contains("Finish merges the task's branch into the project's base branch")
+                && note.contains("command for after Finish")
+                && note.contains("Finish runs no check of its own"),
+            "{note}"
+        );
+    }
+}
