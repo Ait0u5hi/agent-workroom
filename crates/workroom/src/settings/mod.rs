@@ -142,7 +142,8 @@ pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
 pub const BACKUP_KEEP: &str = "backup.keep";
 
 /// Whether a task's first turn, and Update from the base, fetch the remote branch a project's base follows and say
-/// when the base is behind it (`engine::base_remote`): `on`, the default, or `off`. It reaches nothing an agent can
+/// when the base is behind it, with a button that brings it up to date (`engine::base_remote`): `on`, the default;
+/// `update`, which brings the base up to date by itself first where that loses nothing (a fast-forward); or `off`. It reaches nothing an agent can
 /// use, so it is not one a project has of its own (those are about its agents) and it asks nothing again.
 pub const BASE_CHECK_REMOTE: &str = "base.check_remote";
 
@@ -456,6 +457,12 @@ impl Settings {
     /// check would refuse reads as on, the default.
     pub fn base_check_remote(&self) -> bool {
         self.word(BASE_CHECK_REMOTE) != Some("off")
+    }
+
+    /// Is the base brought up to date with its remote branch by itself, before a task starts and at Update from the
+    /// base ([`BASE_CHECK_REMOTE`] `update`)? Only the person's own word turns it on.
+    pub fn base_updates_itself(&self) -> bool {
+        self.word(BASE_CHECK_REMOTE) == Some("update")
     }
 
     /// Does an item a webhook made run its first step's actions by itself?

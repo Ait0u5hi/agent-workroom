@@ -14,9 +14,15 @@ copy of your files. What it wrote comes back through one checked path, and you r
    no hook, no question and a 10-second limit (`engine/base_remote.rs`, `worktree::fetch_upstream`). When the base
    is behind it, the task says so in its conversation (`task.base_behind`). The fetch writes only that branch's
    remote-tracking ref (`refs/remotes/...`): no tag, no other branch, never one of your branches, and nothing is
-   merged or reset; bringing your base up to date stays yours to do. A fetch that fails is a quiet
-   record entry (`task.base_fetch_failed`) and holds up nothing. A repository whose base follows no remote does
-   nothing; `base.check_remote = "off"` turns the look off.
+   merged or reset by the look. The note has an Update button: pressed, Workroom fetches again and moves the base
+   forward to the remote branch only as a fast-forward (`worktree::fast_forward`, as `git pull --ff-only`): refused
+   when the base has commits of its own, while a rebase or bisect is on it, or where a change not committed would be
+   overwritten; moved in the worktree that has it checked out with `git merge --ff-only` and no hook, else as the
+   branch only, from the commit just read (`project.base_update`). Then the task is updated from it when its work is
+   at rest. `base.check_remote = "update"` does that by itself before a task's worktree is made and before Update
+   from the base merges, and says why where it cannot. A fetch that fails is a quiet record entry
+   (`task.base_fetch_failed`) and holds up nothing. A repository whose base follows no remote does nothing;
+   `base.check_remote = "off"` turns the look off.
 2. The worktree's files are copied into an empty work copy, without git metadata. Where the file system can
    (Btrfs, XFS), a file's blocks are cloned copy-on-write instead of read and written: still a file of its own, which
    an edit on either side does not reach; elsewhere the bytes are copied.

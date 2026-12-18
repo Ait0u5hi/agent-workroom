@@ -32,6 +32,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.clone` | cloned {url} | Workroom |
 | `project.new_folder` | made a new folder {path} | Workroom |
 | `project.track` | started tracking a folder with git | Workroom |
+| `project.base_update` | moved the project's {base} forward to {upstream} ({commits} commits) | Workroom |
 | `project.check_command` | set the check command to {command} | Workroom |
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |
 | `project.check_carry` | set what the check carries in to {carry} | Workroom |

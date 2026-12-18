@@ -242,8 +242,13 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 4] = [
         &[
             (
                 "on",
-                "On",
-                "Fetch the base's remote branch when a task starts, and say if the base is behind it",
+                "Tell me",
+                "Fetch the base's remote branch when a task starts, and say if the base is behind it, with a button that brings it up to date",
+            ),
+            (
+                "update",
+                "Bring it up to date",
+                "Before a task starts, move the base forward to its remote branch by itself, where that loses nothing; else say why",
             ),
             ("off", "Off", "Fetch nothing; say nothing"),
         ],
@@ -498,14 +503,14 @@ pub const SETTINGS: [Setting; 23] = [
     Setting::new(
         BASE_CHECK_REMOTE,
         "WORKROOM_BASE_CHECK_REMOTE",
-        Shape::Word(&["on", "off"]),
-        "whether a task's first turn and Update from the base fetch the one remote branch the project's base branch follows (origin's main for main, say) and say in the task when the base is behind it; only that branch's remote-tracking ref is written, never a branch of yours: on or off (default on)",
+        Shape::Word(&["on", "update", "off"]),
+        "whether a task's first turn and Update from the base fetch the one remote branch the project's base branch follows (origin's main for main, say) and say in the task when the base is behind it, with a button that moves it forward (on, the default); update moves the base forward by itself first, only as a fast-forward (never when the base has commits of its own, or a change not committed would be overwritten); off fetches nothing: on, update or off (default on)",
     )
     .default("on")
     .page(
         "advanced",
         "Look at the base's remote",
-        "When a task starts, Workroom fetches the remote branch its project's base follows and says in the task if the base is behind it. Your own branches are never changed. Off: nothing is fetched.",
+        "When a task starts, Workroom fetches the remote branch its project's base follows (origin's main, say). Tell me: the task says if the base is behind it, with a button to bring it up to date. Bring it up to date: done by itself before the task starts, only where nothing of yours is lost (a fast-forward, as git pull --ff-only). Off: nothing is fetched.",
     )
     .empty_is_default(),
     Setting::new(

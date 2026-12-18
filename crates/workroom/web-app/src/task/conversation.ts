@@ -29,7 +29,9 @@ export type Block =
   | { t: "event"; key: string; kind: string; text: string; cls?: string }
   | { t: "turnEnd"; key: string; text: string; bad: boolean }
   | { t: "wake"; key: string; ts?: number; ids: number[]; text: string; from: { name: string; item: number }[] }
-  | { t: "check"; key: string; passed: boolean; words: string; command: string; output: string };
+  | { t: "check"; key: string; passed: boolean; words: string; command: string; output: string }
+  // The project's base is behind its remote branch: the note, with a button that brings it up to date (until it has).
+  | { t: "behind"; key: string; text: string; project: number; task: number; base: string; done: boolean };
 
 // `review` and `decision_reversed` are events of earlier versions, which ran a review of their own and kept agents'
 // decisions: a task that has them still shows them, each as one line. Nothing makes them now.
@@ -244,6 +246,13 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
           const always = d.decision === "allow_always" ? ` · from now on${d.prefix ? ` for "${d.prefix}"` : ""} ${SCOPE_WORDS[d.scope] ?? SCOPE_WORDS.task}` : "";
           setState(s, you ? "allowed" : "", you ? `you allowed it${always}` : "", you ? "" : `Went ahead: ${d.message ?? "a rule allowed it"}`);
         }
+      } else if (k === "note" && d.warn && d.base_behind?.project) {
+        const bb = d.base_behind;
+        alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", project: Number(bb.project), task: Number(bb.task ?? 0), base: String(bb.base ?? "main"), done: false });
+      } else if (k === "note" && d.base_updated) {
+        // The base was brought up to date: the notes before it say so, and offer it no more.
+        for (const b of blocks) if (b.t === "behind") b.done = true;
+        alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
       } else if (k === "note" && d.warn) {
         // A note the person should read (the base is behind its remote, say): a line of its own, never folded into
         // the setup group, whose line shows only the latest note.
