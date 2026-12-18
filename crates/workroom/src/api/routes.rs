@@ -135,7 +135,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "settings"]) => engine.settings_view(),
         ("POST", ["api", "restart"]) => restart(engine),
         ("GET", ["api", "doctor"]) => engine.doctor_view(),
-        ("GET", ["api", "agent-programs"]) => engine.agents_view(),
+        ("GET", ["api", "agent-programs"]) => {
+            engine.agents_view(req.query.get("fresh").is_some_and(|v| v == "1"))
+        }
         // Named agents live in an organization, under its path; a project's are those of the organization it is in.
         ("GET", ["api", "projects", id, "agents"]) => engine.named_agents_of_project(id_of(id)?),
         ("GET", ["api", "orgs"]) => engine.orgs_view(),
@@ -148,6 +150,13 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "orgs", org, "agents", id, "remove"]) => {
             engine.remove_named_agent(org, id)
         }
+        // Goals: files of an organization that group work across its projects (`crate::goals`), and a task's goal.
+        ("GET", ["api", "goals"]) => engine.all_goals(),
+        ("GET", ["api", "orgs", org, "goals"]) => engine.goals_view(org),
+        ("POST", ["api", "orgs", org, "goals"]) => engine.add_goal(org, &body),
+        ("POST", ["api", "orgs", org, "goals", id]) => engine.change_goal(org, id, &body),
+        ("POST", ["api", "orgs", org, "goals", id, "remove"]) => engine.remove_goal(org, id),
+        ("POST", ["api", "tasks", id, "goal"]) => engine.set_task_goal(id_of(id)?, &body),
         // Workflows: files of an organization, a person's move of a task, and a project's board. The workflow a
         // project's new tasks get is a key of its settings.
         ("GET", ["api", "orgs", org, "workflows"]) => engine.workflows_view(org),
@@ -195,7 +204,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 req.query.get("workflow").map(String::as_str),
             )
         }
-        ("GET", ["api", "accounts"]) => engine.accounts_view(),
+        ("GET", ["api", "accounts"]) => {
+            engine.accounts_view(req.query.get("fresh").is_some_and(|v| v == "1"))
+        }
         ("POST", ["api", "accounts"]) => engine.add_account(&body),
         ("POST", ["api", "accounts", id]) => engine.change_account(id, &body),
         ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id),

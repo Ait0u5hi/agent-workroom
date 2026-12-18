@@ -197,6 +197,11 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         // that organization's name and standing notes as they were when the task was made: what its author is told
         ("tasks", "org_name"),
         ("tasks", "org_notes"),
+        // the goal of its organization the task is in, by its file's id (`crate::goals`); empty is none. Its name and
+        // notes as they were when the task was put in it: what its agent is told
+        ("tasks", "goal"),
+        ("tasks", "goal_name"),
+        ("tasks", "goal_notes"),
         // what a project is: empty for a person's own, "chats" for the one Workroom keeps for quick chats
         ("projects", "kind"),
         // the workflow the task is on, by its id, and the SHA-256 of its file as it was when the task was made:

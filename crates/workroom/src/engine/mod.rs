@@ -50,9 +50,11 @@ mod budgets;
 mod chats;
 mod check;
 mod composer;
+mod copilot_login;
 mod examples;
 mod gate;
 mod git_view;
+mod goals;
 mod health;
 mod intake;
 mod mcp;
@@ -71,6 +73,7 @@ mod referred;
 mod rest;
 mod restart;
 mod rooms;
+mod said;
 mod session;
 mod settings_page;
 mod task_agent;
@@ -823,6 +826,13 @@ impl Engine {
         engine.load_offers();
         engine.probe_agents();
         engine.start_schedules();
+        // What Accounts shows is asked once now, so the first visit to it does not wait on the programs (`said.rs`).
+        let warm = Arc::clone(&engine);
+        let _ = std::thread::Builder::new()
+            .name("accounts-warm".into())
+            .spawn(move || {
+                let _ = warm.accounts_view(false);
+            });
         Ok(engine)
     }
 

@@ -1,10 +1,10 @@
 import { useState } from "react";
-import { KeyRound, Pencil, Plus, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
+import { KeyRound, Pencil, Plus, RotateCw, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
 import { useOrgs } from "@/lib/org";
-import { useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named } from "@/lib/queries";
+import { checkAgain, useAccounts, useAgentPrograms, useAgentsOf, type NamedAgent as Named } from "@/lib/queries";
 import { modelNotListed, readiness, runNewWorkAs, wayOf, type Account, type Quota, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { Page } from "./Page";
@@ -30,6 +30,8 @@ export default function AccountsPage() {
   const [dialog, confirm] = useConfirm();
   const [editing, setEditing] = useState<{ account: Account | null } | null>(null);
   const [keyFor, setKeyFor] = useState<Account | null>(null);
+  const [checking, setChecking] = useState(false);
+  const again = async () => { setChecking(true); await checkAgain(); setChecking(false); };
 
   const all = q.data?.accounts ?? [];
   const shown = all.filter((a) => !(a.default && !a.found));
@@ -60,7 +62,14 @@ export default function AccountsPage() {
     >
       <ConsentNote needed={q.data?.consent_needed} />
       <ProblemNote problem={q.data?.problem} />
-      <ListCard id="account-list" title="Your accounts" count={q.data ? shown.length : undefined}>
+      <ListCard id="account-list" title="Your accounts" count={q.data ? shown.length : undefined}
+        actions={q.data ? (
+          <Button id="account-check" variant="outline" className="wb-press h-9 rounded-full" disabled={checking}
+            title="Ask every program and server again now: what is shown is what each said up to a minute ago"
+            onClick={() => void again()}>
+            <RotateCw className={cn(checking && "motion-safe:animate-spin")} />{checking ? "Checking…" : "Check again"}
+          </Button>
+        ) : undefined}>
         {q.isError ? <ErrorState name="accounts" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
           : q.isPending ? <LoadingRows label="Asking each program for its sign-in" />
           : shown.length === 0 ? (

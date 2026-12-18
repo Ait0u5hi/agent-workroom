@@ -246,8 +246,15 @@ The Agents page (`engine/agents_page.rs`) runs each agent program on the host, o
 its `--version`, and its own question "am I signed in?" where it has one (`claude auth status`, `agy login --status`).
 Each runs with the person's own home folder, as the program would in their terminal, in the system's temporary folder,
 with no input, for at most 15 seconds; no prompt is sent and no model is called. Of Claude Code's answer only whether it
-is signed in, how, and until when are kept; its account is dropped. Workroom does not open a sign-in file: for a program
-with no such question it only looks whether the file is there.
+is signed in, how, and until when are kept; its account is dropped. Copilot CLI has no such question, and keeps the
+account it signed in, and on a machine with no keyring the token too, in its own state file (`config.json`, JSON with
+comment lines): Workroom reads only that file's shape, whether it names a signed-in account and whether a token entry
+for it is there and not empty (`engine/copilot_login.rs`). A token's characters are skipped over as the file is read,
+never copied out or kept, the bytes read are overwritten with zeros before they are let go, and the account's name is
+compared and dropped. No other sign-in file is opened. What each program said is kept in memory a short while
+(`engine/said.rs`): a version until the program's file changes, a sign-in for 30 seconds or until its file changes,
+what an account says of its use for a minute, shown while it is asked again in the background. "Check again" asks
+everything again at once.
 
 An account (`agent/src/accounts.rs`, `engine/accounts.rs`) is an agent program with the folder it keeps one login in,
 written in the settings file; each kind's default login is one without being written. An account of an open ACP agent
@@ -292,6 +299,13 @@ agents, has the organization's id as `detail.org`; an agent at work outside the 
 `agent:ORG/ID`. Earlier entries are not rewritten: an entry with no `detail.org` is from before, or is about the
 machine. (Each entry's own top-level `org`, which the record has had from its first entry, is still `local` for
 every entry of this machine: it names the installation, not one of the person's organizations.)
+
+A goal (`goals.rs`, `engine/goals.rs`, [goals.md](goals.md)) is a file in an organization's `goals/` folder: what work
+across its projects is for. It holds the same closed kind of header (`schema_version`, `name`, `about`, `status`) and
+notes, and nothing of the machine. A task is put in a goal of its own organization by the person (made in it, or
+moved), or by being made by an item that is in one; it keeps the goal's id, name and notes in its row, and its agent
+is told them after the organization's. A goal gives a task nothing more to reach or do, except with
+`messages.reach` `goal` (below), which "Before you start" names.
 
 A workflow (`workflows/`, `engine/workflows.rs`, [workflows.md](workflows.md)) is one YAML file in the
 `workflows/` folder of an organization: the steps a task goes through, written by the person. Workroom has no steps
@@ -539,8 +553,13 @@ session with that server. What is promised:
 - **Every message is in the record**: `message.send` by the sending agent, with its text and SHA-256;
   `message.deliver` for each giving; `message.release` and `message.drop` by the person; and a turn a message
   started as `prompt.send` by `workroom`, with the message as `principal`.
-- **"Before you start" names it.** The setting's line is part of the consent text when it is `project` or `family`,
-  so turning it on or widening it asks again; `off` asks nothing.
+- **Another project only through a goal.** With `messages.reach` `goal`, an agent's peers are the items of its own
+  project and those of its task's goal in the organization's other projects; an item of another project in no goal,
+  in another goal or in another organization is never one, and a message to it is refused as to any item that is
+  not a peer. The goal is the one the task keeps in its row, put there by the person (or inherited from the item
+  that made it), never one an agent names. A test in `crates/workroom/tests/flow_goals.py` holds it.
+- **"Before you start" names it.** The setting's line is part of the consent text when it is `project`, `goal` or
+  `family`, so turning it on or widening it asks again; `off` asks nothing.
 - **What this does not hold.** What agents say is not checked: an agent can pass on anything it read to another
   item's agent, which may act on it within its own rules. A session with messages on has the bridge and the proxy
   even with no place on its list; the proxy then refuses every tunnel and every plain request but Workroom's own

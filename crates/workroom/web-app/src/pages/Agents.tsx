@@ -33,7 +33,7 @@ import { useAppState } from "../lib/appState";
 import { useOrgPlace } from "../lib/org";
 import { OtherOrgs } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
-import { againAgents, agentsPath, useAccounts, useAgentPrograms, useBudgets, useOrgAgents, useTools, type NamedAgent } from "../lib/queries";
+import { againAgents, agentsPath, checkAgain, useAccounts, useAgentPrograms, useBudgets, useOrgAgents, useTools, type NamedAgent } from "../lib/queries";
 import { go, place } from "../lib/route";
 import { toast } from "../shell/toast";
 import { newTask } from "../views/NewTask";
@@ -439,6 +439,8 @@ function programState(p: any): Ready {
 function Programs() {
   const q = useAgentPrograms({ staleTime: 60_000 });
   const programs: any[] = q.data?.agents ?? [];
+  const [checking, setChecking] = useState(false);
+  const again = async () => { setChecking(true); await checkAgain(); setChecking(false); };
   return (
     <section id="agent-programs" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-end gap-3">
@@ -446,8 +448,8 @@ function Programs() {
           <h2 className="text-balance font-display text-xl font-bold tracking-tight">Agent programs on this machine</h2>
           <p className="max-w-prose text-sm text-muted-foreground">Each signs in to your own account, in a terminal, with its own command; Workroom never sees or keeps a sign-in.</p>
         </div>
-        <Button id="ag-check" variant="outline" className="wb-press h-9 rounded-full" disabled={q.isFetching} onClick={() => void q.refetch()}>
-          <RotateCw className={cn(q.isFetching && "motion-safe:animate-spin")} />{q.isFetching ? "Checking…" : "Check again"}
+        <Button id="ag-check" variant="outline" className="wb-press h-9 rounded-full" disabled={checking || q.isFetching} onClick={() => void again()}>
+          <RotateCw className={cn((checking || q.isFetching) && "motion-safe:animate-spin")} />{checking || q.isFetching ? "Checking…" : "Check again"}
         </Button>
       </div>
       {q.isError ? <div className="rounded-2xl border bg-card"><ErrorState name="agent-programs" title="The programs didn’t answer" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>

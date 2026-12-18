@@ -291,7 +291,7 @@ def accounts(base, others):
         hw.start(); others.append(hw)
         status, said = hw.call("POST", "/api/settings", {"key": "port", "value": "7499"})
         shown = hw.ok("GET", "/api/settings")
-        check(status == 200 and "messages.reach is project, family or off, not \"everyone\", so it reads as off" in (shown["problem"] or ""),
+        check(status == 200 and "messages.reach is project, goal, family or off, not \"everyone\", so it reads as off" in (shown["problem"] or ""),
               "a word a setting does not take, set where Workroom started, does not refuse the saving of another setting, and is said",
               f"{status} {said} {shown['problem']}")
         hw.kill(signal.SIGTERM)

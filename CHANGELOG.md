@@ -14,6 +14,24 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   (llama.cpp's `GET /props` says `modalities.vision`; without its vision part it refuses a message with a picture, and
   the turn failed), and an ACP agent that says it takes none is no longer sent the words alone. Pasted pictures get a
   name from the time they were pasted instead of all being `image.png`.
+- Goals: what work across an organization's projects is for, one file each in its `goals/` folder (`name`, `about`,
+  `status` and notes; docs/goals.md). A task is put in a goal when it is made (`"goal"` in `POST /api/tasks`) or
+  later (`POST /api/tasks/N/goal`); an item a workflow made is in its maker's goal. Its agent is told the goal and its
+  notes as they were then. `GET /api/goals` lists every goal with how many of its tasks are open and finished. The new
+  `messages.reach` word `goal` lets an agent message the items of its goal in the organization's other projects too;
+  "Before you start" names it. The record has `goal.add`, `goal.change`, `goal.remove` and `task.goal`.
+- The page has a Goals page (Organization in the side column): each goal of the organization with what waits on you,
+  what runs, what is open and finished, in how many projects, and its open tasks; make, edit and remove goals there.
+  New task has a Goal menu with the active goals of the project's organization, and the Overview a Goals list.
+- Accounts and Agents say that GitHub Copilot CLI is signed in when `copilot login` kept its token in Copilot's own
+  `config.json` (a machine with no keyring); before, the row said "Sign-in not known" whatever the file held. Only the
+  file's shape is read: whether it names a signed-in account and whether a token entry for it is there. The token is
+  skipped over, never kept, and the account's name is dropped. A file that names the account but keeps no token says
+  the token is in the system keyring, which a task's sandbox cannot reach.
+- Accounts opens at once: what each program said (its version, its sign-in, `agy usage --json`, a model server's
+  `/v1/models`) is kept a short while and asked again in the background, where every visit waited some 2 seconds for
+  the programs. "Check again" on Accounts and Agents asks every program again now.
+
 - The page works when it is opened at a plain-http address that is not this machine's own name (another computer on
   the network, a Tailscale name, a host name, after the page password). There the browser leaves out
   `crypto.randomUUID` and the Clipboard API, and attaching a file in New task or the reply box blanked the whole page;
