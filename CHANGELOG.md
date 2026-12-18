@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `GET /api/accounts` no longer gives a model-server account (a local model) its agent program's install page as
+  `install_docs`: it has nothing to install.
 - Update main (the button on the note that a project's base is behind its remote) no longer refuses a base with
   commits of its own: where work was finished into main here and is not on the remote yet, and the remote moved on,
   it merges the remote branch into main with a merge commit, keeping those commits, and the task is updated from it.
