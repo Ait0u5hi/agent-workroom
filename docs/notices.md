@@ -31,7 +31,8 @@ words, a place to open it, and where things you knew have moved to (`crates/work
 new window lists it; it opens from the ··· menu beside Settings, and from its notification. After an update, the
 first start tells what is new since the last start with one notification (one entry by its title, several as a
 count with their titles). A new install is told nothing: everything there is new to you, and the first-run steps
-show it. The window never opens by itself. A change goes in the list when someone who used Workroom yesterday would
+show it. An install counts as new only while nothing was made or set in it (no project, item, team chat, account,
+setting in the file or organization of your own), so one updated from before the list is told even with no item. The window never opens by itself. A change goes in the list when someone who used Workroom yesterday would
 notice it today; fixes and inner changes stay in the changelog.
 
 Browser notifications, turned on in Settings, are separate: they announce asks and ready items while the page is
