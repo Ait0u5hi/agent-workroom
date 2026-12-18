@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The page checks wait for what they need (an element, a text, the page settled) instead of fixed sleeps, so they run
+  faster and fail less on a busy machine (#229).
 - An agent can propose a follow-up task with Workroom's `propose_task` tool: it waits in Needs you until you start
   it or dismiss it, and nothing starts by itself (#256).
 - An ACP agent (Antigravity CLI, Copilot CLI, Hermes Agent, any other) can ask you a question mid-turn with Workroom's

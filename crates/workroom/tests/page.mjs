@@ -53,7 +53,7 @@ try {
   ok(await b.evaluate("!document.querySelector('#consent-banner').hidden"), "put off, the page says that no agent starts until it is read");
   await b.click("#consent-open"); await b.wait("#consent:not([hidden])", 5000);
   await b.click("#consent-accept"); await b.until("document.querySelector('#consent').hidden && document.querySelector('#consent-banner').hidden", "the acceptance");
-  await b.goto(url); await b.wait("#project-path", 5000); await sleep(300);
+  await b.goto(url); await b.wait("#project-path", 5000); await b.settle();
   ok(await b.evaluate("document.querySelector('#consent').hidden"), "accepted once, it is not asked again");
 
   // Settings: seen and changed on the page, saved to the file, used without a restart.
@@ -369,7 +369,7 @@ try {
   ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`) && fs.existsSync(`${repo}/other.txt`), "looked at again, it is merged, onto the base branch as it is now");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");
-  await b.evaluate("location.reload()"); await sleep(500); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').dataset.id === '2' && !document.querySelector('#task').hidden", "the task to open again");
+  await b.reload(); await b.until("document.readyState === 'complete' && document.querySelector('#t-key').dataset.id === '2' && !document.querySelector('#task').hidden", "the task to open again");
   ok(true, "a reload opens the same task again");
   ok(await b.evaluate("document.querySelector('#t-key').textContent") === await b.evaluate("document.querySelector('#t-meta').textContent.split('  ·  ')[0]"),
     "the task is called by its project and title, not by a number");
@@ -456,7 +456,7 @@ try {
   await b.until("/1 running · Workroom/.test(document.title)", "the title to count what runs");
   ok(true, "while the agent works, the conversation ends with a row that says so and how long, and the title counts it");
   // The details beside it count the same time, by the same clock: not the time when the panel was last drawn.
-  await sleep(3500);
+  await b.until("parseInt(document.querySelector('#working .w-time')?.textContent ?? '', 10) >= 3", "the working line to count 3 s", 15000);
   const clocks = await b.evaluate("[document.querySelector('#working .w-time').textContent, [...document.querySelectorAll('#d-facts dt')].find((e) => e.textContent === 'Runtime')?.nextElementSibling?.textContent ?? '']");
   ok(/^\d+s$/.test(clocks[0]) && parseInt(clocks[0], 10) >= 3 && clocks[1].split(" · ")[0] === clocks[0],
     "the details' Runtime and the working line say the same time worked, and both count up", JSON.stringify(clocks));
@@ -536,7 +536,7 @@ try {
     && await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).textContent`) === wordsBefore,
     "a picture pasted into the box is attached to the message, shown as the picture, and adds no words", `${await b.text("#cm-chips")} | ${wordsBefore}`);
   // Taken off again with their ×: the messages below go without them.
-  for (let i = 0; i < 4 && await b.evaluate("!!document.querySelector('#cm-chips .cm-chip button')"); i++) { await b.evaluate("document.querySelector('#cm-chips .cm-chip button').click()"); await sleep(200); }
+  for (let i = 0; i < 4 && await b.evaluate("!!document.querySelector('#cm-chips .cm-chip button')"); i++) { await b.evaluate("document.querySelector('#cm-chips .cm-chip button').click()"); await b.settle(); }
   ok(await b.evaluate("!document.querySelector('#cm-chips .cm-chip') && document.querySelector('#cm-chips').hidden"), "an attachment is taken off the message with its ×", await b.text("#cm-chips"));
   await b.write(ED, "say from the queue"); await b.click("#followup-send");
   await b.wait("#queue .qi", 5000);
@@ -583,7 +583,7 @@ try {
     // A toast is a passing note: it is put away here so it does not count as the box's place.
     await b.evaluate("document.querySelector('#toast').hidden = true");
     // The keyboard comes up for the reply box: it has the focus while the window is short, and not after.
-    await b.evaluate(name === "keyboard-up" ? "document.querySelector('#followup [contenteditable]').focus()" : "document.activeElement?.blur()"); await sleep(500);
+    await b.evaluate(name === "keyboard-up" ? "document.querySelector('#followup [contenteditable]').focus()" : "document.activeElement?.blur()"); await b.settle();
     const lay = await phoneLayout();
     const detail = `${w}x${h} ${JSON.stringify(lay)}`;
     ok(!lay.sideways && lay.out.length === 0, `on a ${name} screen (${w}x${h}) nothing in the task's head or reply box runs off the side`, detail);
@@ -591,7 +591,7 @@ try {
     ok(!lay.underBox && lay.atEnd && lay.chatHeight >= (name === "keyboard-up" ? 40 : Math.max(56, h * 0.15)), `on a ${name} screen the chat is at its end, above the box, with room to read`, detail);
     for (const [open, menu] of [["#cm-model", "model"], ["#cm-effort", "effort"], ["#cm-mode", "mode"], [null, "slash"]]) {
       if (open) await b.tap(open); else await b.write(ED, "/");
-      await b.wait(`#cm-menu[data-menu=${menu}]`, 5000); await sleep(200);
+      await b.wait(`#cm-menu[data-menu=${menu}]`, 5000); await b.settle();
       const m = await b.evaluate("(() => { const x = document.querySelector('#cm-menu').getBoundingClientRect(); return { left: Math.round(x.left), right: Math.round(x.right), top: Math.round(x.top), bottom: Math.round(x.bottom), W: innerWidth, H: innerHeight }; })()");
       ok(m.left >= 0 && m.right <= m.W && m.top >= 0 && m.bottom <= m.H, `on a ${name} screen the ${menu} menu opens inside the screen`, `${w}x${h} ${JSON.stringify(m)}`);
       if (pictures && menu === "model") await shot(`phone-${name}-model-menu.png`);
@@ -607,10 +607,10 @@ try {
   ok(small.length === 0, "on a phone every field is at least 16px, so Safari does not zoom the page in", JSON.stringify(small));
   // Safari's keyboard leaves the window as tall as it was and covers its bottom; the page learns the part that shows from
   // window.visualViewport. With the part that shows set as Safari reports it, the box sits just above the keyboard.
-  await b.evaluate("document.querySelector('#followup [contenteditable]').focus(); document.documentElement.style.setProperty('--vvh', '420px'); document.documentElement.style.setProperty('--vvt', '0px')"); await sleep(400);
+  await b.evaluate("document.querySelector('#followup [contenteditable]').focus(); document.documentElement.style.setProperty('--vvh', '420px'); document.documentElement.style.setProperty('--vvt', '0px')"); await b.settle();
   const kb = await phoneLayout();
   ok(kb.boxTop >= 0 && kb.boxBottom <= 421 && kb.boxBottom > 360 && kb.chatHeight >= 40 && kb.atEnd, "with Safari's keyboard up, the reply box sits above the keyboard and the chat shows above it", JSON.stringify(kb));
-  await b.evaluate("document.activeElement?.blur(); document.documentElement.style.setProperty('--vvh', `${innerHeight}px`)"); await sleep(300);
+  await b.evaluate("document.activeElement?.blur(); document.documentElement.style.setProperty('--vvh', `${innerHeight}px`)"); await b.settle();
   // The phone frame (page.css #app): nothing on any phone screen runs off the side. A task with words too long for the
   // screen (one unbroken word, a long title, a changed file with a long line) is opened on every view, sheet and dialog
   // at the smallest and a common phone width. A box that scrolls up and down (a view, the conversation, a dialog) must not
@@ -635,7 +635,7 @@ try {
     && md.imgs === 0 && md.b === 0 && /a script/.test(md.text) && /a file/.test(md.text) && /<b>stays text<\/b>/.test(md.text),
     "in the agent's Markdown only http(s) links are links, a picture is a link and not fetched, and HTML shows as text", JSON.stringify(md));
   // Scrolled as a person would (the conversation stays at its end unless a person moves it).
-  await b.evaluate(`document.querySelector("#stream").dispatchEvent(new WheelEvent("wheel")); [...document.querySelectorAll("#stream .md")].find((e) => e.querySelector("table"))?.scrollIntoView({ block: "center" })`); await sleep(300); await shot("markdown.png");
+  await b.evaluate(`document.querySelector("#stream").dispatchEvent(new WheelEvent("wheel")); [...document.querySelectorAll("#stream .md")].find((e) => e.querySelector("table"))?.scrollIntoView({ block: "center" })`); await b.settle(); await shot("markdown.png");
   const sideways = () => b.evaluate(`(() => {
     const W = document.documentElement.clientWidth, name = (e) => e.id ? "#" + e.id : e.tagName.toLowerCase() + [...e.classList].map((c) => "." + c).join("");
     const shown = (e) => e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden";
@@ -656,7 +656,7 @@ try {
       ["More", "document.querySelector('#tab-more').click()"], ["New task", "document.querySelector('#tab-new').click()"], ["Settings", "document.querySelector('#settings-open').click()"]];
     for (const [where, go] of places) {
       if (!where.startsWith("the task's") || where === "the task's conversation") await b.evaluate(closeAll);
-      await b.evaluate(go); await sleep(where === "the task's conversation" ? 1500 : 600);
+      await b.evaluate(go); await b.settle(5000);
       const x = await sideways();
       ok(!x.page && x.wider.length === 0 && x.out.length === 0, `at ${w}x${h} nothing on ${where} runs off the side, and the page itself does not scroll`, JSON.stringify(x));
       if (w === 390 && ["the task's conversation", "the task's review", "the task's details"].includes(where)) await shot(`phone-wide-${where.split(" ").pop()}.png`);
@@ -667,20 +667,22 @@ try {
   // small and a common phone size: each shows its pane and is marked as the one open.
   for (const [w, h] of [[320, 568], [390, 844]]) {
     await b.viewport(w, h); await b.evaluate(closeAll); await b.evaluate(`location.hash = 'task-${wide}'`);
-    await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').dataset.id", "the wide task"); await sleep(400);
+    await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').dataset.id", "the wide task"); await b.settle();
     for (const [tab, pane] of [["changes", "#pane-changes"], ["record", "#pane-record"], ["session", "#pane-session"]]) {
-      await b.tap(`#tabs [data-tab=${tab}]`); await sleep(400);
+      await b.tap(`#tabs [data-tab=${tab}]`);
       const st = await b.evaluate(`({ shown: !document.querySelector(${JSON.stringify(pane)}).hidden, on: document.querySelector("#tabs [data-tab=${tab}]").classList.contains("on") })`);
       ok(st.shown && st.on, `at ${w}x${h} tapping the task's ${tab} tab opens it`, JSON.stringify(st));
     }
   }
-  ok(/x{300}/.test(await b.evaluate(`location.hash = 'task-${wide}'; new Promise((r) => setTimeout(() => r(document.querySelector('#stream').textContent), 800))`)), "the unbroken word was in the conversation the check looked at");
+  await b.evaluate(`location.hash = 'task-${wide}'`);
+  await b.until("/x{300}/.test(document.querySelector('#stream')?.textContent ?? '')", "the unbroken word in the conversation", 10000).catch(() => {});
+  ok(/x{300}/.test(await b.text("#stream")), "the unbroken word was in the conversation the check looked at");
   // A stand-in for Safari's keyboard, which no Chromium has: window.visualViewport reports the part of the window that
   // shows (as Safari does, 336px of an 844px window under the keyboard, then slid down 120px), and the page must fit its
   // frame to that part on its own: the header and the whole reply box with its Send in view, the tab bar out of the way,
   // the conversation at its end, the page not scrolled. Put away, the frame is the whole window again.
   await b.viewport(390, 844); await b.evaluate(`location.hash = 'task-${slow}'`); await b.until("!document.querySelector('#task').hidden && !!document.querySelector('#composer [contenteditable]')", "the running task");
-  await b.evaluate(closeAll); await sleep(400);
+  await b.evaluate(closeAll); await b.settle();
   await b.evaluate(`(() => { const vv = visualViewport;
     window.__keyboard = (h, top) => { Object.defineProperty(vv, "height", { get: () => h, configurable: true }); Object.defineProperty(vv, "offsetTop", { get: () => top, configurable: true }); vv.dispatchEvent(new Event("resize")); };
     window.__noKeyboard = () => { delete vv.height; delete vv.offsetTop; vv.dispatchEvent(new Event("resize")); }; })()`);
@@ -688,20 +690,20 @@ try {
     const send = document.querySelector("#composer .cm-send");
     return { kb: document.documentElement.dataset.keyboard, head: Math.round(r("#top").top), box: Math.round(r("#composer").bottom), send: send ? Math.round(send.getBoundingClientRect().bottom) : null,
       tab: getComputedStyle(document.querySelector("#tabbar")).display, app: Math.round((document.querySelector("#app") || document.body).getBoundingClientRect().height), page: document.scrollingElement.scrollTop, atEnd: s.scrollHeight - s.scrollTop - s.clientHeight < 4 }; })()`);
-  await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).focus(); window.__keyboard(508, 0)`); await sleep(400);
+  await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).focus(); window.__keyboard(508, 0)`); await b.settle();
   let k = await fitted();
   ok(k.kb === "up" && k.head >= 0 && k.box <= 509 && k.box >= 440 && k.send !== null && k.send <= 509 && k.tab === "none" && k.page === 0 && k.atEnd,
     "with a keyboard over the bottom of the window, the frame fits what shows: header, reply box and Send in view, no tab bar", JSON.stringify(k));
   await shot("phone-keyboard-stand-in.png");
-  await b.evaluate("window.__keyboard(508, 120)"); await sleep(400);
+  await b.evaluate("window.__keyboard(508, 120)"); await b.settle();
   k = await fitted();
   ok(k.head >= 119 && k.box <= 629 && k.box >= 560 && k.page === 0, "when Safari slides the page up to show the field, the frame moves with what shows", JSON.stringify(k));
-  await b.evaluate("document.activeElement?.blur(); window.__noKeyboard()"); await sleep(500);
+  await b.evaluate("document.activeElement?.blur(); window.__noKeyboard()"); await b.settle();
   k = await fitted();
   ok(k.kb === "down" && k.app === 844 && k.head === 0 && k.tab !== "none", "with the keyboard put away the frame is the whole window and the tab bar is back", JSON.stringify(k));
   // A task with nothing said yet: the box still sits on the tab bar, with no gap under an empty conversation.
   await b.viewport(390, 844); await b.goto(`${url}#task-${fresh}`); await b.until("!document.querySelector('#task').hidden && document.querySelector('#t-key').dataset.id", "the fresh task");
-  await b.evaluate("document.querySelector('#toast').hidden = true; document.activeElement?.blur()"); await sleep(500);
+  await b.evaluate("document.querySelector('#toast').hidden = true; document.activeElement?.blur()"); await b.settle();
   const empty = await phoneLayout();
   ok(empty.out.length === 0 && empty.boxBottom <= empty.tab + 1 && empty.tab - empty.boxBottom < 40, "on a phone the reply box of a task with an empty conversation sits on the tab bar", JSON.stringify(empty));
   await shot("phone-empty-task.png");
@@ -710,7 +712,8 @@ try {
   ok(true, "the working row's Stop stops the agent");
   await b.until("/waits/.test(document.querySelector('#queue').textContent)", "the message to wait after the stop", 10000);
   await b.click("#queue .q-now"); await b.until("/from the queue/.test(document.querySelector('#stream').textContent)", "the waiting message to go", 30000);
-  ok(await b.evaluate("document.querySelector('#queue').children.length") === 0, "after a stop a waiting message is held, and Send now sends it");
+  await b.until("document.querySelector('#queue').children.length === 0", "the queue to empty", 10000).catch(() => {});
+  ok(await b.evaluate("document.querySelector('#queue').children.length") === 0, "after a stop a waiting message is held, and Send now sends it", await b.text("#queue"));
   // How full the conversation is: numbers by a ring, and words in its menu.
   // The ring is drawn from the newest turn's numbers, so it can go and come back while the sent message's turn starts;
   // and the turn's result (the model's whole window) comes before the answer about where it compacts, so wait for that.
@@ -863,7 +866,7 @@ try {
   ok(await b.evaluate("!document.querySelector('#ps-areas') && !document.querySelector('[data-section=decision-areas]')") && !/decision/i.test(await b.text("#project-settings")),
     "a project's settings ask for no decision areas", await b.text("#project-settings"));
   await b.click("#ps-close");
-  await b.evaluate("location.hash = 'decisions'"); await sleep(400);
+  await b.evaluate("location.hash = 'decisions'"); await b.settle();
   ok(await b.evaluate("!document.querySelector('#view-decisions') && !document.querySelector('[data-view=decisions]') && !/Decisions/.test(document.querySelector('#side')?.textContent ?? document.body.textContent)"),
     "there is no Decisions page: no entry in the left column, and no view behind its old address");
   await b.evaluate(`location.hash = 'task-${three}'`); await b.until("!document.querySelector('#task').hidden && /Done\\./.test(document.querySelector('#stream').textContent)", "the task again");

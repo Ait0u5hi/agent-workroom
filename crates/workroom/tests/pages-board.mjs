@@ -18,7 +18,7 @@ async function openCard(id) {
   await b.wait(`[data-card="${id}"] a[href="#task-${id}"]`, 20000);
   await b.click(`[data-card="${id}"] a[href="#task-${id}"]`);
   await b.wait(`${PANEL}[data-card-panel="${id}"]`, 10000);
-  await sleep(400);
+  await b.settle();
 }
 // Contrast of the panel's title against the panel: WCAG's ratio of their luminances.
 const CONTRAST = `(() => {
@@ -113,7 +113,7 @@ try {
   await b.key("Escape");
   await b.tap("[data-view=overview]");
   await b.wait("#view-overview:not([hidden])", 10000);
-  await sleep(300);
+  await b.settle();
   ok(await b.evaluate("document.querySelector('#toast').hidden"), "the note of a move made on the board is put away when the person goes to another view, however soon",
     await b.text("#toast"));
   await b.goto(`${w.url}#board?workflow=letters`);
@@ -122,7 +122,6 @@ try {
   await post(`/api/tasks/${long}/move`, { step: "drafting" });
   await waitFor(async () => (await view(long)).task.state === "working", "the long turn to start");
   await b.key("Escape");
-  await sleep(300);
   await openCard(long);
   await b.until(`/Sort the photos/.test(document.querySelector(${JSON.stringify(PANEL)})?.innerText ?? '') && /is working/i.test(document.querySelector('#cp-said')?.innerText ?? '')`, "the working panel", 10000).catch(() => {});
   ok(/is working/i.test(await b.text("#cp-said")) && /Running/.test(await b.text(PANEL)), "a working item's panel says its agent is working", (await b.text(PANEL)).slice(0, 300));
@@ -181,7 +180,7 @@ try {
   await b.wait("[data-slot=alert-dialog-content]", 10000);
   await answer("Add to main");
   await b.until("!document.querySelector('#toast').hidden && document.querySelector('#toast').classList.contains('bad')", "the refusal", 15000);
-  await sleep(500);
+  await b.settle();
   const refused = await b.text("#toast-text");
   const onTop = await b.evaluate(`(() => { const t = document.querySelector('#toast'), r = document.querySelector('#toast-text').getBoundingClientRect();
     const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!at && t.contains(at); })()`);
@@ -212,7 +211,6 @@ try {
   ok((phoneHead.match(/\bDone\b/g) ?? []).length === 1, "on a phone too, the panel names Done once", phoneHead);
   await b.viewport();
   await b.key("Escape");
-  await sleep(300);
   await b.goto(`${w.url}#board?workflow=letters`);
 
   // ----------------------------------------------------------------- the panel follows the item, not the board's read
@@ -230,7 +228,7 @@ try {
   await b.goto(`${w.url}#board?workflow=checked&card=${stale}`);
   await b.reload();
   await b.wait(`${PANEL}[data-card-panel="${stale}"]`, 20000);
-  await sleep(600);
+  await b.settle();
   await b.evaluate("window.__boardFrozen = true");
   await post(`/api/tasks/${stale}/move`, { step: "build" });
   await waitFor(async () => { const v = await view(stale); return v.task.step === "wait" && v.task.state === "idle" && !v.workflow.busy; }, "the workflow to move the item on");
@@ -241,12 +239,10 @@ try {
   await b.evaluate("window.__boardFrozen = false");
   await unfreeze();
   await b.key("Escape");
-  await sleep(300);
   await b.goto(`${w.url}#board?workflow=letters`);
 
   // ------------------------------------------------------------------------------------------------ the whole item
   await b.key("Escape");
-  await sleep(300);
   await openCard(letter);
   await b.click("#cp-open");
   await b.wait(`#t-key[data-id="${letter}"]`, 20000);
@@ -261,7 +257,7 @@ try {
       await b.goto(`${w.url}#board?workflow=letters&card=${letter}`);
       await b.reload();
       await b.wait(`${PANEL}[data-card-panel="${letter}"]`, 15000);
-      await sleep(600);
+      await b.settle();
       const dark = await b.evaluate("document.documentElement.classList.contains('dark')");
       ok(dark === (theme === "dark"), `${size} ${theme}: the page is in the ${theme} look`);
       const ratio = await b.evaluate(CONTRAST);

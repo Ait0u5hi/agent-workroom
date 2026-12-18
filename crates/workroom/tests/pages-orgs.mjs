@@ -123,7 +123,7 @@ try {
   await b.click("#ag-new", 10000); await b.wait("#ag-form #ag-name", 5000);
   await b.type("#ag-name", "Draft of the desk");
   await b.click("#org-switch"); await b.click("[role=menuitem][data-org=default]", 5000);
-  await b.until("/Default/.test(document.querySelector('#org-switch').innerText)", "the built-in organization"); await sleep(300);
+  await b.until("/Default/.test(document.querySelector('#org-switch').innerText)", "the built-in organization"); await b.settle();
   ok(!(await b.evaluate("!!document.querySelector('#ag-form')")), "a new agent's draft closes when another organization is picked in the side column");
   await b.evaluate(`location.hash = '#agents/${ORG}/weekly-writer'`);
   await b.until("document.querySelector('#ag-form #ag-about')?.value === 'Turns the visit notes into a letter'", "the organization's own agent again");
@@ -141,7 +141,7 @@ try {
   ok(await fits(), "the Agents page fits a phone's width", await b.evaluate("`${document.scrollingElement.scrollWidth} > ${innerWidth}`"));
   await b.click('[data-agent="weekly-writer"] .ag-open'); await b.wait("[data-slot=sheet-content] #ag-form", 5000);
   ok(await fits() && await b.evaluate("document.querySelector('[data-slot=sheet-content]').scrollWidth <= innerWidth"), "an agent opens in a sheet that fits a phone's width");
-  await b.key("Escape"); await sleep(400);
+  await b.key("Escape");
   await w.open("orgs"); await b.wait(`[data-org=${ORG}]`, 10000);
   ok(await fits(), "the Organizations page fits a phone's width", await b.evaluate("`${document.scrollingElement.scrollWidth} > ${innerWidth}`"));
   await w.shot("orgs-phone.png");
@@ -178,7 +178,7 @@ try {
   await b.click("#ag-new", 20000); await b.wait("#ag-form #ag-kind button", 5000);
   const drawn = await b.text("#ag-kind button");
   await b.evaluate("window.__programsGo()");
-  await b.wait("#agent-programs [data-program]", 10000); await sleep(300);
+  await b.wait("#agent-programs [data-program]", 10000); await b.settle();
   ok((await b.text("#ag-kind button")).includes(otherName) && !/Not saved yet/.test(await b.text("#ag-form")),
     "a new agent opened before the programs answered takes the machine's default program once they do", `${drawn} -> ${await b.text("#ag-kind button")}`);
   await b.evaluate("[...document.querySelectorAll('#ag-form button')].find((x) => x.innerText.trim() === 'Cancel').click()");
@@ -227,6 +227,7 @@ try {
   await b.click("#ag-new"); await b.wait("#ag-form", 5000);
   await b.type("#ag-name", "Half written");
   await turnIn(p2, "Tidy the other readme");
+  // That nothing changes is the check: the time the page takes to hear of the turn's end, and more.
   await sleep(1500);
   ok(await b.evaluate("document.querySelector('#ag-form #ag-name')?.value === 'Half written'") && /Field notes desk/.test(await b.text("#org-switch")),
     "a turn ending in another organization's project leaves the organization and the half-written agent as they were", await b.text("#org-switch"));

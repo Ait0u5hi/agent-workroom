@@ -21,7 +21,7 @@ async function openFromMenu(phone) {
   await b.wait("#news-open", 5000);
   await b.click("#news-open");
   await b.wait(`${BOX} [data-news]`, 10000);
-  await sleep(400);
+  await b.settle();
 }
 const CONTRAST = `(() => {
   const rgb = (c) => { const x = document.createElement('canvas').getContext('2d'); x.fillStyle = c; x.fillRect(0, 0, 1, 1); return [...x.getImageData(0, 0, 1, 1).data].slice(0, 3); };
@@ -78,7 +78,6 @@ try {
   for (let i = 0; i < 50 && !read; i++) { read = (await newsNotices())[0]?.read === true; if (!read) await sleep(200); }
   ok(read, "and counts as read");
   await b.key("Escape");
-  await sleep(300);
 
   // A tab that opened the window before an update reads the list again when it is opened again. The program before
   // the update is played by its answer: the list without its newest entry.
@@ -97,12 +96,10 @@ try {
   await openFromMenu(false);
   ok(!(await b.evaluate(`!!document.querySelector('${BOX} [data-news="${NEWS[0].id}"]')`)), "(the window first shows the list as the program before the update had it)");
   await b.key("Escape");
-  await sleep(300);
   await openFromMenu(false);
   await b.until(`!!document.querySelector('${BOX} [data-news="${NEWS[0].id}"]')`, "the new entry", 10000).catch(() => {});
   ok(await b.evaluate(`!!document.querySelector('${BOX} [data-news="${NEWS[0].id}"]')`), "opened again, the window reads the list again and shows the newest entry");
   await b.key("Escape");
-  await sleep(300);
   await stopOld();
 
   // ------------------------------------------------------------------------------ desktop and phone, light and dark
@@ -112,7 +109,7 @@ try {
       await b.evaluate(`localStorage.setItem('workroom.theme', '${theme}')`);
       await b.goto(`${w.url}#overview`);
       await b.reload();
-      await sleep(800);
+      await b.settle();
       await openFromMenu(size === "phone");
       ok(await b.evaluate("document.documentElement.classList.contains('dark')") === (theme === "dark"), `${size} ${theme}: the page is in the ${theme} look`);
       const ratio = await b.evaluate(CONTRAST);
@@ -122,14 +119,13 @@ try {
       ok(await b.evaluate(`[...document.querySelectorAll('${BOX} *')].every((e) => e.getBoundingClientRect().right <= innerWidth + 1)`), `${size} ${theme}: nothing in it is pushed out sideways`);
       // The last entry can be reached: the list scrolls inside the window when it is taller.
       await b.evaluate(`document.querySelector('${BOX} [data-news]:last-child').scrollIntoView()`);
-      await sleep(200);
+      await b.settle();
       const last = await b.evaluate(`(() => { const r = document.querySelector('${BOX} [data-news]:last-child h3').getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()`);
       ok(last[0] >= 0 && last[1] <= last[2], `${size} ${theme}: the oldest entry can be scrolled to`, JSON.stringify(last));
       await b.evaluate(`document.querySelector('${BOX} [data-news]').parentElement.parentElement.scrollTop = 0`);
-      await sleep(200);
+      await b.settle();
       await w.shot?.(`whatsnew-${size}-${theme}.png`);
       await b.key("Escape");
-      await sleep(300);
     }
   }
 } catch (e) { await w.done(e); }
