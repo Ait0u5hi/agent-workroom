@@ -348,6 +348,10 @@ table.projects td { vertical-align:middle; }
 /* ------------------------------------------------------------ the task as a conversation */
 #main.full { padding:0; overflow:hidden; display:flex; flex-direction:column; }
 #main.full #task { flex:1; }
+/* An open team chat on a wider screen (pages/Team.tsx): the page takes the frame's height, and the room the height left
+   under its head, so what was said scrolls on its own and the message box stays docked at the bottom. */
+#main.room { display:flex; flex-direction:column; padding-bottom:20px; }
+#main.room > .view.kit:not([hidden]) { display:flex; flex-direction:column; flex:1; min-height:0; }
 #task { display:grid; grid-template-columns:minmax(0, 1fr) 290px; width:100%; min-height:0; }
 .task-main { display:flex; flex-direction:column; min-width:0; min-height:0; padding:18px 26px 16px; overflow-y:auto; }
 .task-head { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }

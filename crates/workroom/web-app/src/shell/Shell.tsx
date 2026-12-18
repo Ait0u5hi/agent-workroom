@@ -121,13 +121,16 @@ export function Shell() {
   // One view at a time: the address says which. Until the state is read the first time, the Overview's place shows.
   const shows = (v: View) => (isReady ? route.view === v : v === "overview");
   const taskWant = want && route.view === "task" && route.task === want.id ? want : undefined;
+  // An open team chat fills the frame, so its box stays docked under what was said (pages/Team.tsx): on a phone as a task
+  // does, on a wider screen under the page's head.
+  const teamRoom = route.view === "team" && !!route.path[0];
   return (
     <SidebarProvider className="min-h-0 flex-1">
       <Side st={st} view={route.view} openId={openId} />
       <div data-slot="sidebar-inset" className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-background">
         <Top st={st} projectName={projectName} />
         <div id="consent-banner" ref={bannerRef} className="banner bad legacy" hidden></div>
-        <main id="main" className={cn(isReady && (route.view === "task" || (phone && route.view === "team" && !!route.path[0])) && "full")}>
+        <main id="main" className={cn(isReady && (route.view === "task" || (phone && teamRoom)) && "full", isReady && !phone && teamRoom && "room")}>
           <section id="view-overview" ref={overviewRef} className="view legacy wb-enter fill-mode-backwards" hidden={!shows("overview")}>{overview && <Overview el={overview} />}</section>
           <section id="view-needs" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("needs")}><NeedsView /></section>
           <section id="view-tasks" className="view legacy wb-enter fill-mode-backwards" hidden={!shows("tasks")}><TasksView /></section>

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Team chats on a wider screen: an open room takes the window's height under the page's head, so what was said scrolls
+  on its own and the message box and Send stay at the bottom, in view, as on a phone; before, a room with more said
+  than fitted pushed the box below the window on a laptop.
 - The quiet status fills (the green, amber, red, blue and purple backgrounds of badges and notes) show again: the page
   used them by name, but the built style sheet had no rule for them, so they were drawn without a background.
 - The workflow graph fits a changed set of steps in view even when the change lands while the graph's box is being
