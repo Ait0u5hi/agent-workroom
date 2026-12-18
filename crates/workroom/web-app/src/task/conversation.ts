@@ -10,7 +10,7 @@ import { cost } from "../lib/figures";
 
 export type Ev = { id: number; kind: string; ts?: number; session_id?: string | null; task_id?: number | null; data?: any };
 
-type StepState = "" | "waiting" | "refused" | "failed" | "allowed";
+type StepState = "" | "waiting" | "refused" | "failed" | "allowed" | "stopped";
 export type Step = {
   key: string; id?: string; tool?: string; think: boolean;
   done: string; doing: string; cat: string; same?: string;
@@ -126,6 +126,7 @@ export function sumSteps(steps: Step[]) {
     waiting: steps.filter((s) => s.state === "waiting").length,
     refused: steps.filter((s) => s.state === "refused").length,
     failed: steps.filter((s) => s.state === "failed").length,
+    stopped: steps.filter((s) => s.state === "stopped").length,
   };
 }
 
@@ -148,6 +149,8 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
   let answering: string | undefined;
   let last: { kind: string; session?: string | null; block: Block & { t: "msg" | "setup" } } | null = null;
   const steps = new Map<string, Step>();
+  // The person said no to a request in the turn that runs: calls that then fail with nothing to say were not tried.
+  let saidNo = false;
   const permCall = new Map<string, Step | "question">();
 
   const block = (kind: "you" | "agent" | "setup", e: Ev) => {
@@ -217,6 +220,9 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         if (!s) continue;
         s.answered = true;
         if (s.state === "refused") continue;
+        // A call that failed with nothing to say, after the person said no in this turn: the agent dropped the calls
+        // it had lined up (Antigravity CLI does), it did not try them.
+        if (d.is_error && !String(d.text ?? "").trim() && saidNo) { setState(s, "stopped", "not run after your no"); continue; }
         setOut(s, d.text, !!d.is_error);
         if (d.is_error) setState(s, "failed", "failed");
       } else if (k === "ask") {
@@ -240,8 +246,10 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         s.answered = true;
         const you = d.by === "person";
         if (d.decision === "deny") {
+          if (you) saidNo = true;
           setState(s, "refused", you ? "you said no" : "refused by your rules");
-          setOut(s, d.message ? (you ? `You said: ${d.message}` : d.message) : "", !!d.message);
+          const later = d.goes_next ? "\n(This agent hears only the no while it works: your words go to it as your next message.)" : "";
+          setOut(s, d.message ? (you ? `You said: ${d.message}${later}` : d.message) : "", !!d.message);
         } else {
           const always = d.decision === "allow_always" ? ` · from now on${d.prefix ? ` for "${d.prefix}"` : ""} ${SCOPE_WORDS[d.scope] ?? SCOPE_WORDS.task}` : "";
           setState(s, you ? "allowed" : "", you ? `you allowed it${always}` : "", you ? "" : `Went ahead: ${d.message ?? "a rule allowed it"}`);
@@ -252,6 +260,8 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
       } else if (k === "note" && d.base_updated) {
         // The base was brought up to date: the notes before it say so, and offer it no more.
         for (const b of blocks) if (b.t === "behind") b.done = true;
+        alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
+      } else if (k === "note" && d.after_no) {
         alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
       } else if (k === "note" && d.warn) {
         // A note the person should read (the base is behind its remote, say): a line of its own, never folded into
@@ -268,6 +278,7 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         b.sum = d.error ? d.text : b.stop ?? (/^Sandbox ready/.test(d.text ?? "") ? "Workroom set up the sandbox" : d.text);
         b.bad = !!d.error || b.stop !== undefined;
       } else if (k === "result") {
+        saidNo = false;
         alone({ t: "turnEnd", key: `e${e.id}`, bad: !!d.is_error, text: `${d.is_error ? "Stopped with an error" : "Done"}${d.num_turns ? ` · ${plural(d.num_turns, "step")}` : ""}${d.cost_usd ? ` · ${cost(d.cost_usd)}` : ""}` });
       } else if (k === "review") {
         alone({ t: "event", key: `e${e.id}`, kind: k, cls: d.verdict === "approve" ? "ok" : "bad", text: `Review verdict: ${d.verdict === "approve" ? "approve" : d.verdict === "request_changes" ? "changes asked" : "none given"}` });

@@ -25,6 +25,9 @@ What it does is written in the prompt, one command a line; other lines are ignor
   net HOST PORT            ask the sandbox's proxy for a tunnel to HOST:PORT, and say its answer
   selfmode MODE            change its own mode to MODE, as an agent may at any time (current_mode_update), and go on
   silent                   end the turn without a word, as Antigravity CLI did after a refused command
+  stoponno                 the turn's `read`, `bash` and `write` lines are asked for one after another, saying nothing;
+                           once one is refused, the ones after it are dropped (each a call that failed with nothing in
+                           it) and the turn ends without a word, as Antigravity CLI 1.6 does after a "no"
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
   wr TOOL JSON             call Workroom's own tool TOOL with the input JSON on the `workroom` server its conversation
@@ -166,6 +169,39 @@ def workroom_call(name, arguments, timeout):
         conn.close()
 
 
+def stop_on_no(sid, prompt):
+    """The `stoponno` turn: no words, and nothing more after a refusal but the calls it drops."""
+    refused = False
+    for raw in prompt.split("\n"):
+        verb, _, rest = raw.strip().partition(" ")
+        if verb not in ("read", "bash", "write"):
+            continue
+        kind, title, given = {"read": ("read", f"Read {rest}", {"Path": rest}),
+                              "bash": ("execute", rest, {"CommandLine": rest}),
+                              "write": ("edit", f"Write {rest.partition(' ')[0]}", {"Path": rest.partition(" ")[0]})}[verb]
+        if refused:
+            tid = "call_" + uuid.uuid4().hex[:10]
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": title, "kind": kind, "status": "pending", "rawInput": given})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": tid, "status": "failed"})
+            continue
+        tid, ok = ask(sid, kind, title, given)
+        if not ok:
+            done(sid, tid, f"permission check failed for {title}", True)
+            refused = True
+        elif verb == "read":
+            try:
+                done(sid, tid, open(rest).readline().strip())
+            except OSError as e:
+                done(sid, tid, str(e), True)
+        elif verb == "bash":
+            r = subprocess.run(["/bin/sh", "-c", rest], capture_output=True, text=True)
+            done(sid, tid, (r.stdout + r.stderr).strip() or f"(exit {r.returncode})", r.returncode != 0)
+        else:
+            name, _, text = rest.partition(" ")
+            open(os.path.join(os.getcwd(), name), "w").write(text + "\n")
+            done(sid, tid, f"wrote {name}")
+
+
 def run_prompt(msg):
     sid = msg["params"]["sessionId"]
     blocks = msg["params"]["prompt"]
@@ -174,6 +210,10 @@ def run_prompt(msg):
     conversation["prompts"].append(prompt)
     save()
     if any(l.strip() == "silent" for l in prompt.split("\n")):
+        out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
+        return
+    if any(l.strip() == "stoponno" for l in prompt.split("\n")):
+        stop_on_no(sid, prompt)
         out({"jsonrpc": "2.0", "id": msg["id"], "result": {"stopReason": "end_turn"}})
         return
     only = [l.strip()[len("only "):] for l in prompt.split("\n") if l.strip().startswith("only ")]
