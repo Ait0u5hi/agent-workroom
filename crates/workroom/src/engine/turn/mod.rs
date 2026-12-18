@@ -272,6 +272,8 @@ impl Engine {
         // line: a preface its caller gave, else what a switch of agent tells, after a move to another account, after
         // files put back for a token.
         let given_preface = std::mem::take(&mut extra.preface);
+        // Read before this turn is written: it is about the session's last turn, which this one is not yet.
+        let tokens = self.tokens_note(sid);
         let mut switch = None;
         let (s, task) = if decides {
             switch = self.agent_for_turn(&task, sid, text).map_err(give_back)?;
@@ -385,7 +387,7 @@ impl Engine {
             moved
                 .as_ref()
                 .map(|(from, to, _)| Self::fallback_told(from, to)),
-            self.tokens_note(sid),
+            tokens,
         );
         // And the agent that takes it over from another is said, on the item and in the record, as is a move to
         // another account.
