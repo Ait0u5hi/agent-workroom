@@ -7,7 +7,8 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { later, reread } from "../lib/soon";
-import { go } from "../lib/route";
+import { go, place } from "../lib/route";
+import { rollUp, tasksOfGoal, useAllGoals, useGoalsLive } from "../lib/goals";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
 import { cutWords, failWords, finishLabel, finishWords, flowOf, local, stageOf, turnCut } from "../lib/words";
@@ -199,6 +200,34 @@ function Happened({ st }: { st: any }) {
   );
 }
 
+// Each active goal of every organization, with where its work stands across projects: what waits on the person, what
+// runs, what is open and finished, in how many projects. A row opens the goal's organization on the Goals page. None
+// is shown until a goal is made.
+function GoalRows({ st }: { st: any }) {
+  const all = useAllGoals().data?.goals;
+  useGoalsLive();
+  const active = (all ?? []).filter((g) => g.ok && g.status === "active");
+  if (!active.length) return null;
+  const orgs = new Set(active.map((g) => g.org)).size;
+  return (
+    <div id="overview-goals" className="box mt-[22px]">
+      <h4 className="sec">Goals · <span id="goals-n">{String(active.length)}</span></h4>
+      <div className="mini-list max-w-none">{active.map((g) => {
+        const r = rollUp(tasksOfGoal(st, g.org, g.id));
+        const parts = [r.needs ? `${r.needs} need${r.needs === 1 ? "s" : ""} you` : "", r.running ? `${r.running} running` : "", `${r.open} open`, `${r.finished} finished`,
+          `${r.projects} project${r.projects === 1 ? "" : "s"}`].filter(Boolean);
+        return (
+          <button key={`${g.org}/${g.id}`} type="button" className="mini" data-goal={g.id} data-org={g.org} onClick={() => go(place("goals", [g.org]))}>
+            <span className={`dot ${r.needs ? "warn" : r.running ? "info" : r.open ? "" : "ok"}`}></span>
+            <span className="t">{g.name}{orgs > 1 ? <span className="dim">{` · ${g.org_name}`}</span> : null}</span>
+            <span className="dim goal-figures">{parts.join(" · ")}</span>
+          </button>
+        );
+      })}</div>
+    </div>
+  );
+}
+
 const BOARD: [string, string, string][] = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["finished", "Finished today", "dim"]];
 export function Overview({ el }: { el: HTMLElement }) {
   const st = useAppState();
@@ -249,6 +278,7 @@ export function Overview({ el }: { el: HTMLElement }) {
           <h4 className="sec warn">Needs you · <span id="needs-n">{String(needs.length + held)}</span></h4>
           <div id="needs-cards" className="needs-cards">{needs.length || held ? <><HeldCards st={st} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</div>
         </div>
+        <GoalRows st={st} />
         <div className="split">
           <div className="box">
             <h4 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h4>

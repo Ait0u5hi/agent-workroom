@@ -34,6 +34,14 @@ The rest of the file is the goal's notes. The file is named after the goal (`fro
 wrong and takes no task. A goal holds nothing of the machine: no key names an account, a folder, a rule or a place
 on the network.
 
+## On the page
+
+The Goals page (Organization, in the side column) shows the open organization's goals, each with what waits on you,
+what runs, what is open and what is finished, in how many projects, and its open tasks. New goal, Edit and Remove
+write the files above; New task in it opens New task with the goal chosen. New task has a Goal menu whenever the
+project's organization has an active goal, and the Overview lists every active goal of every organization the same
+way, each row opening its organization's Goals page.
+
 ## A task's goal
 
 A task is in at most one goal, of its own organization:

@@ -10,6 +10,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   notes as they were then. `GET /api/goals` lists every goal with how many of its tasks are open and finished. The new
   `messages.reach` word `goal` lets an agent message the items of its goal in the organization's other projects too;
   "Before you start" names it. The record has `goal.add`, `goal.change`, `goal.remove` and `task.goal`.
+- The page has a Goals page (Organization in the side column): each goal of the organization with what waits on you,
+  what runs, what is open and finished, in how many projects, and its open tasks; make, edit and remove goals there.
+  New task has a Goal menu with the active goals of the project's organization, and the Overview a Goals list.
 - The page works when it is opened at a plain-http address that is not this machine's own name (another computer on
   the network, a Tailscale name, a host name, after the page password). There the browser leaves out
   `crypto.randomUUID` and the Clipboard API, and attaching a file in New task or the reply box blanked the whole page;
