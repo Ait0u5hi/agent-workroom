@@ -110,6 +110,12 @@ CREATE TABLE IF NOT EXISTS account_rest (account TEXT PRIMARY KEY, until INTEGER
   since INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS resume_after_limit (session_id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL,
   at INTEGER NOT NULL, since INTEGER NOT NULL, prompt TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS agent_offers (agent TEXT NOT NULL, program TEXT NOT NULL, args TEXT NOT NULL,
+  report TEXT NOT NULL, ts INTEGER NOT NULL, PRIMARY KEY (agent, program, args));
+CREATE TABLE IF NOT EXISTS proposals (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, from_turn INTEGER NOT NULL,
+  project_id INTEGER NOT NULL, project_named TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'open', task_made INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL,
+  decided_ts INTEGER NOT NULL DEFAULT 0);
 ";
 
 /// Rows of `turns` or `sessions` as a reader gets them: a cost that was never reported is `null`, not 0. The

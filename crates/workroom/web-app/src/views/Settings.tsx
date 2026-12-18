@@ -22,6 +22,7 @@ import { toast } from "../shell/toast";
 import { ListControl, NetworkPresets, withPort } from "../components/app/list-control";
 import { FolderPick } from "../components/app/folder-pick";
 import { useConfirm } from "@/components/workbench/confirm";
+import { Switch } from "@/components/ui/switch";
 import { intakeReplaceAsk } from "../lib/workflows";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
@@ -79,6 +80,39 @@ function TextControl({ own, inherited, label, fid, save }: { own: string | null;
     onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} />;
 }
 
+// What agent.kinds can name, as the server lists it: each program that runs with its own default login, then each
+// account, with whether its program is found on this machine.
+type KindChoice = { word: string; name: string; kind: string; account: boolean; program: string; found: boolean };
+
+// agent.kinds as one switch for each program and account, each saying whether its program is installed. A word the
+// list names that is neither (a typing mistake, an account taken out) is shown too, so it can be switched off. The
+// default login's own program is offered always, so its switch is on and cannot be turned off here.
+function KindsControl({ items, options, own, label, fid, busy, save }: { items: string[]; options: KindChoice[]; own: string; label: string; fid: (p: string) => string; busy: boolean; save: (list: string[]) => void }) {
+  const unknown = items.filter((w) => !options.some((o) => o.word === w));
+  const set = (word: string, on: boolean) => save(on ? [...items.filter((w) => w !== word), word] : items.filter((w) => w !== word));
+  const row = (word: string, name: string, status: React.ReactNode, found: boolean | null) => {
+    const always = word === own;
+    const id = `kinds-${word}`;
+    return (
+      <li key={word} data-kind={word} data-found={found === null ? "unknown" : String(found)} className="flex items-start gap-3 py-1.5">
+        <Switch id={id} checked={always || items.includes(word)} disabled={busy || always} data-fid={fid(word)} aria-label={`Offer ${name} for a task`}
+          onCheckedChange={(on) => set(word, on)} />
+        <label htmlFor={id} className="grid gap-0.5 text-sm">
+          <span>{name} <span className="font-mono text-xs text-muted-foreground">{word}</span></span>
+          <span className="text-xs text-muted-foreground">{always ? "The default login’s program: offered always." : status}</span>
+        </label>
+      </li>
+    );
+  };
+  return (
+    <ul className="plain grid gap-1" role="group" aria-label={label}>
+      {options.map((o) => row(o.word, o.account ? `${o.name} (account)` : o.name,
+        o.found ? <span className="text-wb-s-green">{`Installed: ${o.program}`}</span> : `Not installed: ${o.program} was not found on this machine`, o.found))}
+      {unknown.map((w) => row(w, w, "Neither an agent program nor an account: switch it off, or add the account", null))}
+    </ul>
+  );
+}
+
 // When a saved change is used, in a few words after "Saved", as the server words it for the setting (a switch of
 // schedules is not used "from the next turn"). The server says it in full in its answer.
 function savedWhen(r: any): string {
@@ -124,6 +158,11 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
     const options: Option[] = [["", def ? `${scope.unsetWords.replace(/ \(.*\)$/, "")} (${choiceLabel(r, def)[0]})` : scope.unsetWords, def ? choiceLabel(r, def)[1] : ""],
       ...r.choices.map((c: string): Option => [c, ...choiceLabel(r, c)])];
     control = <Choose name={`setting-${r.key}`} variant="field" className="w-64" label={label} options={options} value={own ?? ""} onChange={(x) => scope.save(x || null)} />;
+  } else if (r.key === "agent.kinds" && r.options) {
+    // The default ("none") is no name of the list.
+    const listed = own === null && shown === defaultOf(r) ? "" : shown;
+    const items = (listed ?? "").split(",").map((x: string) => x.trim()).filter(Boolean);
+    control = <KindsControl items={items} options={r.options} own={r.own_kind ?? "claude"} label={label} fid={fid} busy={busy} save={(list) => scope.save(list.length ? list.join(",") : null)} />;
   } else if (LISTS[r.key]) {
     const [sep, hint] = LISTS[r.key];
     // Nothing set anywhere: the network list in force is the agent kind's own, which the description only names in
@@ -312,7 +351,9 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
       note: !r.page_can_change ? `Changed in a terminal: workroom config set ${r.key} VALUE` : wins && r.file_value !== null ? `The file says "${r.file_value}", but ${r.by === "flag" ? `--${r.key}` : r.variable} wins over it.` : wins ? `${r.by === "flag" ? `--${r.key}` : r.variable} decides this, over the file.` : r.key === "agent.kind" ? kindNote : null,
       save: (value) => void save(`all:${r.key}`, async () => { setV(await api("POST", "/api/settings", value === null ? { key: r.key, unset: true } : { key: r.key, value })); afterSave(); }),
     };
-    return <SettingRow key={r.key} r={r} scope={scope} marks={marks} />;
+    // agent.kinds is shown as switches, with what is installed: the server lists what it can name.
+    const row = r.key === "agent.kinds" && !wins ? { ...r, options: v.agent_choices, own_kind: v.settings.find((x: any) => x.key === "agent.kind")?.value || "claude" } : r;
+    return <SettingRow key={r.key} r={row} scope={scope} marks={marks} />;
   });
   const advanced = v.settings.filter((r: any) => r.by === "environment");
   const waiting = v.settings.filter((r: any) => r.restart);

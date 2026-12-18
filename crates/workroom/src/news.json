@@ -1,5 +1,37 @@
 [
   {
+    "id": "2026-12-18-proposed-tasks",
+    "date": "2026-12-18",
+    "title": "Agents propose follow-up tasks",
+    "body": "An agent that finds more work can now propose a task. It waits in Needs you with its title and prompt: press Start it to make and start the task, or Dismiss. Nothing starts by itself.",
+    "open": "needs",
+    "moved": []
+  },
+  {
+    "id": "2026-12-18-acp-questions",
+    "date": "2026-12-18",
+    "title": "ACP agents ask you questions",
+    "body": "Antigravity, Copilot, Hermes and other ACP agents can now ask you a question while they work. It shows on the same card as Claude Code's questions, and your answer goes back to the agent in the same turn.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-18-agent-kinds-switches",
+    "date": "2026-12-18",
+    "title": "Choose the agents a task may run with switches",
+    "body": "Settings, More agents to choose for a task, now has a switch for each agent program and account, and says whether each program is installed here. A project can also run an ACP program of its own (agent.program and agent.args of the project).",
+    "open": "settings",
+    "moved": []
+  },
+  {
+    "id": "2026-12-18-acp-profiles",
+    "date": "2026-12-18",
+    "title": "Several ACP agents side by side",
+    "body": "On Accounts, Add, Another ACP agent now takes the words that start the program, its network list and its sign-in file. Each such account is its own agent in New task's Agent menu, so you can keep several ACP programs, or one on different models.",
+    "open": "accounts",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-change-previews",
     "date": "2026-12-18",
     "title": "See a changed document as it is",
@@ -61,7 +93,7 @@
     "moved": []
   },
   {
-"id": "2026-12-18-at-a-past-task",
+    "id": "2026-12-18-at-a-past-task",
     "date": "2026-12-18",
     "title": "Hand on what another task found",
     "body": "Type @ in a task's reply box: above the files, your newest other tasks are listed, of every project; words after @ find more. Pick one and its summary (what was asked, the agent's last reply, the files it changed) goes with your message, so this task's agent can use what the other one found.",
@@ -69,7 +101,7 @@
     "moved": []
   },
   {
-"id": "2026-12-18-sign-out",
+    "id": "2026-12-18-sign-out",
     "date": "2026-12-18",
     "title": "Sign out of the page",
     "body": "A browser signed in with the page password now has Sign out in the page's menu, so you can leave a borrowed device signed out.",

@@ -186,7 +186,7 @@ const ACCOUNTS: &str = "accounts";
 /// with `key_header`, make a key account: where its key goes and in which header. The key itself is not among
 /// them and is refused here ([`NOT_IN_THE_FILE`]). `context_tokens` is how many tokens a local-model account's
 /// model takes: the one key that is written as a number.
-pub const ACCOUNT_KEYS: [&str; 9] = [
+pub const ACCOUNT_KEYS: [&str; 12] = [
     "kind",
     "label",
     "login_dir",
@@ -196,6 +196,9 @@ pub const ACCOUNT_KEYS: [&str; 9] = [
     "api",
     "key_header",
     CONTEXT_TOKENS,
+    "args",
+    "egress",
+    "login_file",
 ];
 
 /// The words of [`FALLBACK`]: each account's id or kind word, blanks around it dropped.
@@ -431,6 +434,9 @@ impl Settings {
                 Some(n) => n.to_string(),
                 None => s(CONTEXT_TOKENS),
             },
+            args: s("args"),
+            egress: s("egress"),
+            login_file: s("login_file"),
         })
     }
 
@@ -2295,6 +2301,84 @@ mod tests {
         assert!(account.egress.is_empty(), "{:?}", account.egress);
     }
 
+    /// Two named profiles of open ACP agents, each with its own words, network list and sign-in file, are two agents
+    /// a task may choose, each given what it names and nothing of the other's or of `agent.kind = "acp"`.
+    #[test]
+    fn named_acp_profiles_each_start_with_their_own_words_network_and_sign_in() {
+        let me = accounts_home("acp-named");
+        let data = me.join("data");
+        let other = me.join("bin/other");
+        std::fs::write(&other, "\x7fELF").unwrap();
+        std::fs::create_dir_all(me.join(".fast")).unwrap();
+        let text = |extra: &str| {
+            format!(
+                "[agent]\nkind = \"acp\"\nprogram = \"{0}\"\nargs = \"--acp --profile work\"\n\
+                 egress = \"llm.example.com:443\"\nkinds = \"fast,slow\"\n\n\
+                 [accounts.fast]\nkind = \"acp\"\nprogram = \"{1}\"\nargs = \"serve --acp  --model fast\"\n\
+                 egress = \"fast.example.com:443, Auth.Example.com:443\"\nlogin_file = \"~/.fast/token.json\"\n\n\
+                 [accounts.slow]\nkind = \"acp\"\nprogram = \"{1}\"\nargs = \"serve --acp --model slow\"\n{extra}",
+                me.join("bin/agent").display(),
+                other.display(),
+            )
+        };
+        let s = from(&text("")).unwrap();
+        let every = |n: &str| key_of_env(n).and_then(|k| s.file_value(k));
+        let accounts = accounts_of(&s, Some(&me), &data, &[]).unwrap();
+        let fast = accounts.iter().find(|a| a.id == "fast").unwrap();
+        assert_eq!(fast.login_file(), Some(me.join(".fast/token.json")));
+        assert!(
+            fast.kept().contains(&me.join(".fast/token.json")),
+            "no other agent is shown it"
+        );
+        let (choices, _) =
+            agents_to_choose(Some(&me), &data, &every, &s, &accounts, &|_| true).unwrap();
+        let fast = &choices[&(String::new(), "fast".to_string())];
+        assert_eq!(fast.args, ["serve", "--acp", "--model", "fast"]);
+        assert_eq!(
+            fast.egress,
+            [
+                ("fast.example.com".to_string(), 443),
+                ("auth.example.com".to_string(), 443)
+            ]
+        );
+        assert_eq!(fast.login_file, Some(me.join(".fast/token.json")));
+        let slow = &choices[&(String::new(), "slow".to_string())];
+        assert_eq!(slow.args, ["serve", "--acp", "--model", "slow"]);
+        assert!(slow.egress.is_empty(), "{:?}", slow.egress);
+        assert_eq!(slow.login_file, None);
+        assert!(
+            slow.kept.contains(&me.join(".fast/token.json")),
+            "the other profile's sign-in is kept from it"
+        );
+        // Two profiles of one program and the same words are the same login.
+        let twin = from(&text("\n[accounts.slow2]\nkind = \"acp\"\nprogram = \"PROGRAM\"\nargs = \"serve --acp --model slow\"\n")
+            .replace("PROGRAM", &other.display().to_string()))
+        .unwrap();
+        let said = accounts_of(&twin, Some(&me), &data, &[]).unwrap_err();
+        assert!(said.contains("same login as the account slow"), "{said}");
+        // What is refused: a bad place, a sign-in in a project or the data folder, a folder, and these keys for a
+        // kind whose program Workroom knows.
+        for (extra, why) in [
+            ("\n[accounts.x]\nkind = \"acp\"\nprogram = \"/bin/sh\"\negress = \"nowhere\"\n", "egress"),
+            ("\n[accounts.x]\nkind = \"acp\"\nprogram = \"/bin/sh\"\nlogin_file = \"~/data/t\"\n", "data folder"),
+            ("\n[accounts.x]\nkind = \"acp\"\nprogram = \"/bin/sh\"\nlogin_file = \"~/.fast\"\n", "is a folder"),
+            ("\n[accounts.x]\nkind = \"acp\"\nprogram = \"/bin/sh\"\nlogin_file = \"/etc/passwd\"\n", "inside your home folder"),
+            ("\n[accounts.x]\nkind = \"copilot\"\nargs = \"--yolo\"\n", "args is for an account of an open ACP agent"),
+            ("\n[accounts.x]\nkind = \"claude\"\negress = \"a.example.com:443\"\n", "egress is for"),
+        ] {
+            let s = from(&text(extra)).unwrap();
+            let said = accounts_of(&s, Some(&me), &data, &[]).unwrap_err();
+            assert!(said.contains(why), "{extra}: {said}");
+        }
+        let s = from(&text(
+            "\n[accounts.x]\nkind = \"acp\"\nprogram = \"/bin/sh\"\nlogin_file = \"~/site/t\"\n",
+        ))
+        .unwrap();
+        let said = accounts_of(&s, Some(&me), &data, &[me.join("site")]).unwrap_err();
+        assert!(said.contains("the project"), "{said}");
+        std::fs::remove_dir_all(me).unwrap();
+    }
+
     #[test]
     fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         let me = accounts_home("entries");
@@ -2892,8 +2976,8 @@ mod tests {
     fn a_project_table_with_a_setting_it_cannot_have_refuses_the_whole_file() {
         for (text, says) in [
             (
-                "[projects.\"/srv/g\"]\nagent.program = \"/bin/sh\"\n",
-                "agent.program in",
+                "[projects.\"/srv/g\"]\nagent.login_file = \"/bin/sh\"\n",
+                "agent.login_file in",
             ),
             ("[projects.\"/srv/g\"]\nhome = \"/x\"\n", "home in"),
             (
@@ -2971,8 +3055,8 @@ mod tests {
         );
         assert_eq!(
             PROJECT_KEYS.join(", "),
-            "agent.kind, agent.egress, agent.tools, agent.extra_ro, rules.edits, rules.commands, \
-             rules.read_commands, rules.other_tools"
+            "agent.kind, agent.program, agent.args, agent.egress, agent.tools, agent.extra_ro, rules.edits, \
+             rules.commands, rules.read_commands, rules.other_tools"
         );
         assert_eq!(
             FOLLOW_THE_KIND,

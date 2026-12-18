@@ -43,7 +43,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    place, and is shown no sign-in. A task that runs as an account with an API key
    ([agents.md](agents.md#api-keys)) reaches the one place the key is for, through the proxy, which adds the key
    outside the sandbox; the sandbox holds a placeholder.
-5. The page shows what the agent says, and you answer what it asks.
+5. The page shows what the agent says, and you answer what it asks. A request to use a tool is decided by one gate
+   (`engine/gate.rs`), whether Claude Code's stream or an ACP agent asks it: a request that names the sign-in is
+   refused first, then one the settings as they are now cannot be read for, an edit in plan mode and a change in a turn
+   that may only read; the rules and your grants decide the rest, and what they leave is asked of you. Each decision
+   is written to the record the same way for both (`permission.rule`, `permission.ask`). Tests in `engine/gate.rs` and
+   `crates/workroom/tests/flow_acp_flow.py` hold that both protocols are refused and recorded alike.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
    output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
    a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its
@@ -201,7 +206,9 @@ is signed in, how, and until when are kept; its account is dropped. Workroom doe
 with no such question it only looks whether the file is there.
 
 An account (`agent/src/accounts.rs`, `engine/accounts.rs`) is an agent program with the folder it keeps one login in,
-written in the settings file; each kind's default login is one without being written. Workroom keeps to four things
+written in the settings file; each kind's default login is one without being written. An account of an open ACP agent
+(`acp`) is a named profile of a program Workroom does not know: its program, words, network list and sign-in file are
+its own, and it is given nothing that the settings set for `agent.kind = "acp"`. Workroom keeps to four things
 about them. It never opens, copies, collects or passes on a sign-in: a person signs an account in with the program's
 own command in their own terminal, and to ask "am I signed in?" Workroom sets the account's folder
 (`CLAUDE_CONFIG_DIR`, `COPILOT_HOME`) for that one run of the program. A task runs as the account it was made for or
@@ -437,7 +444,10 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   program does not see a file of the host.
 
 Messages between agents (`engine/messages.rs`, [messages.md](messages.md)) are tools Workroom serves itself, as an
-MCP server named `workroom`, to the agent of every item while `messages.reach` is not `off`. What is promised:
+MCP server named `workroom`, to the agent of every item while `messages.reach` is not `off`. The same server gives an
+agent of another program than Claude Code, which has no question tool of its own, `ask_user` (`engine/asking.rs`)
+whether messages are on or off, and every agent given the server `propose_task`; "messages on" below means a
+session with that server. What is promised:
 
 - **The sender is the session, not what an agent says.** The server is reached at `http://127.0.0.1:8081/.workroom/mcp`:
   a second port of the fence's bridge (`SANDBOX_WORKROOM_URL`), on the same relay socket as `8080`, so a program
@@ -468,6 +478,16 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
 - **An agent file narrows, never widens.** A named agent's `messages` (`send`, `receive`, `off`) takes tools or
   peers away; with `messages.reach` off no file gives them back. A call that waits for an answer holds only the
   proxy's connection for that call, at most 300 seconds, and a turn of its own is never started by the answer.
+- **A question goes through the one gate.** `ask_user` is a request for the person like Claude Code's
+  `AskUserQuestion`: one that names the sign-in is refused by the rule every request meets, and the rest are stored,
+  shown on the same card and written as `permission.ask` by the same code (`Engine::ask_person`), answered by the
+  person only and written as `permission.answer`. The call waits for the answer while the turn runs, the program
+  holds the connection and at most 540 seconds; then the request is cancelled and an answer after it is refused.
+  The answer is words for the agent: it allows nothing. A test in `crates/workroom/tests/flow_acp_flow.py` holds it.
+- **A proposal starts nothing.** `propose_task` (`engine/proposals.rs`) keeps a title and a prompt for the person;
+  a task is made and started only by the person's Start, as the New task form makes one, in the project the person
+  picks, with that project's agent and checks. The agent's answer does not say whether a project it named exists.
+  A test in `crates/workroom/tests/flow_acp_flow.py` holds it.
 - **The tools are not asked about.** Their calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
   recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only
   begins like Workroom's is asked about as before.

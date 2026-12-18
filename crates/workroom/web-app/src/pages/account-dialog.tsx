@@ -27,8 +27,10 @@ export const KEYS = [["accounts"], ["agent-programs"]];
 type Form = {
   way: Way; id: string; label: string; kind: string; login_dir: string; program: string;
   keyMode: "provider" | "gateway"; base_url: string; key_header: string; model: string; context_tokens: string; key: string;
+  /** An open ACP agent's own: the words after its program, its network list and its sign-in file. */
+  args: string; egress: string; login_file: string;
 };
-const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", base_url: "", key_header: "", model: "", context_tokens: "", key: "" };
+const blank: Form = { way: "signin", id: "", label: "", kind: "claude", login_dir: "", program: "", keyMode: "provider", base_url: "", key_header: "", model: "", context_tokens: "", key: "", args: "", egress: "", login_file: "" };
 
 function formOf(a: Account): Form {
   const way = wayOf(a);
@@ -37,6 +39,10 @@ function formOf(a: Account): Form {
     keyMode: a.api ? "provider" : "gateway",
     base_url: a.api ? "" : (a.base_url ?? ""), key_header: a.api ? "" : (a.key_header ?? ""),
     model: a.model ?? "", context_tokens: a.context_tokens ? String(a.context_tokens) : "",
+    // An ACP agent of a program Workroom does not know has its program written: the form starts with it, so an edit
+    // of its other values is not refused for a program left out.
+    program: a.kind === "acp" ? a.program ?? "" : "",
+    args: a.args ?? "", egress: a.egress ?? "", login_file: a.kind === "acp" ? a.sign_in_file ?? "" : "",
   };
 }
 
@@ -44,6 +50,8 @@ function formOf(a: Account): Form {
 function bodyOf(f: Form, kinds: KindFacts[]): Record<string, string | number> {
   const kind = f.way === "key" ? kindsFor(kinds, "key")[0]?.kind ?? f.kind : f.kind;
   const folder = f.way === "signin" && !!kinds.find((k) => k.kind === kind)?.movable_login;
+  // A program Workroom does not know (any ACP agent) is started with the words, network and sign-in its account names.
+  const open = f.way === "signin" && !kinds.find((k) => k.kind === kind)?.program;
   return {
     kind, label: f.label.trim(),
     login_dir: folder ? f.login_dir.trim() : "",
@@ -53,6 +61,9 @@ function bodyOf(f: Form, kinds: KindFacts[]): Record<string, string | number> {
     key_header: f.way === "key" && f.keyMode === "gateway" ? f.key_header.trim() : "",
     model: f.way === "signin" ? "" : f.model.trim(),
     context_tokens: f.way === "server" && f.context_tokens.trim() ? Number(f.context_tokens.trim()) : "",
+    args: open ? f.args.trim() : "",
+    egress: open ? f.egress.trim() : "",
+    login_file: open ? f.login_file.trim() : "",
   };
 }
 
@@ -213,6 +224,15 @@ export function AccountDialog({ account, programs, current, onClose }: { account
           })}
           {kind && kind.program && !kind.movable_login && <p className="text-xs text-muted-foreground">{kind.name} keeps one login on this machine, so it has no login folder.</p>}
           {field("program", { label: "Program path", optional: !!kind?.program, mono: true, placeholder: kind && !kind.program ? "/usr/local/bin/my-agent" : "", hint: "Only when it is not the program’s usual one on PATH." })}
+          {kind && !kind.program && (
+            <>
+              {field("args", { label: "Start words", optional: true, mono: true, placeholder: "acp --model fast", hint: "The words after the program that start it speaking ACP. Left empty, none." })}
+              <div className="grid gap-4 sm:grid-cols-2">
+                {field("egress", { label: "Network", optional: true, mono: true, placeholder: "api.example.com:443", hint: "The places it may reach, as host:port, with commas between. Left empty, it has no network." })}
+                {field("login_file", { label: "Sign-in file", optional: true, mono: true, placeholder: "~/.my-agent/token.json", hint: "The one file it keeps its sign-in in, shown to it read-only. Left empty, none." })}
+              </div>
+            </>
+          )}
           <p className="rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">You sign it in yourself, in a terminal: once it is added, the page shows the command. No password is asked for here or kept.</p>
         </>
       )}

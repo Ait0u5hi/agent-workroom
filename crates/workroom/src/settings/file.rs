@@ -360,10 +360,15 @@ pub struct AccountText {
     pub key_header: String,
     /// The digits of the number, whether the file has it as a number or in quotes.
     pub context_tokens: String,
+    /// For an account of an open ACP agent (`acp`): the words after its program, its network list and its sign-in
+    /// file.
+    pub args: String,
+    pub egress: String,
+    pub login_file: String,
 }
 
 impl AccountText {
-    pub(super) fn pairs(&self) -> [(&'static str, &str); 9] {
+    pub(super) fn pairs(&self) -> [(&'static str, &str); 12] {
         [
             ("kind", &self.kind),
             ("label", &self.label),
@@ -374,6 +379,9 @@ impl AccountText {
             ("api", &self.api),
             ("key_header", &self.key_header),
             (CONTEXT_TOKENS, &self.context_tokens),
+            ("args", &self.args),
+            ("egress", &self.egress),
+            ("login_file", &self.login_file),
         ]
     }
 }

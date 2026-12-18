@@ -24,6 +24,8 @@ const PROBE_TIME: Duration = Duration::from_secs(30);
 const COMMANDS_TIME: Duration = Duration::from_millis(1500);
 /// A line longer than this is not read.
 const MAX_PROBE_LINE: usize = 4 << 20;
+/// The number of the next scratch folder of this run: asks at once, and asks of later changes, never share one.
+static PROBE_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The places the program is started in, removed afterwards.
 struct Scratch(PathBuf);
@@ -320,41 +322,149 @@ fn merged_offer(old: Option<&Value>, offer: &Value) -> Value {
     next
 }
 
+/// Which program an offer is of: the agent's id, its program as named (a program that updates itself keeps this name
+/// while its real path changes), and the words it is started with, as JSON. An agent whose program or words change is
+/// another key, so what the old program offered is never shown for the new one.
+pub(super) type OfferKey = (String, String, String);
+
+pub(super) fn offer_key(agent: &AgentEntry) -> OfferKey {
+    (
+        agent.id.clone(),
+        agent.program_named.to_string_lossy().into_owned(),
+        serde_json::to_string(&agent.args).unwrap_or_default(),
+    )
+}
+
+/// What each agent offers, read once from the `agent_offers` table at start and written through to it, so that a
+/// request for the page's state reads no task row and parses no JSON.
+#[derive(Default)]
+pub(crate) struct Offers {
+    known: HashMap<OfferKey, Value>,
+    /// The agents asked at this run of Workroom: one is asked once, not at every change of the settings.
+    asked: HashSet<OfferKey>,
+}
+
 impl Engine {
-    /// What a turn's agent said it offers replaces what it said when Workroom started, for the tasks that have not run:
-    /// the parts it said, over the parts known before ([`merged_offer`]).
-    pub(super) fn refresh_offer(&self, task_id: i64, offer: &Value) {
-        let entry = self.agent_of_task(task_id).ok();
-        let agent = entry
-            .as_ref()
-            .map_or_else(|| self.agents().every.id.clone(), |a| a.id.clone());
+    /// What the agent of this entry offers, as last said: at a start, or by a turn.
+    pub(super) fn offer_of(&self, agent: &AgentEntry) -> Option<Value> {
+        lock(&self.offers).known.get(&offer_key(agent)).cloned()
+    }
+
+    /// Keep what an agent offers, in memory and in the table. Under the lock, so two writers keep the newer.
+    fn keep_offer(&self, offers: &mut Offers, key: OfferKey, report: Value) {
+        let text = report.to_string();
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO agent_offers (agent, program, args, report, ts) VALUES (?1, ?2, ?3, ?4, ?5) \
+                 ON CONFLICT (agent, program, args) DO UPDATE SET report = ?4, ts = ?5",
+                params![key.0, key.1, key.2, text, now()],
+            )
+        });
+        offers.known.insert(key, report);
+    }
+
+    /// Forget what the agent `id` offered, of every program: an account that became another program, or is gone.
+    pub(super) fn forget_offers(&self, id: &str) {
         let mut offers = lock(&self.offers);
-        let mut next = merged_offer(offers.get(&agent), offer);
-        if let Some(entry) = &entry {
-            composer::pin_models(&mut next, entry);
+        offers.known.retain(|k, _| k.0 != id);
+        offers.asked.retain(|k| k.0 != id);
+        let _ = self.db(|c| db::exec(c, "DELETE FROM agent_offers WHERE agent = ?1", params![id]));
+    }
+
+    /// Read the table once, at start. An agent of the settings that has no row at all, of any program (a database
+    /// from before the table), takes the agent-wide parts of the newest report of a task it ran, as the menus did.
+    pub(super) fn load_offers(&self) {
+        let rows = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT agent, program, args, report FROM agent_offers",
+                    [],
+                )
+            })
+            .unwrap_or_default();
+        let mut offers = lock(&self.offers);
+        for r in rows {
+            let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
+            if let Ok(v) = serde_json::from_str::<Value>(&text("report")) {
+                offers
+                    .known
+                    .insert((text("agent"), text("program"), text("args")), v);
+            }
         }
-        next["agent"] = json!(agent);
-        next["probed"] = json!(true);
-        if offers.get(&agent) != Some(&next) {
-            offers.insert(agent.clone(), next.clone());
-            drop(offers);
-            self.emit(0, 0, "agent_offer", json!({"agent": agent, "report": next}));
+        let now = self.agents();
+        for agent in std::iter::once(&now.every)
+            .chain(now.projects.values())
+            .chain(now.choices.values())
+        {
+            if offers.known.keys().any(|k| k.0 == agent.id) {
+                continue;
+            }
+            let old = self
+                .db(|c| {
+                    db::one(
+                        c,
+                        "SELECT agent_report FROM tasks WHERE agent_report != '' \
+                         AND json_extract(agent_report, '$.agent') = ?1 ORDER BY id DESC LIMIT 1",
+                        params![agent.id],
+                    )
+                })
+                .ok()
+                .flatten()
+                .and_then(|r| serde_json::from_str::<Value>(r["agent_report"].as_str()?).ok());
+            if let Some(old) = old {
+                let mut next = merged_offer(None, &old);
+                next["agent"] = json!(agent.id);
+                self.keep_offer(&mut offers, offer_key(agent), next);
+            }
         }
     }
 
-    /// Ask every agent of the settings what it offers, one after another, in the background. Each answer is kept
-    /// until Workroom stops, and the page is told.
+    /// What a turn's agent said it offers replaces what it said before, for the tasks that have not run: the parts it
+    /// said, over the parts known before ([`merged_offer`]).
+    pub(super) fn refresh_offer(&self, task_id: i64, offer: &Value) {
+        let entry = self
+            .agent_of_task(task_id)
+            .unwrap_or_else(|_| self.agents().every.clone());
+        let key = offer_key(&entry);
+        let mut offers = lock(&self.offers);
+        let mut next = merged_offer(offers.known.get(&key), offer);
+        composer::pin_models(&mut next, &entry);
+        next["agent"] = json!(entry.id);
+        next["probed"] = json!(true);
+        if offers.known.get(&key) != Some(&next) {
+            self.keep_offer(&mut offers, key, next.clone());
+            drop(offers);
+            self.emit(
+                0,
+                0,
+                "agent_offer",
+                json!({"agent": entry.id, "report": next}),
+            );
+        }
+    }
+
+    /// Ask every agent of the settings what it offers, all at once, in the background. Each answer is kept,
+    /// over what was known of the same program before, and the page is told.
     pub(crate) fn probe_agents(self: &Arc<Self>) {
         let now = self.agents();
-        let mut agents: Vec<AgentEntry> = vec![now.every.clone()];
-        // Every project's own agent, and each agent a task may choose instead (`agent.kinds`).
-        for a in now.projects.values().chain(now.choices.values()) {
-            if !agents
-                .iter()
-                .any(|b| b.id == a.id && b.program == a.program && b.args == a.args)
+        let mut agents: Vec<AgentEntry> = vec![];
+        // The one for the rest, every project's own agent, and each agent a task may choose instead (`agent.kinds`):
+        // each program once, and none asked already at this run.
+        {
+            let mut offers = lock(&self.offers);
+            for a in std::iter::once(&now.every)
+                .chain(now.projects.values())
+                .chain(now.choices.values())
             {
-                agents.push(a.clone());
+                if offers.asked.insert(offer_key(a)) {
+                    agents.push(a.clone());
+                }
             }
+        }
+        if agents.is_empty() {
+            return;
         }
         let me = Arc::clone(self);
         let _ = std::thread::Builder::new()
@@ -362,55 +472,66 @@ impl Engine {
             .spawn(move || {
                 drop_stale_scratch();
                 let first = me.acp_first();
-                for (i, agent) in agents.iter().enumerate() {
-                    // One answer per agent name: the first agent of a name stands for the rest.
-                    if lock(&me.offers).contains_key(&agent.id) {
-                        continue;
+                // All at once, each in a scratch folder of its own: the menus wait for the slowest agent, not for the
+                // sum of them (#258). Each folder's name is new to this run, so two asks never share one.
+                std::thread::scope(|scope| {
+                    for agent in &agents {
+                        let n = PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        // Not under Workroom's home: nothing of a task or of the record is near it.
+                        let scratch = std::env::temp_dir()
+                            .join(format!("workroom-probe-{}-{n}", std::process::id()));
+                        let (me, first) = (&me, &first);
+                        let _ = std::thread::Builder::new()
+                            .name("workroom-probe-one".into())
+                            .spawn_scoped(scope, move || me.probe_one(agent, &scratch, first));
                     }
-                    // Not under Workroom's home: nothing of a task or of the record is near it.
-                    let scratch = std::env::temp_dir()
-                        .join(format!("workroom-probe-{}-{i}", std::process::id()));
-                    match probe(agent, &scratch, &first) {
-                        Ok(mut report) => {
-                            // Asked with no server, the program lists its own models: an account that fixes
-                            // its model offers that one.
-                            composer::pin_models(&mut report, agent);
-                            report["agent"] = json!(agent.id);
-                            report["probed"] = json!(true);
-                            // Kept only while the agent is as it was asked: an account removed, or made another
-                            // program, while its program answered has its answer forgotten already, and the old
-                            // program's menus are not put back under its id. Asked under the lock its removal takes.
-                            let mut offers = lock(&me.offers);
-                            let now = me.agents();
-                            let same = std::iter::once(&now.every)
-                                .chain(now.projects.values())
-                                .chain(now.choices.values())
-                                .any(|b| {
-                                    b.id == agent.id
-                                        && b.program == agent.program
-                                        && b.args == agent.args
-                                });
-                            if !same {
-                                continue;
-                            }
-                            offers.insert(agent.id.clone(), report.clone());
-                            drop(offers);
-                            me.emit(
-                                0,
-                                0,
-                                "agent_offer",
-                                json!({"agent": agent.id, "report": report}),
-                            );
-                        }
-                        Err(why) => {
-                            eprintln!(
-                                "workroom: could not ask the agent {} what it offers: {why}",
-                                agent.id
-                            );
-                        }
+                });
+            });
+    }
+
+    /// Ask one agent, and keep its answer over what was known of the same program.
+    fn probe_one(&self, agent: &AgentEntry, scratch: &Path, first: &Value) {
+        match probe(agent, scratch, first) {
+            Ok(mut report) => {
+                // Asked with no server, the program lists its own models: an account that fixes its model offers
+                // that one.
+                composer::pin_models(&mut report, agent);
+                let key = offer_key(agent);
+                let mut offers = lock(&self.offers);
+                // What the program said now wins; what it could not say without a sign-in (its models, once a turn
+                // said them) is kept.
+                let mut next = offers
+                    .known
+                    .get(&key)
+                    .filter(|o| o.is_object())
+                    .cloned()
+                    .unwrap_or_else(|| json!({}));
+                if let (Some(n), Some(r)) = (next.as_object_mut(), report.as_object()) {
+                    if !r.contains_key("why") {
+                        n.remove("why");
+                    }
+                    for (k, v) in r {
+                        n.insert(k.clone(), v.clone());
                     }
                 }
-            });
+                next["agent"] = json!(agent.id);
+                next["probed"] = json!(true);
+                self.keep_offer(&mut offers, key, next.clone());
+                drop(offers);
+                self.emit(
+                    0,
+                    0,
+                    "agent_offer",
+                    json!({"agent": agent.id, "report": next}),
+                );
+            }
+            Err(why) => {
+                eprintln!(
+                    "workroom: could not ask the agent {} what it offers: {why}",
+                    agent.id
+                );
+            }
+        }
     }
 }
 

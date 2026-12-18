@@ -252,8 +252,9 @@ impl Engine {
                 let takes_http = r["agentCapabilities"]["mcpCapabilities"]["http"]
                     .as_bool()
                     .unwrap_or(false);
-                // Workroom's own message tools are a remote server too: an agent that takes none is not given them.
-                let messages = self.messaging_for(task_id);
+                // Workroom's own server (its message tools, `ask_user`) is a remote server too: an agent that takes
+                // none is not given it.
+                let messages = self.workroom_server_for(task_id);
                 // As the turn's start resolved them. When that cannot be done again now (a tool taken out of the
                 // settings since), the turn ends here: a conversation is not opened with fewer tools, or none.
                 let entry = match self.task_agent(task_id) {
@@ -722,114 +723,15 @@ impl Engine {
     /// The agent asks before a tool call. A rule or the role answers at once; otherwise a person is asked in the page.
     fn on_acp_permission(&self, live: &Arc<Live>, ctx: &TurnCtx, v: &Value) {
         let id = v["id"].clone();
-        let p = &v["params"];
-        let call = &p["toolCall"];
-        let options: Vec<Value> = p["options"].as_array().cloned().unwrap_or_default();
-        let tool = rules::acp_tool(call["kind"].as_str());
-        let title = call["title"].as_str().unwrap_or("").to_string();
-        let input = if call["rawInput"].is_null() {
-            json!({"title": title, "locations": call["locations"]})
-        } else {
-            call["rawInput"].clone()
-        };
-        let (task_id, sid) = (ctx.task_id, ctx.sid);
-        let auto = |allowed: bool, why: &str| {
+        let options: Vec<Value> = v["params"]["options"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        // Decided as Claude Code's request is, by the one gate (`gate.rs`).
+        let asked = gate::asked_of_acp(&id, &v["params"]);
+        self.gate_permission(live, &ctx.gate(), asked, &|allowed, _| {
             let _ = self.send(live, ctx, &answer(&id, &options, allowed));
-            let decision = if allowed { "allow" } else { "deny" };
-            self.emit(
-                task_id,
-                sid,
-                "answer",
-                json!({"tool": tool, "decision": decision, "by": "rule", "message": why, "input": clip_value(&input, 600),
-                    "call": call["toolCallId"]}),
-            );
-            self.note(
-                task_id,
-                "workroom",
-                "permission.rule",
-                json!({"session": sid, "tool": tool, "decision": decision, "why": why, "what": clip(&title, 300)}),
-            );
-        };
-        if names_sign_in(call) {
-            return auto(false, "This request names the agent's sign-in file. Tools do not read, copy or change it.");
-        }
-        // With its tools as the settings have them now: a tool taken out since the turn started is not decided as
-        // one of the task's (by the rule on other tools) for the rest of the turn; every request is refused instead.
-        let agent = match self.task_agent(task_id) {
-            Ok(agent) => agent,
-            Err(e) => {
-                return auto(
-                    false,
-                    &format!(
-                        "The task's agent and tools could not be read from the settings as they are now ({}), so \
-                         nothing is allowed.",
-                        e.text
-                    ),
-                )
-            }
-        };
-        if let Some(why) = turn::plan_refuses(ctx, live, &tool) {
-            return auto(false, why);
-        }
-        let edits = rules::Kind::of(&tool) == rules::Kind::Edits;
-        let command = rules::command_of(&tool, &input);
-        if let Some(why) = turn::reading_refuses(ctx, &tool, command.as_deref()) {
-            return auto(false, why);
-        }
-        let decision = match rules::decide(
-            &tool,
-            command.as_deref(),
-            &self.grants(task_id),
-            &agent.rules.stricter(&ctx.rules),
-        ) {
-            // A task started to accept edits does so here as Claude Code's `acceptEdits` mode does, unless the rules
-            // refuse edits.
-            Decision::Ask if edits && ctx.mode == "accept-edits" => {
-                Decision::Allow("the task accepts edits without asking")
-            }
-            other => other,
-        };
-        match decision {
-            Decision::Allow(why) => auto(true, why),
-            Decision::Deny(why) => auto(false, why),
-            Decision::Ask => {
-                let shown = clip_value(&input, 6000);
-                let stored = shown.to_string();
-                let request_id = id.to_string();
-                let Ok(perm_id) = self.db(|c| {
-                    db::insert(
-                        c,
-                        "INSERT INTO permissions (session_id, task_id, turn_id, request_id, tool, input, state, asked_ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7)",
-                        params![sid, task_id, ctx.turn_id, request_id, tool, stored, now()],
-                    )
-                }) else {
-                    return auto(false, "Workroom could not store the request, so it was refused.");
-                };
-                if let Some(h) = lock(&live.turn).as_mut() {
-                    h.pending.insert(
-                        perm_id,
-                        Pending::Acp {
-                            id: id.clone(),
-                            options: options.clone(),
-                        },
-                    );
-                }
-                self.emit(
-                    task_id,
-                    sid,
-                    "ask",
-                    json!({"permission_id": perm_id, "tool": tool, "input": shown, "description": title,
-                        "question": false, "call": call["toolCallId"]}),
-                );
-                self.note(
-                    task_id,
-                    &self.agent_actor(task_id),
-                    "permission.ask",
-                    json!({"session": sid, "permission": perm_id, "tool": tool, "what": clip(&title, 300)}),
-                );
-                self.notice_ask(task_id, perm_id, &tool, &clip(&title, 300));
-            }
-        }
+        });
     }
 }
 

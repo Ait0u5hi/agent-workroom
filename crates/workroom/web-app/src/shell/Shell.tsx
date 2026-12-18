@@ -367,7 +367,7 @@ function Jump({ st, projectName }: { st: any; projectName: (id: number) => strin
 // ------------------------------------------------------------------ the side column and a phone's tab bar
 
 function needsOf(st: any): number { // eslint-disable-line @typescript-eslint/no-explicit-any
-  return (st?.tasks ?? []).filter((t: Task) => ["asks", "held", "failed", "yours", "finish"].includes(stageOf(t))).length + (st?.held_messages?.length ?? 0);
+  return (st?.tasks ?? []).filter((t: Task) => ["asks", "held", "failed", "yours", "finish"].includes(stageOf(t))).length + (st?.held_messages?.length ?? 0) + (st?.proposals?.length ?? 0);
 }
 
 // A place in the side column. On a phone, going there also closes the column.
