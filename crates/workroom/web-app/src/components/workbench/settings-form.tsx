@@ -9,6 +9,9 @@ import { cn } from "@/lib/utils";
 import { logAction } from "./log";
 import { notify } from "./notify";
 
+// shadcn's Radix switch is 32x18 with no hit area around it (the Base UI one has one): reach 24 px tall either way.
+const HIT = "relative after:absolute after:-inset-1 after:content-['']";
+
 export type Value = string | boolean;
 export type Field =
   | { kind: "text"; id: string; label: string; hint?: string; required?: boolean; pattern?: string; type?: "text" | "email" | "url" | "number"; error?: string; mono?: boolean }
@@ -79,7 +82,7 @@ export function SettingsForm({ sections, values: initial, onSave }: {
                     </>
                   )}
                   {f.kind === "switch" && (
-                    <Switch id={f.id} checked={Boolean(values[f.id])} aria-describedby={f.hint ? hintId : undefined}
+                    <Switch id={f.id} className={HIT} checked={Boolean(values[f.id])} aria-describedby={f.hint ? hintId : undefined}
                       onCheckedChange={(v) => { logAction("settings.toggle", { id: f.id, on: v }); set(f.id, v); }} />
                   )}
                   {f.kind === "select" && (
@@ -95,11 +98,11 @@ export function SettingsForm({ sections, values: initial, onSave }: {
         </section>
       ))}
       {changed.length > 0 && (
-        <div role="region" aria-label="Unsaved changes" className="wb-float fixed inset-x-3 bottom-3 z-40 mx-auto flex max-w-xl items-center gap-3 rounded-2xl bg-card px-4 py-3">
+        <section aria-label="Unsaved changes" className="wb-float fixed inset-x-3 bottom-3 z-40 mx-auto flex max-w-xl items-center gap-3 rounded-2xl bg-card px-4 py-3">
           <span className="mr-auto text-sm"><b>{changed.length}</b> unsaved {changed.length === 1 ? "change" : "changes"}</span>
           <Button type="button" variant="ghost" className="rounded-full" onClick={discard}>Discard</Button>
           <Button type="submit" className="wb-glow rounded-full">Save</Button>
-        </div>
+        </section>
       )}
     </form>
   );
