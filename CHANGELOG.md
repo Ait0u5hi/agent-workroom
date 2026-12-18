@@ -12,6 +12,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   browser first. Workroom sends the sound nowhere. Browsers give the microphone only to an https page or one at this
   computer's own address, so on a plain-http address the button says so. A page check (`pages-dictation.mjs`) uses it
   with a stand-in speech engine.
+- A command for after Finish that did not end well has Run it again in the task's conversation: once the cause is
+  fixed, the project's command runs again on the merge of the task's last Finish, without finishing anything again.
+  Agents are now told that git reads the task's history read-only there (and not to commit, branch or push), and what
+  Finish does: it merges and runs the project's command for after Finish, and runs no check of its own.
 - Goals: what work across an organization's projects is for, one file each in its `goals/` folder (`name`, `about`,
   `status` and notes; docs/goals.md). A task is put in a goal when it is made (`"goal"` in `POST /api/tasks`) or
   later (`POST /api/tasks/N/goal`); an item a workflow made is in its maker's goal. Its agent is told the goal and its

@@ -61,6 +61,40 @@ def after_finish(base, others):
         check("broken build" in n, "a command that fails says its code and what it printed last", n)
         check((repo / "c.txt").exists() and git(repo, "log", "-1", "--format=%s").startswith("Merge task"),
               "the work is merged whatever the command does after")
+
+        # Run it again: on the merge of the task's last Finish, with the project's command as it is now.
+        merged = h.entries("task.merge", task=t2)[-1]["detail"]["merge_commit"]
+        h.ok("POST", f"/api/projects/{project}/after-finish", {"command": ""})
+        status, said = h.call("POST", f"/api/tasks/{t2}/after-finish", {})
+        check(status == 409 and "no command for after Finish" in said.get("error", ""),
+              "with no command set now, running it again is refused and says where to set one", str(said))
+        never = h.new_task(project, "say hi", title="Never finished", start=True)
+        h.wait(never, idle)
+        again_file = base / "after-again.txt"
+        h.ok("POST", f"/api/projects/{project}/after-finish",
+             {"command": f"sleep 2; echo \"$WORKROOM_TASK $WORKROOM_MERGE_COMMIT\" > {again_file}; echo fixed"})
+        status, said = h.call("POST", f"/api/tasks/{never}/after-finish", {})
+        check(status == 409 and "never finished" in said.get("error", ""), "a task never finished has nothing to run it again on", str(said))
+        said = h.ok("POST", f"/api/tasks/{t2}/after-finish", {})
+        check(said.get("merge_commit") == merged, "it runs again on the merge the task's Finish made", str(said))
+        status, busy = h.call("POST", f"/api/tasks/{t2}/after-finish", {})
+        check(status == 409 and "still running" in busy.get("error", ""), "while a run of it has not ended, another is refused", str(busy))
+        until(lambda: any("ended well" in n for n in notes(t2)), "the run again to end", secs=20)
+        check(again_file.read_text().strip() == f"{t2} {merged}"
+              and any(n.startswith("Running the project's command for after Finish again, on the merge") for n in notes(t2))
+              and any(e["detail"].get("again") for e in h.entries("task.after_finish_start", task=t2)),
+              "the run again is said in the conversation and the record, with the merge commit of the Finish", again_file.read_text())
+
+        # Runs one right after another (a run again as soon as one that failed at once ended, so in the same second):
+        # each has a folder of its own, and each ending is said.
+        h.ok("POST", f"/api/projects/{project}/after-finish", {"command": "echo quick; exit 3"})
+        for n in range(4):
+            before = sum("ended with 3" in x for x in notes(t2))
+            h.ok("POST", f"/api/tasks/{t2}/after-finish", {})
+            until(lambda: sum("ended with 3" in x for x in notes(t2)) == before + 1, f"run {n + 1} of 4 to be said", secs=10)
+        runs = [p.name for p in (home / "after-finish").iterdir() if p.name.startswith(f"t{t2}-")]
+        check(sum("ended with 3" in x for x in notes(t2)) == 4 and len(runs) == len(set(runs)) == 6,
+              "runs one right after another each have a folder of their own and each says how it ended", str(sorted(runs)))
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the after Finish checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
