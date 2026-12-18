@@ -165,8 +165,12 @@ pub const ACTIONS: &[Action] = &[
     a("named_agent.add", "added the agent {name}"),
     a("named_agent.change", "changed the agent {name}"),
     a("named_agent.remove", "removed the agent {id}"),
+    a("goal.add", "added the goal {name}"),
+    a("goal.change", "changed the goal {name}"),
+    a("goal.remove", "removed the goal {id}"),
     // Tasks.
     a("task.create", "new task: {title}"),
+    a("task.goal", "put the task in the goal {goal}"),
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
     a("task.merge", "finished into {into}"),

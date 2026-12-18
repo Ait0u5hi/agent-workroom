@@ -66,7 +66,11 @@ prints it as it is. Another document that names an action names one of these.
 | `named_agent.add` | added the agent {name} | Workroom |
 | `named_agent.change` | changed the agent {name} | Workroom |
 | `named_agent.remove` | removed the agent {id} | Workroom |
+| `goal.add` | added the goal {name} | Workroom |
+| `goal.change` | changed the goal {name} | Workroom |
+| `goal.remove` | removed the goal {id} | Workroom |
 | `task.create` | new task: {title} | Workroom |
+| `task.goal` | put the task in the goal {goal} | Workroom |
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |

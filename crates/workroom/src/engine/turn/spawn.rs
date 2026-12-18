@@ -155,6 +155,9 @@ impl Engine {
         if let Some(text) = self.org_note(ctx) {
             system.push_str(&text);
         }
+        if let Some(text) = self.goal_note(ctx) {
+            system.push_str(&text);
+        }
         if let Some(text) = self.named_agent_note(ctx) {
             system.push_str(&text);
         }
@@ -185,6 +188,24 @@ impl Engine {
         (!notes.is_empty()).then(|| {
             format!("\n\nThis task belongs to the person's organization {name:?}. Its standing notes, which you follow:\n\n{notes}")
         })
+    }
+
+    /// The goal the task is in, and its notes as the task was given them, for its author. A goal is what the work
+    /// is for across projects, so it comes after the organization's notes and before the named agent's own.
+    pub(in crate::engine) fn goal_note(&self, ctx: &TurnCtx) -> Option<String> {
+        let task = self.task(ctx.task_id).ok()?;
+        if task.goal.is_empty() {
+            return None;
+        }
+        let name = task.goal_name.as_str().trim();
+        let notes = task.goal_notes.as_str().trim();
+        let mut out = format!(
+            "\n\nThis task is part of the person's goal {name:?}, which other tasks, in this project and others, work toward too."
+        );
+        if !notes.is_empty() {
+            out.push_str(&format!(" The goal's notes, which you follow:\n\n{notes}"));
+        }
+        Some(out)
     }
 
     /// What the agent is told before its next prompt when its last turn's files were put back for holding something
