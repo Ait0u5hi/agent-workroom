@@ -319,6 +319,8 @@ mod remote;
 pub use remote::*;
 mod tracking;
 pub use tracking::*;
+mod view;
+pub use view::*;
 mod worktrees;
 pub use worktrees::*;
 #[cfg(test)]

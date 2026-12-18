@@ -23,7 +23,8 @@ pub const FENCED_SETTINGS_DIR: &str = "/etc/claude-code";
 pub const FENCED_WORKROOM: &str = "/opt/workroom/wall/workroom";
 /// The folder the host's sign-in file is shown in (`entry::FENCED_LOGIN_FILE` lies in it).
 const SIGN_IN_DIR: &str = "/run/workroom-login";
-/// Set as `GIT_DIR`, so the program's own git calls read no repository that the agent made. It does not exist.
+/// Set as `GIT_DIR` where a sandbox has no view of the repository (a quick chat), so the program's own git calls read
+/// no repository that the agent made. It does not exist.
 pub const NO_GIT_DIR: &str = "/nonexistent/workroom-no-git";
 /// Where the program keeps settings that the account's organisation sent it, in its own settings folder. By its docs
 /// the highest-ranked managed source "that delivers at least one policy key" is used and the rest are ignored, so

@@ -331,6 +331,8 @@ impl Engine {
         // The commit the turn starts on: the one its work copy holds, which is what the agent sees. What the turn
         // says at its end is about the work from here on.
         let head = lock(&live.handed_from).clone();
+        // The repository's view, at that commit, for git in the sandbox.
+        self.git_view_to(sid, &task, &live, &head);
         // The turn, its session running, the task working and the waiting message it sends out of the line: one step,
         // so that nothing reading the task between them sees a turn running in an idle task, or the message nowhere.
         let row = TurnRow {
