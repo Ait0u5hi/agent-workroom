@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `GET /api/accounts` no longer gives a model-server account (a local model) its agent program's install page as
+  `install_docs`: it has nothing to install.
 - Links between tasks in any projects: one blocks another, uses it, or relates to it (docs/links.md). A task's
   Details list its links and make new ones; the Overview lists what waits on other tasks and the board marks it. A
   blocked task is told as each blocker ends, and workflows get the trigger `unblocked`, which runs once every task
