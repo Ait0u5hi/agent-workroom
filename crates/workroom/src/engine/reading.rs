@@ -241,6 +241,8 @@ impl Engine {
             "proposals": self.open_proposals(),
             // Links between tasks (`links.rs`): each `blocks` link says whether its blocker has ended.
             "links": self.state_links(),
+            // Requests between goals that are open, or were answered in the last day (`requests.rs`).
+            "requests": self.requests_now(),
             // "Before you start" waits to be read: a change made anywhere (an account added, a setting, the terminal)
             // shows the page's banner at its next reading of the state.
             "consent_needed": self.require_consent().is_err(),

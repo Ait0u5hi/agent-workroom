@@ -258,6 +258,27 @@ function Waiting({ st }: { st: any }) {
   );
 }
 
+// Requests between goals (docs/requests.md): open ones, and those answered in the last day, each with the goal asked
+// and where it stands. Shown only while there is one.
+const REQ_DOT: Record<string, string> = { open: "", working: "info", needs_input: "warn", done: "ok", declined: "bad" };
+const REQ_WORD: Record<string, string> = { open: "not started", working: "working", needs_input: "waits on you", done: "answered", declined: "declined" };
+function Requests({ st }: { st: any }) {
+  const list: any[] = st?.requests ?? [];
+  if (!list.length) return null;
+  return (
+    <div id="overview-requests" className="box mt-[22px]">
+      <h4 className="sec">Requests between goals · <span id="requests-n">{String(list.length)}</span></h4>
+      <div className="mini-list max-w-none">{list.map((r) => (
+        <button key={r.id} type="button" className="mini" data-request={r.id} data-task={r.to_task} data-status={r.status} onClick={() => go(`task-${r.to_task}`)}>
+          <span className={`dot ${REQ_DOT[r.status] ?? ""}`}></span>
+          <span className="t">{r.to_title || `task ${r.to_task}`}<span className="dim">{` · ${r.to_goal_name || r.to_goal}`}</span></span>
+          <span className="dim">{`${REQ_WORD[r.status] ?? r.status} · asked by “${r.from_title || `task ${r.from_task}`}”${r.from_goal_name ? ` (${r.from_goal_name})` : ""}`}</span>
+        </button>
+      ))}</div>
+    </div>
+  );
+}
+
 const BOARD: [string, string, string][] = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["finished", "Finished today", "dim"]];
 export function Overview({ el }: { el: HTMLElement }) {
   const st = useAppState();
@@ -311,6 +332,7 @@ export function Overview({ el }: { el: HTMLElement }) {
         </div>
         <GoalRows st={st} />
         <Waiting st={st} />
+        <Requests st={st} />
         <div className="split">
           <div className="box">
             <h4 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h4>

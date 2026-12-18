@@ -11,6 +11,7 @@ import type { DiffFile } from "./Review";
 import { spentWords, timeSpent } from "../lib/time";
 import { CopyText } from "@/components/app/copy";
 import { Links } from "./Links";
+import { Requests } from "./Requests";
 
 // What passes without a question in this task: the person's rules, the choice made with the task, and every "always
 // allow" since.
@@ -88,6 +89,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
           !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" ? "warn" : "bad"],
         ["denied", String(denied), denied ? "bad" : ""]]} />
       {chat ? null : <Links taskId={task.id} st={st} />}
+      {chat ? null : <Requests task={task} st={st} />}
       <h4 className="sec">{chat ? "Files" : "Changed so far"}</h4>
       <div id="d-files" className="files mono small">
         {files.length ? files.slice(0, 12).map((f) => <div key={f.path} className="f"><span className="p" title={f.path}>{f.path}</span><span className="add">{`+${f.add}`}</span>{f.del ? <span className="del">{`−${f.del}`}</span> : null}</div>)

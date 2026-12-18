@@ -172,6 +172,8 @@ pub const ACTIONS: &[Action] = &[
     a("task.create", "new task: {title}"),
     a("task.goal", "put the task in the goal {goal}"),
     a("link.add", "linked task {from} to task {to} ({kind})"),
+    a("request.make", "asked the goal {name}: {title}"),
+    a("request.answer", "the request {request} was answered ({outcome})"),
     a("link.remove", "took away the link of task {from} to task {to} ({kind})"),
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),

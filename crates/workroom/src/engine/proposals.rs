@@ -23,13 +23,15 @@ const MAX_OPEN: i64 = 10;
 pub(super) fn propose_tool() -> Value {
     json!({
         "name": "propose_task",
-        "description": "Propose a follow-up task to the person: work you found that belongs in a task of its own. The person sees it and starts it, or dismisses it; nothing starts by itself, and you are not told which. Name a project only when the work belongs in another project than yours.",
+        "description": "Propose a follow-up task to the person: work you found that belongs in a task of its own. The person sees it and starts it, or dismisses it; nothing starts by itself, and you are not told which. Name a project only when the work belongs in another project than yours. Name a goal to ask another goal for the work: started, its answer comes back to you.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": format!("a short title, at most {MAX_TITLE} characters")},
                 "prompt": {"type": "string", "description": format!("what the agent of that task should do, at most {MAX_PROMPT} characters")},
                 "project": {"type": "string", "description": "the name of the project it belongs in, when that is not yours"},
+                "goal": {"type": "string", "description": "the name of another goal of your organization to ask for this work, when it is that goal's to do: once the person starts it, it is a request, and its answer comes back to you as a message"},
+                "wait": {"type": "boolean", "description": "with goal: whether your item waits for the answer (default true)"},
             },
             "required": ["title", "prompt"],
             "additionalProperties": false,
@@ -47,8 +49,10 @@ fn words_of(args: &Value) -> Result<(String, String, String), String> {
     if prompt.is_empty() || prompt.chars().count() > MAX_PROMPT {
         return Err(format!("prompt: 1 to {MAX_PROMPT} characters"));
     }
-    if project.chars().count() > MAX_TITLE {
-        return Err(format!("project: at most {MAX_TITLE} characters"));
+    if project.chars().count() > MAX_TITLE || text("goal").chars().count() > MAX_TITLE {
+        return Err(format!(
+            "project and goal: at most {MAX_TITLE} characters each"
+        ));
     }
     Ok((title, prompt, project))
 }
@@ -57,6 +61,12 @@ impl Engine {
     /// `propose_task`: kept for the person, never made or started here.
     pub(super) fn propose_task(&self, task_id: i64, turn_id: i64, args: &Value) -> R<String> {
         let (title, prompt, named) = words_of(args).map_err(|e| no(400, e))?;
+        // A goal it asks: kept as the agent named it; the person's Start finds it among the organization's goals.
+        let goal = args["goal"].as_str().unwrap_or("").trim().to_string();
+        let wait = args["wait"] != json!(false);
+        if !goal.is_empty() && self.is_chat(task_id) {
+            return Err(no(400, "a quick chat asks no goal"));
+        }
         let (this_turn, open) = self.db(|c| {
             let n = |sql: &str, id: i64| {
                 db::one(c, sql, params![id]).map(|r| r.and_then(|r| r["n"].as_i64()).unwrap_or(0))
@@ -108,8 +118,8 @@ impl Engine {
         let id = self.db(|c| {
             db::insert(
                 c,
-                "INSERT INTO proposals (from_task, from_turn, project_id, project_named, title, prompt, ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                params![task_id, turn_id, project, named, title, prompt, now()],
+                "INSERT INTO proposals (from_task, from_turn, project_id, project_named, title, prompt, ts, goal, wait) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![task_id, turn_id, project, named, title, prompt, now(), goal, if wait { "1" } else { "" }],
             )
         })?;
         let sha = ledger::hex::sha256_hex(&prompt);
@@ -118,13 +128,14 @@ impl Engine {
             &self.agent_actor(task_id),
             "proposal.make",
             json!({"proposal": id, "turn": turn_id, "title": title, "prompt": prompt, "sha256": sha,
-                "project_named": named, "project": project}),
+                "project_named": named, "project": project, "goal": goal}),
         );
         self.emit(
             task_id,
             0,
             "note",
-            json!({"text": format!("The agent proposed a task, \u{201c}{title}\u{201d}. It waits for you in Needs you: start it or dismiss it."),
+            json!({"text": if goal.is_empty() { format!("The agent proposed a task, \u{201c}{title}\u{201d}. It waits for you in Needs you: start it or dismiss it.") }
+                else { format!("The agent proposes to ask the goal \u{201c}{goal}\u{201d} for \u{201c}{title}\u{201d}. It waits for you in Needs you: start it or dismiss it.") },
                 "proposal": id}),
         );
         Ok(format!(
@@ -137,7 +148,7 @@ impl Engine {
         self.db(|c| {
             db::rows(
                 c,
-                "SELECT p.id, p.from_task, p.project_id, p.project_named, p.title, p.prompt, p.ts, t.title AS from_title \
+                "SELECT p.id, p.from_task, p.project_id, p.project_named, p.title, p.prompt, p.ts, p.goal, p.wait, t.title AS from_title \
                  FROM proposals p LEFT JOIN tasks t ON t.id = p.from_task WHERE p.state = 'open' ORDER BY p.id",
                 params![],
             )
@@ -163,12 +174,25 @@ impl Engine {
             .or_else(|| p["project_id"].as_i64())
             .filter(|p| *p != 0)
             .ok_or_else(|| no(400, "choose the project the task belongs in"))?;
-        let made = self.create_task(&json!({
-            "project_id": project,
-            "title": p["title"],
-            "prompt": p["prompt"],
-        }))?;
-        let task_id = made["id"].as_i64().unwrap_or(0);
+        let from = p["from_task"].as_i64().unwrap_or(0);
+        let asked = p["goal"].as_str().unwrap_or("").trim().to_string();
+        // A proposal that names a goal is a request to it: made by the person's Start, answered back to the item.
+        let (task_id, request) = if asked.is_empty() {
+            let made = self.create_task(&json!({
+                "project_id": project,
+                "title": p["title"],
+                "prompt": p["prompt"],
+            }))?;
+            (made["id"].as_i64().unwrap_or(0), Value::Null)
+        } else {
+            let goal = body["goal"]
+                .as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| self.goal_named(from, &asked));
+            let r = self.make_request(from, &json!({"goal": goal, "project_id": project, "title": p["title"], "prompt": p["prompt"],
+                "wait": p["wait"] == "1", "start": false}), "person")?;
+            (r["task"].as_i64().unwrap_or(0), r["id"].clone())
+        };
         let taken = self.db(|c| {
             db::exec(
                 c,
@@ -183,7 +207,7 @@ impl Engine {
             "person",
             "proposal.accept",
             &subject(task_id),
-            json!({"proposal": id, "from": p["from_task"], "project": project, "task": task_id}),
+            json!({"proposal": id, "from": p["from_task"], "project": project, "task": task_id, "request": request}),
         )
         .map_err(|e| no(500, e))?;
         self.emit(0, 0, "state", json!({"proposal": id}));
@@ -196,7 +220,7 @@ impl Engine {
                 Err(e) => json!(e.text),
             }
         };
-        Ok(json!({"ok": true, "task": task_id, "started": started}))
+        Ok(json!({"ok": true, "task": task_id, "started": started, "request": request}))
     }
 
     /// The person drops a proposal.

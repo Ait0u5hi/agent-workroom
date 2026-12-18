@@ -72,6 +72,8 @@ prints it as it is. Another document that names an action names one of these.
 | `task.create` | new task: {title} | Workroom |
 | `task.goal` | put the task in the goal {goal} | Workroom |
 | `link.add` | linked task {from} to task {to} ({kind}) | Workroom |
+| `request.make` | asked the goal {name}: {title} | Workroom |
+| `request.answer` | the request {request} was answered ({outcome}) | Workroom |
 | `link.remove` | took away the link of task {from} to task {to} ({kind}) | Workroom |
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |

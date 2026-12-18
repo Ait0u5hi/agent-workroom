@@ -570,7 +570,8 @@ session with that server. What is promised:
 - **A proposal starts nothing.** `propose_task` (`engine/proposals.rs`) keeps a title and a prompt for the person;
   a task is made and started only by the person's Start, as the New task form makes one, in the project the person
   picks, with that project's agent and checks. The agent's answer does not say whether a project it named exists.
-  A test in `crates/workroom/tests/flow_acp_flow.py` holds it.
+  A proposal that names a goal is made a request to that goal ([requests.md](requests.md)) by the same Start, by the
+  person, and no other way. Tests in `crates/workroom/tests/flow_acp_flow.py` and `flow_requests.py` hold it.
 - **The tools are not asked about.** Their calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
   recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only
   begins like Workroom's is asked about as before.

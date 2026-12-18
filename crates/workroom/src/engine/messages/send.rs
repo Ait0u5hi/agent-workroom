@@ -299,7 +299,8 @@ impl Engine {
     /// Does this message start an idle recipient? One that asks for an answer, or answers one the recipient sent
     /// that asked.
     pub(super) fn wakes(&self, m: &Value) -> bool {
-        if m["needs_reply"] == json!(1) {
+        // The answer to a request its item waits for (`requests.rs`) is what it waited for, as an answer is.
+        if m["needs_reply"] == json!(1) || m["from_actor"] == "request:wait" {
             return true;
         }
         let reply_to = m["reply_to"].as_i64().unwrap_or(0);

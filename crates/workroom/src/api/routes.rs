@@ -163,6 +163,12 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "tasks", id, "links"]) => engine.task_links(id_of(id)?),
         ("POST", ["api", "tasks", id, "links"]) => engine.add_link(id_of(id)?, &body, "person"),
         ("POST", ["api", "links", id, "remove"]) => engine.remove_link(id_of(id)?, "person"),
+        // Requests between goals (`engine::requests`): work a task asks of another goal, and its answer.
+        ("GET", ["api", "requests"]) => engine.requests_view(),
+        ("GET", ["api", "tasks", id, "requests"]) => engine.task_requests(id_of(id)?),
+        ("POST", ["api", "tasks", id, "requests"]) => {
+            engine.make_request(id_of(id)?, &body, "person")
+        }
         // Workflows: files of an organization, a person's move of a task, and a project's board. The workflow a
         // project's new tasks get is a key of its settings.
         ("GET", ["api", "orgs", org, "workflows"]) => engine.workflows_view(org),
