@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task that started on an old copy is brought up to date where it is, without stopping it or starting a new task:
+  Update from main is offered while a turn runs too, waits for the turn to end and is made then, before a message
+  written meanwhile goes (also after a restart of Workroom). Update main on the "behind" note does the same for a task
+  whose turn runs, and notes written by an older Workroom have the button too. The record has `task.update_waits`.
 - The note that a project's base is behind its remote branch ("main is 218 changes behind origin's main") has an
   Update main button: Workroom fetches again, moves main forward only as a fast-forward (as `git pull --ff-only`: never
   when main has commits of its own or a change not committed would be overwritten), and updates the task from it when

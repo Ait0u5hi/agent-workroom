@@ -142,8 +142,14 @@ function wakeOf(text: unknown): { ids: number[]; text: string; from: { name: str
   return { ids: m[1] ? [Number(m[1])] : [], text: m[1] ? `message #${m[1]}` : `${m[2]} messages`, from };
 }
 
-// `speaker` names the agent's words where no turn of them said who answered (a task from before turns did).
-export function buildConversation(events: Ev[], roles: Record<string, string>, speaker?: string): Block[] {
+// The words of the note that the project's base is behind its remote branch, as Workroom writes them. A note written
+// before the note carried what its button needs (`base_behind`) is known by them.
+const BEHIND = /^This project's (\S+) is \d+ changes? behind /;
+
+// `speaker` names the agent's words where no turn of them said who answered (a task from before turns did). `where` is
+// the task's project and the task itself: an older note that the base is behind gets its button from them.
+export function buildConversation(events: Ev[], roles: Record<string, string>, speaker?: string,
+  where?: { project: number; task: number }): Block[] {
   const blocks: Block[] = [];
   // Who answers the turn under way: each prompt names its agent (a step of a workflow can put another one on).
   let answering: string | undefined;
@@ -257,6 +263,8 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
       } else if (k === "note" && d.warn && d.base_behind?.project) {
         const bb = d.base_behind;
         alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", project: Number(bb.project), task: Number(bb.task ?? 0), base: String(bb.base ?? "main"), done: false });
+      } else if (k === "note" && where?.project && !d.base_behind && BEHIND.test(d.text ?? "")) {
+        alone({ t: "behind", key: `e${e.id}`, text: d.text ?? "", project: where.project, task: where.task, base: BEHIND.exec(d.text ?? "")![1], done: false });
       } else if (k === "note" && d.base_updated) {
         // The base was brought up to date: the notes before it say so, and offer it no more.
         for (const b of blocks) if (b.t === "behind") b.done = true;

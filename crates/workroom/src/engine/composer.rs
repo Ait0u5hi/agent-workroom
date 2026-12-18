@@ -1212,6 +1212,8 @@ impl Engine {
     /// one. An item that waits for the person (its step asked, or the workflow stopped) keeps it in the line, shown,
     /// until the person sends it.
     pub(super) fn send_queued(self: &Arc<Self>, task_id: i64) {
+        // An update from the base asked for while the turn ran goes first: the message goes to the updated files.
+        self.update_waiting(task_id);
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };

@@ -100,7 +100,10 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const diff = useDiff(id, task?.head_sha, !!task);
   const files = useMemo(() => (diff.data ? parsePatch(diff.data.patch) : []), [diff.data]);
   const roles = useMemo(() => Object.fromEntries((v?.sessions ?? []).map((s: any) => [s.id, s.role])), [v?.sessions]);
-  const blocks = useMemo(() => buildConversation(events, roles, v?.task?.speaker), [events, roles, v?.task?.speaker]);
+  // An older note that the base is behind gets its button from the task's project (a quick chat has none).
+  const whereProject = v?.task && !v.chat ? Number(v.task.project_id) : 0;
+  const blocks = useMemo(() => buildConversation(events, roles, v?.task?.speaker, whereProject ? { project: whereProject, task: id } : undefined),
+    [events, roles, v?.task?.speaker, whereProject, id]);
   const doing = useMemo(() => nowDoing(events), [events]);
   // Messages between agents: a quick chat's agent is given none. The count shows on the tab, a held one in the head too.
   const box = useMessages(id, !!task && !v?.chat).data;
@@ -164,12 +167,14 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     start: task.state === "new" && !own, here: task.state === "new" && own && !v.workflow.held, stop: running, retry: failed,
     merge: !chat && ready && !unchanged,
     check: !chat && !!project.check_command && !!task.worktree && !["merged", "discarded"].includes(task.state) && check?.state !== "running",
-    update: !chat && ready, discard: !running && !["merged", "discarded"].includes(task.state),
+    // While a turn runs, Update waits for it to end and happens then: no need to stop the agent or start a new task.
+    update: !chat && !!task.worktree && (ready || running), discard: !running && !["merged", "discarded"].includes(task.state),
     carry: chat && task.state !== "new",
   };
   const words = {
     merge: finishLabel(project.base_branch),
-    update: `Update from ${project.base_branch}`,
+    update: !running ? `Update from ${project.base_branch}`
+      : task.update_after ? `Update from ${project.base_branch} waits for this turn` : `Update from ${project.base_branch} after this turn`,
     carry: "Make it a task",
   };
   // The commit the person read in Review & finish goes along, or the one this page knows of when they did not look: a merge of
@@ -188,7 +193,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     check: () => begin(taskAct("check", {}, null), "The check runs.", (x) => x.check?.state === "running"),
     // An update is done when its answer comes: the conversation says what it brought, or that the agent resolves what
     // clashed.
-    update: () => taskAct("update", {}, `Update from ${project.base_branch} done: the conversation says what it brought.`),
+    update: () => taskAct("update", {}, running ? `Update from ${project.base_branch} happens when this turn ends.`
+      : `Update from ${project.base_branch} done: the conversation says what it brought.`),
     discard: async () => {
       const yes = await confirm({ name: chat ? "chat-discard" : "task-discard", danger: true, yes: chat ? "Discard chat" : "Discard task", no: "Keep it",
         title: chat ? "Discard this chat?" : "Discard this task?",
@@ -297,7 +303,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
         {button("stop", "", "Stop")}
         {button("check", "", "Run the check", "Run the project's check command on this task's work now, in a sandbox of its own")}
-        {button("update", "", words.update, `Brings what changed in ${project.base_branch} since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch). Where both changed the same lines, the agent is asked to resolve it.`)}
+        {button("update", "", words.update, running ? `When this turn ends, brings what changed in ${project.base_branch} since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in ${project.base_branch} since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch). Where both changed the same lines, the agent is asked to resolve it.`)}
         {button("carry", "", words.carry, "Start a task on one of your projects with what was said in this chat")}
         {button("discard", "danger", "Discard", "Give this task up: its work copy is removed; its work stays in the project, on its branch.")}
       </Details>
