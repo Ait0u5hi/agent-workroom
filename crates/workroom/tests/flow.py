@@ -58,6 +58,7 @@ from flow_attachments import attachments
 from flow_after_finish import after_finish
 from flow_git_view import git_view
 from flow_goals import goals
+from flow_https import https
 
 
 def main():
@@ -104,7 +105,7 @@ def main():
 LATER = ["harder", "renewal", "account_limits", "account_fallback", "quiet_turns", "accounts", "orgs", "workflows", "workflow_actions", "restart_sweeps", "intake", "step_options", "review_example",
          "local_models", "budgets", "mcp_tools", "api_keys", "acp_flow", "hermes_flow", "messages", "prompt_files",
          "workflow_edges", "org_edges", "workflow_examples", "team_chat", "agent_switch", "notices", "news", "tidy", "health", "backups", "live_stream", "base_remote", "past_task",
-         "attachments", "after_finish", "git_view", "goals"]
+         "attachments", "after_finish", "git_view", "goals", "https"]
 # The slowest parts, started first when they run side by side.
 SLOWEST = ["harder", "step_options", "messages", "intake"]
 

@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>Trust this Workroom · Workroom</title>
+<link rel="stylesheet" href="/design/theme.css">
+<link rel="stylesheet" href="/signin.css">
+</head>
+<body>
+<main class="wide">
+  <div class="brand"><svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v4M12 17v4M3 12h4M17 12h4"/><circle cx="12" cy="12" r="4"/></svg>Workroom</div>
+  <h1>Trust this Workroom on this device</h1>
+  <p>Workroom serves its page over HTTPS with a certificate signed by its own local authority,
+    <b>{{AUTHORITY}}</b>, made on the machine it runs on. Trust that authority once on each phone or computer you use
+    the page from; the browser then opens the page with no warning, and lets it use the microphone.</p>
+  <p><a id="ca" class="button" href="/workroom-ca.crt" download="workroom-ca.crt">Download the authority's certificate</a></p>
+  <p class="note">Before you trust it, check that its SHA-256 fingerprint, as your device shows it, is the one the
+    terminal printed when Workroom started:<br><code id="fingerprint">{{FINGERPRINT}}</code></p>
+  <h2>iPhone and iPad</h2>
+  <ol>
+    <li>Open this page in Safari and tap Download above, then Allow.</li>
+    <li>Settings, Profile Downloaded, Install.</li>
+    <li>Settings, General, About, Certificate Trust Settings: turn on the authority's name.</li>
+  </ol>
+  <h2>Android</h2>
+  <ol>
+    <li>Download it above.</li>
+    <li>Settings, Security (or Security and privacy), More security settings, Encryption and credentials, Install a
+      certificate, CA certificate: pick the file.</li>
+  </ol>
+  <h2>Windows</h2>
+  <ol>
+    <li>Download it above and open the file, then Install Certificate.</li>
+    <li>Current User, then Place all certificates in the following store, Browse, Trusted Root Certification
+      Authorities. Finish, and Yes.</li>
+    <li>Close every window of the browser and open it again.</li>
+  </ol>
+  <h2>Mac</h2>
+  <ol>
+    <li>Download it above and open the file: it goes into Keychain Access.</li>
+    <li>Double-click it there, open Trust, and set When using this certificate to Always Trust.</li>
+  </ol>
+  <h2>Linux, and Firefox anywhere</h2>
+  <ol>
+    <li>Chrome and Edge: chrome://certificate-manager, Custom, Installed by you, Import.</li>
+    <li>Firefox: Settings, Privacy and Security, Certificates, View Certificates, Authorities, Import; tick Trust this
+      CA to identify websites.</li>
+  </ol>
+  <p><a class="button" href="{{PAGE}}">Open Workroom over HTTPS</a></p>
+  <p class="note">The certificate for this machine covers <span id="names">{{NAMES}}</span>. Open Workroom at one of
+    those; for another name, add it with <code>workroom config set https.names NAME</code> and start again.</p>
+  <p class="note">Only the authority's certificate leaves the machine; its key stays there, readable by the user who
+    runs Workroom alone. A company's own certificate can be used instead: <code>workroom config set https.cert</code>
+    and <code>https.key</code>.</p>
+</main>
+</body>
+</html>
