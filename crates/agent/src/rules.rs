@@ -474,16 +474,33 @@ pub fn runs_whatever(prefix: &str) -> bool {
     let Some(start) = past_starters(&words) else {
         return true;
     };
-    match words.get(start) {
-        None => true,
-        Some(program) => runs_any_code(program) && names_what_it_runs(&words[start..]).is_none(),
-    }
+    let Some(program) = words.get(start) else {
+        return true;
+    };
+    let name = program.rsplit('/').next().unwrap_or(program);
+    // Words that stop short of a runner's (`uv`, `npm`, `uv tool`) cover it too: `npm` covers `npm exec sh -c ...`.
+    let short_of_a_runner = STARTERS.iter().any(|s| {
+        s.words.len() > words.len() - start
+            && s.words[0] == name
+            && s.words[1..].starts_with(&words[start + 1..])
+    });
+    short_of_a_runner || (runs_any_code(program) && names_what_it_runs(&words[start..]).is_none())
 }
 
 /// For a program that runs any code (`words[0]`), how many of the words after it name the one thing it runs: a
 /// module (`-m unittest`, two) or a script (`scripts/x.py`, one). None when they do not: no word follows, or an
 /// option does (`-c`, `-lc`, `-e`, `-p`), which may be code given on the line.
 fn names_what_it_runs(words: &[&str]) -> Option<usize> {
+    let program = words.first()?;
+    let name = program.rsplit('/').next().unwrap_or(program);
+    // A runner of scripts and packages runs the one its subcommand names, and takes code on the line by another.
+    if ["deno", "bun", "pipx"].contains(&name) {
+        match *words.get(1)? {
+            "run" | "x" => return words.get(2).filter(|w| names_a_file(w)).map(|_| 2),
+            "eval" | "exec" | "repl" => return None,
+            _ => {}
+        }
+    }
     match *words.get(1)? {
         "-m" => words.get(2).filter(|m| names_a_file(m)).map(|_| 2),
         w if names_a_file(w) => Some(1),
@@ -541,6 +558,16 @@ pub fn runs_any_code(program: &str) -> bool {
         "ionice",
         "taskset",
         "doas",
+        "ash",
+        "csh",
+        "tcsh",
+        "mksh",
+        "ipython",
+        "ts-node",
+        "tsx",
+        "time",
+        "command",
+        "builtin",
     ]
     .contains(&base.to_ascii_lowercase().as_str())
 }
@@ -568,15 +595,15 @@ fn sets_variable(word: &str) -> bool {
 /// duration). An option not listed here is one this check does not know: it might take the next word, or have the
 /// starter run a shell itself (`sudo -s`, `flock -c`, `env -S`).
 struct Starter {
-    name: &'static str,
+    words: &'static [&'static str],
     flags: &'static [&'static str],
     with_word: &'static [&'static str],
     leading: usize,
 }
 
-const fn starter(name: &'static str) -> Starter {
+const fn starter(words: &'static [&'static str]) -> Starter {
     Starter {
-        name,
+        words,
         flags: &[],
         with_word: &[],
         leading: 0,
@@ -584,42 +611,42 @@ const fn starter(name: &'static str) -> Starter {
 }
 
 const STARTERS: &[Starter] = &[
-    starter("env"),
-    starter("sudo"),
-    starter("doas"),
-    starter("nohup"),
+    starter(&["env"]),
+    starter(&["sudo"]),
+    starter(&["doas"]),
+    starter(&["nohup"]),
     Starter {
         flags: &["-c", "-l"],
         with_word: &["-a"],
-        ..starter("exec")
+        ..starter(&["exec"])
     },
     Starter {
         with_word: &["-n", "--adjustment"],
-        ..starter("nice")
+        ..starter(&["nice"])
     },
     Starter {
         flags: &["--preserve-status", "--foreground", "-v", "--verbose"],
         with_word: &["-s", "--signal", "-k", "--kill-after"],
         leading: 1,
-        ..starter("timeout")
+        ..starter(&["timeout"])
     },
     Starter {
         with_word: &["-i", "-o", "-e", "--input", "--output", "--error"],
-        ..starter("stdbuf")
+        ..starter(&["stdbuf"])
     },
     Starter {
         flags: &["-c", "--ctty", "-f", "--fork", "-w", "--wait"],
-        ..starter("setsid")
+        ..starter(&["setsid"])
     },
     Starter {
         flags: &["-t", "--ignore"],
         with_word: &["-c", "--class", "-n", "--classdata"],
-        ..starter("ionice")
+        ..starter(&["ionice"])
     },
     Starter {
         flags: &["-c", "--cpu-list", "-a", "--all-tasks"],
         leading: 1,
-        ..starter("taskset")
+        ..starter(&["taskset"])
     },
     Starter {
         flags: &[
@@ -641,7 +668,7 @@ const STARTERS: &[Starter] = &[
         ],
         with_word: &["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"],
         leading: 1,
-        ..starter("flock")
+        ..starter(&["flock"])
     },
     Starter {
         flags: &[
@@ -671,7 +698,33 @@ const STARTERS: &[Starter] = &[
             "-a",
             "--arg-file",
         ],
-        ..starter("xargs")
+        ..starter(&["xargs"])
+    },
+    Starter {
+        flags: &["-p"],
+        ..starter(&["time"])
+    },
+    Starter {
+        flags: &["-p"],
+        ..starter(&["command"])
+    },
+    starter(&["builtin"]),
+    // The runners of a project's or a package's programs: what follows them is any program.
+    starter(&["uv", "run"]),
+    starter(&["uv", "tool", "run"]),
+    starter(&["npm", "exec"]),
+    starter(&["npm", "x"]),
+    starter(&["pnpm", "exec"]),
+    starter(&["pnpm", "dlx"]),
+    starter(&["yarn", "exec"]),
+    starter(&["yarn", "dlx"]),
+    starter(&["poetry", "run"]),
+    starter(&["pdm", "run"]),
+    starter(&["pipenv", "run"]),
+    starter(&["hatch", "run"]),
+    Starter {
+        with_word: &["-n", "--name", "-p", "--prefix"],
+        ..starter(&["conda", "run"])
     },
 ];
 
@@ -695,10 +748,14 @@ fn past_starters(words: &[&str]) -> Option<usize> {
         if SHELL_CODE.contains(&name) {
             return None;
         }
-        let Some(s) = STARTERS.iter().find(|s| s.name == name) else {
+        let Some(s) = STARTERS
+            .iter()
+            .filter(|s| s.words[0] == name && words[i + 1..].starts_with(&s.words[1..]))
+            .max_by_key(|s| s.words.len())
+        else {
             return Some(i);
         };
-        i += 1;
+        i += s.words.len();
         while let Some(w) = words.get(i) {
             if *w == "--" {
                 i += 1;
@@ -715,7 +772,7 @@ fn past_starters(words: &[&str]) -> Option<usize> {
                 }
             };
             if s.flags.contains(w)
-                || (s.name == "nice" && w[1..].bytes().all(|b| b.is_ascii_digit()))
+                || (s.words == ["nice"] && w[1..].bytes().all(|b| b.is_ascii_digit()))
             {
                 i += 1;
             } else if s.with_word.contains(w) {
@@ -1334,6 +1391,93 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn more_shells_and_the_runners_of_packages_are_never_offered_alone() {
+        for prefix in [
+            "ash",
+            "csh",
+            "tcsh",
+            "mksh",
+            "ipython",
+            "ts-node",
+            "tsx",
+            "time bash",
+            "time python3 -c",
+            "command bash",
+            "builtin eval",
+            "uv",
+            "uv run",
+            "uv run python",
+            "uv run python -c",
+            "uv tool",
+            "uv tool run",
+            "npm",
+            "npm exec",
+            "npm x",
+            "pnpm dlx",
+            "pnpm exec",
+            "yarn dlx",
+            "poetry run",
+            "poetry run python -c",
+            "pdm run",
+            "pipenv run",
+            "hatch run",
+            "conda run",
+            "pipx run",
+            "deno run",
+            "deno eval",
+            "bun run",
+            "bun x",
+            "bun exec",
+        ] {
+            assert!(runs_whatever(prefix), "{prefix:?} was taken");
+        }
+        for prefix in [
+            "uv run pytest",
+            "uv sync",
+            "poetry run pytest",
+            "npm run",
+            "npm exec prettier",
+            "pnpm dlx create-vite",
+            "pipx run black",
+            "deno run scripts/x.ts",
+            "bun run build",
+            "tsx scripts/x.ts",
+            "time cargo test",
+        ] {
+            assert!(!runs_whatever(prefix), "{prefix:?} was refused");
+        }
+        for (line, offered) in [
+            ("time python3 -c 'x'", None),
+            ("time cargo test -q", Some("time cargo test")),
+            ("command bash -c x", None),
+            ("ash -c x", None),
+            ("ipython", None),
+            ("tsx scripts/x.ts", Some("tsx scripts/x.ts")),
+            ("uv run python -c 'x'", None),
+            ("uv run pytest", Some("uv run pytest")),
+            ("uv run --with x pytest", None),
+            ("uv tool run ruff check", Some("uv tool run ruff check")),
+            (
+                "poetry run python scripts/x.py",
+                Some("poetry run python scripts/x.py"),
+            ),
+            ("npm exec -- sh -c x", None),
+            ("pnpm dlx tsx -e x", None),
+            ("deno run x.ts", Some("deno run x.ts")),
+            ("deno run -A x.ts", None),
+            ("deno eval 'x'", None),
+            ("bun x prettier", Some("bun x prettier")),
+            ("pipx run black .", Some("pipx run black")),
+        ] {
+            assert_eq!(
+                suggest_prefix("Bash", line, &[], &Rules::default()).as_deref(),
+                offered,
+                "{line}"
+            );
         }
     }
 
