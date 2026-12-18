@@ -270,8 +270,8 @@ it was before. What is promised of them:
   empties its work copy and brings nothing back (`workroom.recover` has `read_only: true`). And a request to change
   a file, or to run a command that does more than read (`reading::only_reads`), is refused before the person's
   rules and grants are asked; a mode that accepts edits without asking does not apply. The project's
-  instructions (its `CLAUDE.md`, which Workroom hands to Claude Code) are given to such a turn as the file was at
-  the task's base commit, so an agent that changed the work has not written them. What the turn still is:
+  instructions (its `CLAUDE.md` and `AGENTS.md`, which Workroom hands to the agent) are given to such a turn as the
+  files were at the task's base commit, so an agent that changed the work has not written them. What the turn still is:
   an agent with its network list, its sign-in and its conversation, which reads the whole work copy, the
   worktree as it was when the turn started. It can still tell its model's service what it read. Two tests hold
   the boundary: the fence's live check (`crates/fence/tests/live.py`) writes, adds and removes in a read-only

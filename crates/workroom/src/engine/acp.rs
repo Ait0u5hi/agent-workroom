@@ -137,12 +137,7 @@ impl Engine {
         if let Some(text) = self.named_agent_note(ctx) {
             preamble.push_str(&text);
         }
-        if let Some(text) = self.project_notes(ctx).filter(|t| !t.trim().is_empty()) {
-            preamble.push_str(
-                "\n\nThe project's own instructions (its CLAUDE.md), which you follow:\n\n",
-            );
-            preamble.push_str(text.trim());
-        }
+        preamble.push_str(&self.project_notes(ctx));
         end.acp.preamble = preamble;
         argv
     }

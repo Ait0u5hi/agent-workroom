@@ -278,6 +278,16 @@ def acp_flow(base, others):
         line = [x for x in "\n".join(says(v)).splitlines() if x.startswith("parts:")][-1]
         check("mode default" in line, "the next turn starts back in the task's own mode", line)
 
+    def notes():
+        """the project's AGENTS.md reaches an ACP agent ahead of its first prompt"""
+        repo_n = new_repo(base / "repo-acp-agents")
+        (repo_n / "AGENTS.md").write_text("acp-agents-rule\n"); git(repo_n, "add", "-A"); git(repo_n, "commit", "-q", "-m", "rules")
+        pn = h.ok("POST", "/api/projects", {"path": str(repo_n)})["id"]
+        t = h.new_task(pn, "preamble", title="Notes", start=True)
+        told = next((x for x in "\n".join(says(h.wait(t, idle))).splitlines() if x.startswith("preamble: ")), "")
+        check("(its AGENTS.md), which you follow:" in told and "acp-agents-rule" in told,
+              "a project's AGENTS.md is passed to an ACP agent ahead of its first prompt, named as such", told[-300:])
+
     def asked():
         """an ACP agent that opens a conversation without a sign-in: its models, thinking levels and commands are in the
         menus before any turn"""
@@ -289,6 +299,6 @@ def acp_flow(base, others):
               "an ACP agent that needs no sign-in to open a conversation is asked what it offers when Workroom starts", str(r)[:400])
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, four, two, quota, script, three, asked):
+    for fn in (probed, one, four, notes, two, quota, script, three, asked):
         part(fn)
     h.kill(signal.SIGTERM)

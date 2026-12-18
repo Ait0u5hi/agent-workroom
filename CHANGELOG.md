@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A project's `AGENTS.md` is passed to the agent as its `CLAUDE.md` is: alone, or after `CLAUDE.md` when it has both,
+  each named, within the same size limit, and as it was at the base commit for a turn that only reads (#261). Adding a
+  project says whether each is committed.
 - The empty `.gemini/config/mcp_config.json` Antigravity writes each time it starts is still removed before every
   turn and written to the record (`session.settings_removed`, now with `empty`), but no longer shows a red note in the
   conversation each turn (#235). A settings file with anything in it still does.

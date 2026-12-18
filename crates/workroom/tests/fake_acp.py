@@ -12,6 +12,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   read PATH                ask to read, and say the first line if allowed
   plan A|B                 send a plan with two entries
   argv                     say the arguments it was started with and what Workroom offered at `initialize`
+  preamble                 say, on one line, what the prompt's text holds ahead of the person's request (Workroom's
+                           note and the project's instructions, on the first prompt of a conversation)
   env NAME                 say the value of a variable
   signin                   say whether the sign-in link in its home folder leads to a file it can read
   blocks                   say what kinds of parts the prompt had (an image with its type, a resource link with its
@@ -195,6 +197,8 @@ def run_prompt(msg):
         elif verb == "mcp":
             last = "mcp servers: " + (", ".join(f"{s.get('name')} ({s.get('type', 'stdio')} {s.get('command') or s.get('url')})" for s in mcp_given) or "none")
             say(sid, last)
+        elif verb == "preamble":
+            last = "preamble: " + prompt.split("[The person's request]")[0].replace("\n", " "); say(sid, last)
         elif verb == "argv":
             last = "args: " + " ".join(args) + " offered: " + json.dumps(offered, sort_keys=True); say(sid, last)
         elif verb == "env":
