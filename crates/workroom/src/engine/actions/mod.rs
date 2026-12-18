@@ -45,10 +45,11 @@ use crate::workflows::{
 };
 
 mod agents;
+mod blocked;
 mod children;
 mod command;
 mod outcomes;
-mod status;
+pub(super) mod status;
 
 /// How much of the end of a command's output is kept, shown and given to an agent that is started after it.
 const MAX_COMMAND_OUTPUT: usize = 32 * 1024;
@@ -519,6 +520,7 @@ impl Engine {
         let task_id = claim.task_id;
         drop(claim);
         self.children_check(task_id);
+        self.unblocked_check(task_id);
         self.send_queued(task_id);
         self.messages_after_turn(task_id);
     }

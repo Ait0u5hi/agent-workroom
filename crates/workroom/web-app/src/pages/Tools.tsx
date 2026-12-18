@@ -56,7 +56,7 @@ export default function ToolsPage() {
               action={<Button variant="outline" className="h-10 rounded-full" onClick={() => setEditing({ tool: null })}><Plus className="size-4" /> Add tool</Button>} />
           ) : (
             <>
-            <div className="hidden grid-cols-[minmax(0,1fr)_9rem_minmax(0,13rem)_2.5rem] gap-4 border-b px-5 pb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground md:grid">
+            <div className="hidden grid-cols-[minmax(0,1fr)_9rem_minmax(0,13rem)_2.5rem] gap-4 border-b px-5 pb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground @min-[48rem]/main:grid">
               <span>Tool</span><span>State</span><span>Agents that may use it</span><span className="sr-only">Actions</span>
             </div>
             <ul className="divide-y">
@@ -79,8 +79,8 @@ function ToolRow({ t, onEdit, onRemove }: { t: Tool; onEdit: () => void; onRemov
   const what = t.kind === "http" ? t.url ?? "" : [t.command, ...(t.args ?? []).map((a) => (/\s/.test(a) ? JSON.stringify(a) : a))].join(" ");
   const env = Object.entries(t.env ?? {});
   return (
-    <li data-tool={t.id} className="relative grid gap-3 px-5 py-4 md:grid-cols-[minmax(0,1fr)_9rem_minmax(0,13rem)_2.5rem] md:items-center md:gap-4">
-      <div className="flex min-w-0 items-start gap-3 pr-10 md:pr-0">
+    <li data-tool={t.id} className="relative grid grid-cols-1 gap-3 px-5 py-4 @min-[48rem]/main:grid-cols-[minmax(0,1fr)_9rem_minmax(0,13rem)_2.5rem] @min-[48rem]/main:items-center @min-[48rem]/main:gap-4">
+      <div className="flex min-w-0 items-start gap-3 pr-10 @min-[48rem]/main:pr-0">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Icon className="size-4" /></span>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -99,7 +99,7 @@ function ToolRow({ t, onEdit, onRemove }: { t: Tool; onEdit: () => void; onRemov
       </div>
       <div>{t.ok ? <Pill tone="green" icon={CircleCheck} title={t.in_sandbox ? `In the sandbox: ${t.in_sandbox}` : undefined}>Ready</Pill> : <Pill tone="red" icon={CircleAlert}>Not usable</Pill>}</div>
       <div className="min-w-0">
-        {t.agents.length === 0 ? <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground md:hidden">Used by: </span>No agent names it yet</span> : (
+        {t.agents.length === 0 ? <span className="text-xs text-muted-foreground"><span className="font-medium text-foreground @min-[48rem]/main:hidden">Used by: </span>No agent names it yet</span> : (
           <ul className="flex flex-wrap gap-1.5" aria-label="Agents that may use it">
             {t.agents.map((a) => (
               <li key={`${a.org}/${a.id}`} className="flex max-w-full items-center gap-1.5 rounded-full bg-muted py-0.5 pl-0.5 pr-2.5 text-xs">
@@ -110,7 +110,7 @@ function ToolRow({ t, onEdit, onRemove }: { t: Tool; onEdit: () => void; onRemov
           </ul>
         )}
       </div>
-      <div className="absolute right-3 top-3 md:static">
+      <div className="absolute right-3 top-3 @min-[48rem]/main:static">
         <RowMenu label={`More for the tool ${t.id}`} actions={[
           { label: "Edit", icon: Pencil, run: onEdit, id: `tool-edit-${t.id}` },
           { label: "Remove", icon: Trash2, run: onRemove, danger: true, id: `tool-remove-${t.id}` },

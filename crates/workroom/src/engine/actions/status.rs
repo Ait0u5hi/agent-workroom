@@ -2,6 +2,12 @@
 
 use super::*;
 
+/// The tasks that wait for their items to end. `flow` is JSON, or `''` for a task no workflow ever ran on: a plain
+/// `json_extract` fails the whole query on that, so it is asked only of JSON.
+pub(in crate::engine) const WAITING_FOR_ITEMS: &str = "SELECT id FROM tasks \
+     WHERE CASE WHEN json_valid(flow) THEN json_extract(flow, '$.kids') END = 'waiting' \
+     AND state NOT IN ('merged', 'discarded')";
+
 impl Engine {
     /// At a start: a task whose row says its workflow was doing something when the last Workroom ended is left
     /// where it is, waiting for the person. Nothing is run again.
@@ -61,13 +67,7 @@ impl Engine {
             return;
         };
         let parents = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT id FROM tasks WHERE flow LIKE '%\"kids\":\"waiting\"%' AND state NOT IN ('merged', 'discarded')",
-                    [],
-                )
-            })
+            .db(|c| db::rows(c, WAITING_FOR_ITEMS, []))
             .unwrap_or_default();
         for p in parents {
             let id = p["id"].as_i64().unwrap_or(0);
@@ -78,6 +78,8 @@ impl Engine {
                     .spawn(move || me.children_check(id));
             }
         }
+        // A task whose blockers all ended meanwhile gets its `unblocked`, as above.
+        self.unblocked_recover();
         // A message still open for an item that has ended (it ended while Workroom was stopped, or under a version
         // that left its messages open) is closed now, with why, as it is when an item ends: it would otherwise sit in
         // Needs you, where Release is refused, and a sender that asked would never hear.

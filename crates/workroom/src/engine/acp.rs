@@ -2,7 +2,8 @@
 //!
 //! The program is started in its ACP mode behind the session's fence, as Claude Code is, and spoken to in JSON-RPC 2.0,
 //! one message per line. Each turn is one run of the program: `initialize`, then `session/load` of the session's
-//! conversation (or `session/new`), then one `session/prompt`. What the agent sends back is turned into the same events
+//! conversation (or `session/new`), then one `session/prompt`; or, where programs are kept ready between turns
+//! (`warm.rs`), the next `session/prompt` in the conversation the kept program holds open. What the agent sends back is turned into the same events
 //! a Claude Code turn makes (`say`, `think`, `tool`, `tool_result`, `ask`, `result`), so the page and the record read
 //! both alike.
 //!
@@ -65,6 +66,29 @@ pub(super) struct AcpTurn {
     /// The agent's mode when the turn's choices were made, before any was sent. With the modes Workroom itself
     /// chooses (plan and `default`), the modes the agent may be in during the turn.
     mode_start: Option<String>,
+}
+
+/// Where an ACP agent's conversation stands after a turn whose program is kept ready (`warm.rs`): what the next turn
+/// in it goes on from, in place of `initialize` and `session/load`.
+pub(super) struct AcpKept {
+    session: String,
+    cwd: String,
+    images: bool,
+    mcp: Vec<Value>,
+    mode_start: Option<String>,
+}
+
+impl AcpTurn {
+    /// What a kept program's next turn goes on from.
+    pub(super) fn kept(&self) -> AcpKept {
+        AcpKept {
+            session: self.session.clone(),
+            cwd: self.cwd.clone(),
+            images: self.images,
+            mcp: self.mcp.clone(),
+            mode_start: self.mode_start.clone(),
+        }
+    }
 }
 
 /// May the agent be in `mode` during a turn? Plan and `default`, the modes Workroom chooses, and the mode it was in
@@ -248,7 +272,7 @@ impl Engine {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         let fail = |end: &mut TurnEnd, why: String| {
             end.error = Some(why);
-            self.close_after_result(live);
+            self.close_after_result(live, ctx);
         };
         match v["id"].as_i64() {
             Some(INIT) => {
@@ -496,12 +520,12 @@ impl Engine {
                     sid,
                     "result",
                     json!({"subtype": result["subtype"], "is_error": result["is_error"],
-                        "text": clip(result["result"].as_str().unwrap_or(""), 20000),
+                        "text": clip(result["result"].as_str().unwrap_or(""), MAX_SAY_BYTES),
                         "cost_usd": total.map(|t| super::turn::turn_cost(t, ctx.cost_before)),
                         "num_turns": null, "duration_ms": null}),
                 );
                 end.result = Some(result);
-                self.close_after_result(live);
+                self.close_after_result(live, ctx);
             }
             Some(n) if n >= CHOICE => {
                 if let Some(e) = error {
@@ -569,7 +593,7 @@ impl Engine {
             end.acp.sent_choices += 1;
             if let Err(e) = self.send(live, ctx, &request(CHOICE + i as i64, &method, params)) {
                 end.error = Some(e);
-                self.close_after_result(live);
+                self.close_after_result(live, ctx);
             }
             return;
         }
@@ -581,7 +605,7 @@ impl Engine {
     fn acp_open(&self, live: &Arc<Live>, ctx: &TurnCtx, end: &mut TurnEnd) {
         if let Err(why) = self.sign_in_out(live) {
             end.error = Some(format!("{why}; the prompt was not sent"));
-            self.close_after_result(live);
+            self.close_after_result(live, ctx);
             return;
         }
         if live.sign_in.is_some() {
@@ -600,22 +624,25 @@ impl Engine {
         if !text.is_empty() {
             text.push_str("\n\n[The person's request]\n\n");
         }
-        text.push_str(&ctx.extra.text_after(&ctx.prompt));
+        // An agent that said it takes no pictures is given them as files in its work copy, and told where.
+        let mut extra = ctx.extra.clone();
+        if !extra.images.is_empty() && !end.acp.images {
+            self.pictures_as_files(ctx.task_id, ctx.sid, &mut extra);
+            self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
+        }
+        text.push_str(&extra.text_after(&ctx.prompt));
         let mut blocks = vec![json!({"type": "text", "text": text})];
         // A file the person pointed at with @: the agent is given where it is in its working folder.
         for path in &ctx.extra.mentions {
             blocks.push(json!({"type": "resource_link", "name": path,
                 "uri": format!("file://{}/{}", end.acp.cwd.trim_end_matches('/'), path)}));
         }
-        if !ctx.extra.images.is_empty() {
-            if end.acp.images {
-                blocks.extend(ctx.extra.images.iter().map(
-                    |(kind, data, _)| json!({"type": "image", "mimeType": kind, "data": data}),
-                ));
-            } else {
-                self.emit(ctx.task_id, ctx.sid, "note", json!({"text": "This agent does not take images, so the attached images were not sent; the words were."}));
-            }
-        }
+        blocks.extend(
+            extra
+                .images
+                .iter()
+                .map(|(kind, data, _)| json!({"type": "image", "mimeType": kind, "data": data})),
+        );
         let prompt = request(
             PROMPT,
             "session/prompt",
@@ -623,8 +650,31 @@ impl Engine {
         );
         if let Err(e) = self.send(live, ctx, &prompt) {
             end.error = Some(e);
-            self.close_after_result(live);
+            self.close_after_result(live, ctx);
         }
+    }
+
+    /// A turn in a program kept ready since the last one: its conversation is open, with the task's choices made
+    /// and the sign-in out of the sandbox, so the prompt goes at once. Nothing is shown of the sign-in for it: the
+    /// program renews in memory, as it does within a turn.
+    pub(super) fn acp_again(
+        &self,
+        live: &Arc<Live>,
+        ctx: &TurnCtx,
+        end: &mut TurnEnd,
+        kept: AcpKept,
+    ) {
+        end.init_seen = true;
+        end.acp.session = kept.session;
+        end.acp.cwd = kept.cwd;
+        end.acp.images = kept.images;
+        end.acp.mcp = kept.mcp;
+        end.acp.mode_start = kept.mode_start;
+        // The note and the project's instructions go ahead of a conversation's first prompt only.
+        end.acp.preamble.clear();
+        end.acp.choices.clear();
+        end.acp.sent_choices = 0;
+        self.acp_prompt(live, ctx, end);
     }
 
     /// What the agent says or thinks comes in parts; it is shown whole, when something else comes.
@@ -644,7 +694,7 @@ impl Engine {
                 ctx.task_id,
                 ctx.sid,
                 "say",
-                json!({"text": clip(&message, 20000)}),
+                json!({"text": clip(&message, MAX_SAY_BYTES)}),
             );
             end.said = message;
         }

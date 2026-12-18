@@ -556,8 +556,8 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
         </span>
       </div>
       {tab === "graph" ? (
-        <div className="flex flex-col gap-4 lg:flex-row">
-          <div className="relative h-[62dvh] min-h-[380px] w-full min-w-0 overflow-hidden lg:w-auto lg:flex-1 rounded-2xl border bg-card wb-lift lg:h-[min(72dvh,760px)]" id="wf-graph">
+        <div className="flex flex-col gap-4 @min-[48rem]/main:flex-row">
+          <div className="relative h-[62dvh] min-h-[380px] w-full min-w-0 overflow-hidden @min-[48rem]/main:w-auto @min-[48rem]/main:flex-1 rounded-2xl border bg-card wb-lift @min-[48rem]/main:h-[min(72dvh,760px)]" id="wf-graph">
             {model ? (
               <Graph steps={steps} edges={edges} start={start} positions={positions} agents={agentNames} selected={sel} readOnly={readOnly}
                 onSelect={(s) => { setSel(s); if (s) setDetails(false); }} onMoved={moved} onConnect={connect} onEdgeClick={(from) => setSel(from)} />
@@ -565,7 +565,7 @@ function Editor({ org, id, onBack, onCopy }: { org: string; id: string; onBack: 
               <ErrorState name="workflow-text" title="The text cannot be drawn" body={problems.length ? `${saidLine(problems[0])}. Mend it in the Text tab.` : "Mend it in the Text tab."} action={<Button variant="outline" onClick={() => setTab("text")}>Open the text</Button>} />
             )}
           </div>
-          {!mobile && <aside className="w-full shrink-0 overflow-y-auto rounded-2xl border bg-card p-5 wb-lift lg:w-80 lg:max-h-[min(72dvh,760px)]" aria-label="Step details" id="wf-panel">{panel}</aside>}
+          {!mobile && <aside className="w-full shrink-0 overflow-y-auto rounded-2xl border bg-card p-5 wb-lift @min-[48rem]/main:w-80 @min-[48rem]/main:max-h-[min(72dvh,760px)]" aria-label="Step details" id="wf-panel">{panel}</aside>}
         </div>
       ) : (
         <TextTab text={text} readOnly={readOnly} problems={problems.map(saidLine)} onChange={(t) => setDraft(t)} />

@@ -949,6 +949,33 @@ setting for such work. The time is counted on a clock that only goes forward, so
 does not end a turn early or keep a hung one; time the machine sleeps does not count. A turn is ended as a stop ends
 it: the program, what it started, and its whole systemd scope where it has one.
 
+### Keeping agents ready between turns
+
+Every turn starts the agent program afresh by default: the sandbox's program is started, Claude Code resumes its
+conversation (`--resume`), an ACP agent is asked `initialize` and loads its conversation (`session/load`), and the
+program ends after its answer. That takes a few seconds on every follow-up. Set `agent.warm_minutes` (Settings, Agent,
+"Keep agents ready between turns for"; `0`, the default, is off; an hour at most) and a program whose turn went well
+is kept for the task's next message instead: that turn sends the message to it at once, and the page says "The agent
+was kept ready from the last turn".
+
+Between turns a kept program is held still: every process in its sandbox is stopped, so it runs nothing, writes
+nothing and reaches nothing until your next message. A server or watcher the agent left running is held with it and
+goes on in the next turn. The work is still read back, checked for tokens and committed after every turn, as without
+the setting.
+
+A kept program is ended, and the next turn starts one afresh, when:
+
+- the next turn would start it differently: another model, thinking level or mode, other rules, another account or
+  agent, other settings for its sandbox, network or tools, or a conversation it does not hold;
+- the task's branch moved by anything but the agent's own commit (`Update from main`, a commit by hand), or the task
+  is finished, discarded or reopened;
+- the turn that kept it failed after all (its work could not be brought out or committed), or the agent wrote a
+  settings file for itself that Workroom removed;
+- it was not used for `agent.warm_minutes`, more than four programs are kept (the one kept longest goes), or
+  Workroom stops.
+
+A turn that fails, is stopped, ends on a usage limit or leaves a request waiting never keeps its program.
+
 No agent is a reviewer to Workroom. An agent that reviews is a named agent on a step of your workflow, under the same
 rules, sandbox and network as any other. It is held to reading only when its step says `access: read`
 ([workflows.md](workflows.md#a-step-that-only-reads)), or when your rules refuse file changes.

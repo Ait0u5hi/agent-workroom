@@ -171,6 +171,8 @@ pub const ACTIONS: &[Action] = &[
     // Tasks.
     a("task.create", "new task: {title}"),
     a("task.goal", "put the task in the goal {goal}"),
+    a("link.add", "linked task {from} to task {to} ({kind})"),
+    a("link.remove", "took away the link of task {from} to task {to} ({kind})"),
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
     a("task.merge", "finished into {into}"),
@@ -248,6 +250,10 @@ pub const ACTIONS: &[Action] = &[
         "the agent's reply was an error: {text}",
     ),
     a("agent.no_reply", "the agent ended its turn without a reply"),
+    a(
+        "agent.kept_ready",
+        "went on in the agent program kept ready since the last turn",
+    ),
     a(
         "agent.sign_in_out",
         "took the agent's sign-in out of the sandbox before the prompt",

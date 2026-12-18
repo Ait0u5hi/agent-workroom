@@ -194,7 +194,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     // An update is done when its answer comes: the conversation says what it brought, or that the agent resolves what
     // clashed.
     update: () => taskAct("update", {}, running ? `Update from ${project.base_branch} happens when this turn ends.`
-      : `Update from ${project.base_branch} done: the conversation says what it brought.`),
+      : `Checked ${project.base_branch}: see the conversation for what changed.`),
     discard: async () => {
       const yes = await confirm({ name: chat ? "chat-discard" : "task-discard", danger: true, yes: chat ? "Discard chat" : "Discard task", no: "Keep it",
         title: chat ? "Discard this chat?" : "Discard this task?",
@@ -303,7 +303,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
         {button("stop", "", "Stop")}
         {button("check", "", "Run the check", "Run the project's check command on this task's work now, in a sandbox of its own")}
-        {button("update", "", words.update, running ? `When this turn ends, brings what changed in ${project.base_branch} since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in ${project.base_branch} since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch). Where both changed the same lines, the agent is asked to resolve it.`)}
+        {button("update", "", words.update, running ? `When this turn ends, brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy, before anything else goes to the agent. The turn is not stopped.` : `Brings what changed in this project's local ${project.base_branch} branch since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch), and checks if ${project.base_branch} is behind its remote. Where both changed the same lines, the agent is asked to resolve it.`)}
         {button("carry", "", words.carry, "Start a task on one of your projects with what was said in this chat")}
         {button("discard", "danger", "Discard", "Give this task up: its work copy is removed; its work stays in the project, on its branch.")}
       </Details>

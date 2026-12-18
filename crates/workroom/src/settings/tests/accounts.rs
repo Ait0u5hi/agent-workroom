@@ -106,6 +106,7 @@ fn a_task_on_an_account_gets_that_accounts_sign_in_and_never_another() {
         hooks_run: false,
         messages_reach: "project",
         quiet_secs: 30 * 60,
+        warm_secs: 0,
         backup_keep: 7,
         fallback: Vec::new(),
         mcp: vec![],

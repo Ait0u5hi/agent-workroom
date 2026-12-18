@@ -36,6 +36,92 @@ fn refusals_say_what_is_missing_one_way_and_by_where_it_was_named() {
 }
 
 #[test]
+fn say_limit_keeps_long_replies_without_clipping() {
+    let long = "a".repeat(30_000);
+    assert_eq!(clip(&long, MAX_SAY_BYTES), long);
+    let over = "b".repeat(MAX_SAY_BYTES + 10);
+    assert!(clip(&over, MAX_SAY_BYTES).contains("10 more bytes not shown"));
+}
+
+#[test]
+fn state_omits_task_agent_report_and_uses_grouped_queries() {
+    let dir = testdir::TestDir::new("wr", "state-snapshot");
+    let home = dir.join("home");
+    let cfg_file = dir.join("settings.toml");
+    std::fs::write(&cfg_file, "[agent]\nprogram = \"/bin/true\"\n").unwrap();
+    let settings = crate::settings::Settings::load_from(Some(cfg_file)).unwrap();
+    let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
+    let eng = Engine::open(
+        home,
+        Config {
+            fence_bin: PathBuf::from("/bin/true"),
+            program_bin: PathBuf::from("/bin/true"),
+            agents,
+            flags: Vec::new(),
+            settings_at_start: Vec::new(),
+        },
+    )
+    .unwrap();
+    let pid = eng
+        .db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO projects (name, path, base_branch, created_ts) VALUES ('p', '/tmp/no-such-proj', 'main', 1)",
+                [],
+            )
+        })
+        .unwrap();
+    let tid = eng
+        .db(|c| {
+            db::insert(
+                c,
+                "INSERT INTO tasks (project_id, title, prompt, state, agent_report, flow, created_ts) \
+                 VALUES (?1, 't', 'p', 'idle', '{\"models\":[]}', '{ \"kids\" : \"waiting\" }', 10)",
+                params![pid],
+            )
+        })
+        .unwrap();
+    eng.db(|c| {
+        db::insert(
+            c,
+            "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (42, ?1, 0, 'state', '{}')",
+            params![tid],
+        )?;
+        db::insert(
+            c,
+            "INSERT INTO events (ts, task_id, session_id, kind, data) VALUES (55, ?1, 0, 'say', '{\"text\":\"hi\"}')",
+            params![tid],
+        )
+    })
+    .unwrap();
+    let st = eng.state().unwrap();
+    let task = st["tasks"].as_array().unwrap().first().unwrap();
+    assert!(
+        task.get("agent_report").is_none(),
+        "agent_report omitted from /api/state tasks"
+    );
+    assert_eq!(task["state_ts"], 42);
+    assert_eq!(task["activity"]["kind"], "say");
+    assert_eq!(task["activity"]["ts"], 55);
+    let view = eng.task_view(tid).unwrap();
+    assert_eq!(view["task"]["agent_report"], "{\"models\":[]}");
+    // A task no workflow ever ran on keeps `flow` empty, which is not JSON: the query still answers.
+    eng.db(|c| {
+        db::insert(
+            c,
+            "INSERT INTO tasks (project_id, title, prompt, state, flow, created_ts) VALUES (?1, 'plain', 'p', 'idle', '', 11)",
+            params![pid],
+        )
+    })
+    .unwrap();
+    let waiting_kids = eng
+        .db(|c| db::rows(c, super::actions::status::WAITING_FOR_ITEMS, []))
+        .unwrap();
+    assert_eq!(waiting_kids.len(), 1);
+    assert_eq!(waiting_kids[0]["id"], tid);
+}
+
+#[test]
 fn the_walls_settings_are_private_and_written_beside_their_folder() {
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     let home = std::env::temp_dir().join(format!("wr-wall-{}", std::process::id()));
@@ -227,4 +313,43 @@ fn the_agent_is_told_git_reads_and_what_finish_does_so_it_does_not_guess() {
             "{note}"
         );
     }
+}
+
+#[test]
+fn drop_task_copies_keeps_copy_while_check_runs() {
+    let dir = testdir::TestDir::new("wr", "drop-copy-busy");
+    let home = dir.join("home");
+    let cfg_file = dir.join("settings.toml");
+    std::fs::write(&cfg_file, "[agent]\nprogram = \"/bin/true\"\n").unwrap();
+    let settings = crate::settings::Settings::load_from(Some(cfg_file)).unwrap();
+    let agents = crate::settings::Agents::of(&settings, None, &home).unwrap();
+    let eng = Engine::open(
+        home.clone(),
+        Config {
+            fence_bin: PathBuf::from("/bin/true"),
+            program_bin: PathBuf::from("/bin/true"),
+            agents,
+            flags: Vec::new(),
+            settings_at_start: Vec::new(),
+        },
+    )
+    .unwrap();
+    let copy = home.join("check-copies/t7");
+    let index = home.join("check-copies/t7.index");
+    let artifact = copy.join("target/debug/incremental/a.o");
+    std::fs::create_dir_all(artifact.parent().unwrap()).unwrap();
+    std::fs::write(&artifact, "obj").unwrap();
+    std::fs::write(&index, "idx").unwrap();
+
+    // While a check is running for task 7, dropping task copies leaves its check copy intact.
+    lock(&eng.checking).insert(7, None);
+    eng.drop_task_copies(7);
+    assert!(artifact.is_file(), "running check copy must not be removed");
+    assert!(index.is_file(), "running check index must not be removed");
+
+    // Once the check finishes, dropping task copies removes both.
+    lock(&eng.checking).remove(&7);
+    eng.drop_task_copies(7);
+    assert!(!copy.exists(), "idle check copy should be removed");
+    assert!(!index.exists(), "idle check index should be removed");
 }

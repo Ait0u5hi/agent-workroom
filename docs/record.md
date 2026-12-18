@@ -71,6 +71,8 @@ prints it as it is. Another document that names an action names one of these.
 | `goal.remove` | removed the goal {id} | Workroom |
 | `task.create` | new task: {title} | Workroom |
 | `task.goal` | put the task in the goal {goal} | Workroom |
+| `link.add` | linked task {from} to task {to} ({kind}) | Workroom |
+| `link.remove` | took away the link of task {from} to task {to} ({kind}) | Workroom |
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |
@@ -108,6 +110,7 @@ prints it as it is. Another document that names an action names one of these.
 | `agent.mode_refused` | stopped the turn: the agent changed its own mode to {mode} | Workroom |
 | `agent.reply_error` | the agent's reply was an error: {text} | Workroom |
 | `agent.no_reply` | the agent ended its turn without a reply | Workroom |
+| `agent.kept_ready` | went on in the agent program kept ready since the last turn | Workroom |
 | `agent.sign_in_out` | took the agent's sign-in out of the sandbox before the prompt | Workroom |
 | `agent.sign_in_left` | could not take the agent's sign-in out of the sandbox | Workroom |
 | `agent.sign_in_renewed` | showed the agent a sign-in renewed during its turn | Workroom |
