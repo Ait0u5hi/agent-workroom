@@ -531,11 +531,24 @@ fn choice_name(line: &str, names: &BTreeMap<String, String>) -> String {
     let who = line.split_once(": ").map_or(line, |(who, _)| who);
     let name = who.split_once(" in /").map_or(who, |(name, _)| name);
     match name.split_once(", account ") {
-        Some((program, id)) => names
-            .get(id)
-            .map_or(name.to_string(), |label| format!("{label} ({program})")),
+        // Labels need not be unique: where two accounts share one, each is told apart by its id.
+        Some((program, id)) => names.get(id).map_or(name.to_string(), |label| {
+            if names.values().filter(|l| *l == label).count() > 1 {
+                format!("{label} ({program}, account {id})")
+            } else {
+                format!("{label} ({program})")
+            }
+        }),
         None => name.to_string(),
     }
+}
+
+/// Who a line of [`Facts::choices`] is, as one account apart from every other: its id, or the program's name for a
+/// kind's own login. Two lines are the same account when these are the same, whatever their labels.
+fn choice_id(line: &str) -> &str {
+    let who = line.split_once(": ").map_or(line, |(who, _)| who);
+    let name = who.split_once(" in /").map_or(who, |(name, _)| name);
+    name.split_once(", account ").map_or(name, |(_, id)| id)
 }
 
 /// The server an account's line names, for one on a model server of the person's own or with a key: the one place
@@ -784,11 +797,14 @@ pub fn text(f: &Facts) -> Value {
     // own, or an API key. One sentence for each way, naming the accounts of that way.
     for way in [Way::SignIn, Way::NoSignIn, Way::OwnServer, Way::ApiKey] {
         let mut names: Vec<String> = Vec::new();
+        let mut seen: Vec<&str> = Vec::new();
         for line in f.choices.iter().filter(|line| Way::of(line) == way) {
-            let name = choice_name(line, &f.names);
-            // What new work runs as is said above, once.
-            if !names.contains(&name) && new_work.as_ref().is_none_or(|(who, _)| *who != name) {
-                names.push(name);
+            let id = choice_id(line);
+            // Each account once, by its id; what new work runs as is said above, once (the same account, not one
+            // with the same label).
+            if !seen.contains(&id) && new_work.as_ref().is_none_or(|(_, l)| choice_id(l) != id) {
+                seen.push(id);
+                names.push(choice_name(line, &f.names));
             }
         }
         if names.is_empty() {
@@ -1919,6 +1935,32 @@ mod tests {
         assert!(
             accepts(Some(&last), &named),
             "a new name for an account asks nothing again"
+        );
+        // Labels need not be unique: accounts of one label are each said, told apart by their ids, and one with the
+        // label of the account new work runs as is still said, as what it is (a key's billing too).
+        let work = |id: &str| agent::accounts::Account {
+            id: id.into(),
+            kind: AgentKind::Claude,
+            label: "Work".into(),
+            login_dir: None,
+            program: None,
+            server: None,
+        };
+        let mut same =
+            all.clone()
+                .with_names(&[work("local"), work("gate"), work("work"), work("lost")]);
+        same.new_work = same
+            .choices
+            .iter()
+            .find(|l| l.contains("account local:"))
+            .cloned();
+        let text = one_line(&same);
+        assert!(
+            text.contains("Run Work (Claude Code, account local) for new work")
+                && text.contains("Run Work (Claude Code, account gate) instead, in a task you choose it for, with an API key you stored: their work is billed to that key's account")
+                && text.contains("Run Work (Claude Code, account work) instead, in a task you choose it for: with your sign-in")
+                && text.contains("Run Work (Claude Code, account lost) instead, in a task you choose it for: no sign-in file was found for it"),
+            "{text}"
         );
         std::fs::remove_dir_all(dir).unwrap();
     }

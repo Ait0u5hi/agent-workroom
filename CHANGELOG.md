@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- "Before you start" tells accounts apart by their ids: two accounts with the same label are each said (with their
+  ids), and one whose label is the new-work account's is no longer left out, its billing to an API key included.
 - `workroom doctor` says no sign-in is needed only when new work runs as an account on a model server or with an
   API key everywhere it is made: a default that is not offered, or a project that runs its own agent, no longer
   passes the check while every turn there would fail to sign in.
