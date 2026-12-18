@@ -54,9 +54,9 @@ impl Engine {
     /// The organization a task was made in. A task from before there were organizations was made in the built-in
     /// one.
     pub(super) fn org_of_task(&self, task_id: i64) -> String {
-        self.row("tasks", task_id)
+        self.task(task_id)
             .ok()
-            .and_then(|t| t["org"].as_str().map(str::to_string))
+            .map(|t| t.org)
             .filter(|org| !org.is_empty())
             .unwrap_or_else(|| DEFAULT.into())
     }

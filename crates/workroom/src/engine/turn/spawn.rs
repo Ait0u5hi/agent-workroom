@@ -179,9 +179,9 @@ impl Engine {
     /// author. They are the person's words for all of the organization's work, so they come before the named
     /// agent's own and the project's file.
     pub(in crate::engine) fn org_note(&self, ctx: &TurnCtx) -> Option<String> {
-        let task = self.row("tasks", ctx.task_id).ok()?;
-        let name = task["org_name"].as_str().unwrap_or("").trim();
-        let notes = task["org_notes"].as_str().unwrap_or("").trim();
+        let task = self.task(ctx.task_id).ok()?;
+        let name = task.org_name.as_str().trim();
+        let notes = task.org_notes.as_str().trim();
         (!notes.is_empty()).then(|| {
             format!("\n\nThis task belongs to the person's organization {name:?}. Its standing notes, which you follow:\n\n{notes}")
         })
@@ -196,9 +196,9 @@ impl Engine {
     /// The instructions of the named agent the task was started as, as they were when the task was made, for its
     /// author. They are the person's words, so they come before the project's file.
     pub(in crate::engine) fn named_agent_note(&self, ctx: &TurnCtx) -> Option<String> {
-        let task = self.row("tasks", ctx.task_id).ok()?;
-        let name = task["agent_name"].as_str().unwrap_or("").trim();
-        let notes = task["agent_notes"].as_str().unwrap_or("").trim();
+        let task = self.task(ctx.task_id).ok()?;
+        let name = task.agent_name.as_str().trim();
+        let notes = task.agent_notes.as_str().trim();
         (!name.is_empty() && !notes.is_empty()).then(|| {
             format!("\n\nThe person set this task up for their agent {name:?}. Their instructions for it, which you follow:\n\n{notes}")
         })
@@ -214,9 +214,9 @@ impl Engine {
     pub(in crate::engine) fn project_notes(&self, ctx: &TurnCtx) -> String {
         let base = if ctx.read_only {
             let Some(base) = self
-                .row("tasks", ctx.task_id)
+                .task(ctx.task_id)
                 .ok()
-                .and_then(|t| t["base_sha"].as_str().map(str::to_string))
+                .map(|t| t.base_sha)
                 .filter(|b| !b.is_empty())
             else {
                 return String::new();

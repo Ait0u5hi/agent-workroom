@@ -109,8 +109,8 @@ impl Watch for ReplyWatch<'_> {
         }
         let ended = self
             .engine
-            .row("turns", self.caller.turn_id)
-            .is_ok_and(|t| t["state"] != "running");
+            .turn(self.caller.turn_id)
+            .is_ok_and(|t| t.state != "running");
         ended.then(|| {
             "stopped waiting: your turn has ended; the answer comes to you later, as a message"
                 .into()
@@ -172,7 +172,7 @@ impl Watch for ReplyWatch<'_> {
             .and_then(|m| m["delivered_turn"].as_i64())
             .filter(|t| *t != 0);
         if let Some(turn) = given_to {
-            if e.row("turns", turn).is_ok_and(|t| t["state"] != "running") {
+            if e.turn(turn).is_ok_and(|t| t.state != "running") {
                 return Recipient::Done(format!(
                     "stopped waiting: item {to}'s agent ended its turn without answering"
                 ));

@@ -1,5 +1,6 @@
 //! Workroom's own tables in `HOME/workroom.db` (the record's anchor copy lives in the same file, through the crate `store`).
-//! Rows are handed to the rest of the program as JSON objects, one key per column.
+//! Rows are handed to the rest of the program as JSON objects, one key per column, or, for the tables read most
+//! often (`tasks`, `turns`), as typed rows (`rows.rs`, [`typed_one`]) whose columns are named once.
 
 use std::path::Path;
 
@@ -337,6 +338,22 @@ pub fn rows(conn: &Connection, sql: &str, params: impl Params) -> Result<Vec<Val
         out.push(Value::Object(m));
     }
     Ok(out)
+}
+
+/// The first row of a query, read by `from`, a typed row's `from_row` (`rows.rs`): a column `from` names that the
+/// query does not give is an error, not a null.
+pub fn typed_one<T>(
+    conn: &Connection,
+    sql: &str,
+    params: impl Params,
+    from: impl Fn(&rusqlite::Row) -> rusqlite::Result<T>,
+) -> Result<Option<T>, String> {
+    let mut st = conn.prepare(sql).map_err(err)?;
+    let mut found = st.query(params).map_err(err)?;
+    match found.next().map_err(err)? {
+        Some(row) => from(row).map(Some).map_err(err),
+        None => Ok(None),
+    }
 }
 
 pub fn one(conn: &Connection, sql: &str, params: impl Params) -> Result<Option<Value>, String> {

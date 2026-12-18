@@ -49,11 +49,11 @@ impl Engine {
         // The item's work is its branch: made now when no agent has worked on it yet.
         self.worktree_and_session(task_id, &at.actor)
             .map_err(|r| refused(r.text))?;
-        let task = self.row("tasks", task_id).map_err(|r| refused(r.text))?;
+        let task = self.task(task_id).map_err(|r| refused(r.text))?;
         let project = self
-            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .row("projects", task.project_id)
             .map_err(|r| refused(r.text))?;
-        let worktree = PathBuf::from(task["worktree"].as_str().unwrap_or(""));
+        let worktree = PathBuf::from(&task.worktree);
         let head = worktree::head(&worktree).unwrap_or_default();
         // The project's tool folders and folders shown are there, as they are for its agent and its check.
         let agent = self.agent_for(project["path"].as_str().unwrap_or(""));

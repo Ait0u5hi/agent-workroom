@@ -155,10 +155,8 @@ impl Engine {
             );
             return Err(no(403, why));
         }
-        let task = self.row("tasks", task_id)?;
-        let read_only = self
-            .row("turns", turn_id)
-            .is_ok_and(|t| t["read_only"].as_i64().unwrap_or(0) != 0);
+        let task = self.task(task_id)?;
+        let read_only = self.turn(turn_id).is_ok_and(|t| t.read_only != 0);
         let rules = self
             .task_agent(task_id)
             .map(|a| a.rules)
@@ -168,7 +166,7 @@ impl Engine {
             task_id,
             turn_id,
             rules: &rules,
-            mode: task["mode"].as_str().unwrap_or(""),
+            mode: &task.mode,
             read_only,
         };
         let perm_id = self

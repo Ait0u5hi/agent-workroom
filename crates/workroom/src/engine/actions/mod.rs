@@ -752,12 +752,12 @@ impl Engine {
 
     /// Tell the page that the task's place in its workflow changed.
     fn flow_state(&self, task_id: i64) {
-        if let Ok(task) = self.row("tasks", task_id) {
+        if let Ok(task) = self.task(task_id) {
             self.emit(
                 task_id,
                 0,
                 "state",
-                json!({"state": task["state"], "note": task["note"], "step": task["step"]}),
+                json!({"state": task.state, "note": task.note, "step": task.step}),
             );
             // A move into a final step ends the item for the messages that wait for it.
             self.messages_to_ended(task_id);

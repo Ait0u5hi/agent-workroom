@@ -746,10 +746,10 @@ impl Engine {
         said: &str,
         lost: Option<&str>,
     ) {
-        let Ok(task) = self.row("tasks", task_id) else {
+        let Ok(task) = self.task(task_id) else {
             return;
         };
-        let Some(id) = task["room"].as_str().and_then(|r| r.parse::<i64>().ok()) else {
+        let Some(id) = task.room.parse::<i64>().ok() else {
             return;
         };
         {
@@ -762,13 +762,19 @@ impl Engine {
             // way it is the room's answer. A message the person wrote to the agent's own chat meanwhile waits for
             // it and runs after this, when the room no longer counts the agent as answering.
             if room["current"].as_i64() == Some(task_id) {
-                let turn = self.row("turns", turn_id).unwrap_or(Value::Null);
+                let turn = self.turn(turn_id).ok();
                 let text = said.trim();
                 // Only a turn that finished is an answer: one stopped from the agent's own chat, cut or failed
                 // holds part of one at most, and asks no teammate.
-                if lost.is_some() || turn["state"] != "done" || text.is_empty() {
+                if lost.is_some()
+                    || turn.as_ref().is_none_or(|t| t.state != "done")
+                    || text.is_empty()
+                {
                     let why = lost
-                        .or(turn["outcome"].as_str().filter(|o| !o.is_empty()))
+                        .or(turn
+                            .as_ref()
+                            .map(|t| t.outcome.as_str())
+                            .filter(|o| !o.is_empty()))
                         .unwrap_or("it ended with nothing said");
                     let _ = self.room_line(
                         id,
@@ -776,7 +782,7 @@ impl Engine {
                         task_id,
                         &format!(
                             "{}'s turn ended without an answer: {}",
-                            task["agent_name"].as_str().unwrap_or("The agent"),
+                            task.agent_name,
                             clip(why, 400)
                         ),
                         json!({"kind": "failed", "turn": turn_id}),
@@ -828,7 +834,7 @@ impl Engine {
                     )
                 });
                 let _ = self.rec("workroom", "room.turn", &format!("room/{id}"),
-                    json!({"task": task_id, "turn": turn_id, "state": if lost.is_some() { json!("failed") } else { turn["state"].clone() },
+                    json!({"task": task_id, "turn": turn_id, "state": if lost.is_some() { json!("failed") } else { turn.as_ref().map_or(Value::Null, |t| json!(t.state)) },
                         "chars": if lost.is_some() { 0 } else { text.chars().count() }}));
             }
             self.room_changed(id);

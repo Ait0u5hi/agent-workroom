@@ -895,11 +895,7 @@ impl Engine {
     /// At a task's merge: its check copy becomes its project's seed ([`Engine::seed_check_copy`]), in place of the
     /// one before, and its other copies go. A copy whose check runs now is not kept.
     pub(super) fn keep_as_seed(&self, task_id: i64) {
-        let project = self
-            .row("tasks", task_id)
-            .ok()
-            .and_then(|t| t["project_id"].as_i64())
-            .unwrap_or(0);
+        let project = self.task(task_id).map(|t| t.project_id).unwrap_or(0);
         let (copy, index) = self.check_copy_paths(&format!("t{task_id}"));
         if project != 0
             && !lock(&self.checking).contains_key(&task_id)

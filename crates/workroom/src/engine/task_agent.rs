@@ -122,9 +122,9 @@ impl Engine {
     /// [`Engine::task_agent`], which adds the tools; a tool that is gone does not change who the agent is, the
     /// record's actor, or its rules.
     pub(crate) fn agent_of_task(&self, task_id: i64) -> R<AgentEntry> {
-        let task = self.row("tasks", task_id)?;
-        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
-        let kind = task["kind"].as_str().unwrap_or("");
+        let task = self.task(task_id)?;
+        let project = self.row("projects", task.project_id)?;
+        let kind = task.kind.as_str();
         let agent = self
             .agent_of_kind(project["path"].as_str().unwrap_or(""), kind)
             .ok_or_else(|| {
@@ -144,10 +144,9 @@ impl Engine {
     /// [`Engine::with_tools`] gives them. A tool that is gone, or a program that is not there, refuses it.
     pub(crate) fn task_agent(&self, task_id: i64) -> R<AgentEntry> {
         let agent = self.agent_of_task(task_id)?;
-        let task = self.row("tasks", task_id)?;
-        let tools: Vec<String> = task["agent_tools"]
-            .as_str()
-            .unwrap_or("")
+        let task = self.task(task_id)?;
+        let tools: Vec<String> = task
+            .agent_tools
             .split(',')
             .filter(|id| !id.is_empty())
             .map(str::to_string)
@@ -234,9 +233,8 @@ impl Engine {
     /// label or its program's name). Never a name of Workroom's choosing: a turn on a local model is not "Claude".
     pub(crate) fn speaker(&self, task_id: i64) -> String {
         let named = self
-            .row("tasks", task_id)
-            .ok()
-            .and_then(|t| t["agent_name"].as_str().map(|n| n.trim().to_string()))
+            .task(task_id)
+            .map(|t| t.agent_name.trim().to_string())
             .unwrap_or_default();
         if named.is_empty() {
             self.account_name(&self.agent_id(task_id))

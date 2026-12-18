@@ -591,29 +591,29 @@ impl Engine {
         });
         // A finished item stays finished: a turn that changed nothing after a reopening ends it merged, back in its
         // final step, and nothing that follows a turn runs on it.
-        let listens = self.row("tasks", task_id).ok().is_some_and(|t| {
-            t["state"] != "merged"
+        let listens = self.task(task_id).ok().is_some_and(|t| {
+            t.state != "merged"
                 && self
-                    .version(t["workflow_sha"].as_str().unwrap_or(""))
+                    .version(&t.workflow_sha)
                     .ok()
-                    .and_then(|p| step_of(&p, t["step"].as_str().unwrap_or("")).cloned())
+                    .and_then(|p| step_of(&p, &t.step).cloned())
                     .is_some_and(|s| {
                         s["on"]["turn_end"]
                             .as_array()
                             .is_some_and(|a| !a.is_empty())
                     })
         });
-        let turn = self.row("turns", turn_id).unwrap_or(Value::Null);
-        let state = turn["state"].as_str().unwrap_or("");
-        if state == "done" {
-            self.flow_keep_note(task_id, &turn, said);
+        let turn = self.turn(turn_id).ok();
+        let state = turn.as_ref().map_or("", |t| t.state.as_str());
+        if let Some(turn) = turn.as_ref().filter(|t| t.state == "done") {
+            self.flow_keep_note(task_id, turn, said);
         }
         if listens && state != "done" {
             self.flow_stuck(
                 task_id,
                 &format!(
                     "the agent's turn did not finish ({}), so what the step says follows a turn was not carried out",
-                    clip_ends(turn["outcome"].as_str().filter(|o| !o.is_empty()).unwrap_or(state), 300)
+                    clip_ends(turn.as_ref().map(|t| t.outcome.as_str()).filter(|o| !o.is_empty()).unwrap_or(state), 300)
                 ),
             );
         } else if listens {
@@ -621,17 +621,24 @@ impl Engine {
             chain.reported = Some(outcome_of_message(said));
             // The commit the outcome is about: where the turn left the task's branch. It is followed only
             // while the branch is still there when the outcome is read.
-            let of = |k: &str| turn[k].as_str().unwrap_or("").to_string();
+            let (head_start, head_end, commit_sha) = match &turn {
+                Some(t) => (
+                    t.head_start.as_str(),
+                    t.head_end.as_str(),
+                    t.commit_sha.as_str(),
+                ),
+                None => ("", "", ""),
+            };
             let wt = self
-                .row("tasks", task_id)
+                .task(task_id)
                 .ok()
-                .and_then(|t| t["worktree"].as_str().map(PathBuf::from))
+                .map(|t| PathBuf::from(t.worktree))
                 .unwrap_or_default();
             match commit_of_turn(
-                &of("head_start"),
-                &of("head_end"),
-                &of("commit_sha"),
-                worktree::parent(&wt, &of("head_end")).as_deref(),
+                head_start,
+                head_end,
+                commit_sha,
+                worktree::parent(&wt, head_end).as_deref(),
             ) {
                 Ok(head) => chain.about = Some((head, "the agent")),
                 Err(why) => {
@@ -649,26 +656,26 @@ impl Engine {
     /// it was said in, who said it, the turn and the commit the turn ended on. It is shown with the item and
     /// given to the agent of a step that says `show: [last_message]`, so one agent's findings reach the next
     /// with no file in the work to carry them. The record has that it was kept, and its hash.
-    pub(super) fn flow_keep_note(&self, task_id: i64, turn: &Value, said: &str) {
-        let Ok(task) = self.row("tasks", task_id) else {
+    pub(super) fn flow_keep_note(&self, task_id: i64, turn: &rows::Turn, said: &str) {
+        let Ok(task) = self.task(task_id) else {
             return;
         };
         let text = clip(&message_without_outcome(said), MAX_NOTE);
-        let step_id = task["step"].as_str().unwrap_or("").to_string();
+        let step_id = task.step.clone();
         let step_name = self
-            .version(task["workflow_sha"].as_str().unwrap_or(""))
+            .version(&task.workflow_sha)
             .ok()
             .and_then(|p| {
                 step_of(&p, &step_id).and_then(|s| s["name"].as_str().map(str::to_string))
             })
             .unwrap_or_else(|| step_id.clone());
         let note = json!({
-            "step": step_id, "step_name": step_name, "agent": task["agent_name"], "turn": turn["id"],
-            "head": turn["head_end"], "text": text, "ts": now(),
+            "step": step_id, "step_name": step_name, "agent": task.agent_name, "turn": turn.id,
+            "head": turn.head_end, "text": text, "ts": now(),
         });
         self.note(
             task_id,
-            &actor_of(&self.org_of_task(task_id), task["workflow"].as_str().unwrap_or("")),
+            &actor_of(&self.org_of_task(task_id), &task.workflow),
             "workflow.note",
             json!({"step": note["step"], "turn": note["turn"], "head": note["head"], "agent": note["agent"],
                 "chars": text.chars().count(), "text_sha256": ledger::hex::sha256_hex(&text),

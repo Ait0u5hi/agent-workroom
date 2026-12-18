@@ -86,11 +86,11 @@ impl Engine {
         }
         // Where the person may want it: the project named, when the person has one by that name, else the item's
         // own. A quick chat has none of its own: the person picks.
-        let task = self.row("tasks", task_id)?;
+        let task = self.task(task_id)?;
         let own = if self.is_chat(task_id) {
             0
         } else {
-            task["project_id"].as_i64().unwrap_or(0)
+            task.project_id
         };
         let project = if named.is_empty() {
             own

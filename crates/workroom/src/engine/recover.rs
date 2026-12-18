@@ -113,8 +113,8 @@ impl Engine {
     /// What an interrupted author turn left in its work copy comes back through the fence's own copy-out command,
     /// by the list written at hand-in, and is committed. Returns the commit, if there was anything.
     pub(super) fn recover_work(&self, sid: i64, task_id: i64) -> Option<String> {
-        let task = self.row("tasks", task_id).ok()?;
-        let worktree = PathBuf::from(task["worktree"].as_str().filter(|w| !w.is_empty())?);
+        let task = self.task(task_id).ok()?;
+        let worktree = PathBuf::from(Some(task.worktree).filter(|w| !w.is_empty())?);
         let dir = self.home.join("sessions").join(format!("s{sid}"));
         let (work, list) = (dir.join("work"), dir.join("hand-in.list"));
         if !work.is_dir() || !list.is_file() || !worktree.is_dir() {

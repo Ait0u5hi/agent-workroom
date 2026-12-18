@@ -685,8 +685,8 @@ impl Engine {
     /// The name of the agent on a task, for another agent and the person: its named agent's, else its program's or
     /// account's.
     fn name_on(&self, task_id: i64) -> String {
-        let task = self.row("tasks", task_id).unwrap_or_default();
-        let named = task["agent_name"].as_str().unwrap_or("").trim();
+        let task = self.task(task_id).ok();
+        let named = task.as_ref().map_or("", |t| t.agent_name.trim());
         if !named.is_empty() {
             return named.to_string();
         }
@@ -697,7 +697,7 @@ impl Engine {
         };
         format!(
             "Agent on \u{201c}{}\u{201d} ({base})",
-            clip(task["title"].as_str().unwrap_or(""), 80)
+            clip(task.as_ref().map_or("", |t| t.title.as_str()), 80)
         )
     }
 

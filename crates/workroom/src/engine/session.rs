@@ -228,19 +228,14 @@ impl Engine {
 
     /// Whether the turn only reads the work (`access: read` on the task's step when it started).
     fn turn_reads(&self, turn_id: i64) -> bool {
-        self.row("turns", turn_id)
-            .is_ok_and(|t| t["read_only"].as_i64().unwrap_or(0) != 0)
+        self.turn(turn_id).is_ok_and(|t| t.read_only != 0)
     }
 
     /// The person let an agent go on from its plan in a turn that only reads. That turn changes no file, whatever
     /// mode the task is in, so nothing is switched to let it: the agent goes on reading, and the task keeps its mode
     /// for the next step that writes. The conversation says so, not that edits now follow the rules.
     fn plan_in_reading_turn(&self, task_id: i64) {
-        let mode = self
-            .row("tasks", task_id)
-            .map(|t| t["mode"].clone())
-            .unwrap_or(Value::Null);
-        let kept = if mode == "plan" {
+        let kept = if self.task(task_id).is_ok_and(|t| t.mode == "plan") {
             " The task stays in plan mode for the next step that changes the work."
         } else {
             ""
@@ -258,8 +253,8 @@ impl Engine {
     /// the agent program itself does. Its next turns start out of plan mode; the turn that runs no longer refuses
     /// changes for it (`Live::plan_approved`), and each goes to the rules and grants.
     fn leave_plan_mode(&self, task_id: i64) -> R<()> {
-        let task = self.row("tasks", task_id)?;
-        if task["mode"] != "plan" {
+        let task = self.task(task_id)?;
+        if task.mode != "plan" {
             return Ok(());
         }
         self.db(|c| {

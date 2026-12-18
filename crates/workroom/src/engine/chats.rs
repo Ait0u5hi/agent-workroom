@@ -143,7 +143,7 @@ impl Engine {
         if !self.is_chat(task_id) {
             return Err(no(400, "only a quick chat is carried into a task"));
         }
-        let task = self.row("tasks", task_id)?;
+        let task = self.task(task_id)?;
         let events = self.db(|c| {
             db::rows(
                 c,
@@ -188,7 +188,7 @@ impl Engine {
         kept.reverse();
         let mut prompt = format!(
             "This task carries on from a quick chat, \"{}\". What was said there:\n\n",
-            task["title"].as_str().unwrap_or("")
+            task.title
         );
         if kept.len() < said.len() {
             prompt.push_str("(the start of the chat is left out)\n\n");
@@ -199,7 +199,7 @@ impl Engine {
         }
         prompt.push_str("What to do now, in this project:\n");
         // The agent the chat ran as: the task carries on with it where its project offers it.
-        Ok(json!({"title": task["title"], "prompt": prompt, "kind": self.agent_id(task_id)}))
+        Ok(json!({"title": task.title, "prompt": prompt, "kind": self.agent_id(task_id)}))
     }
 
     /// A task was made from a chat: the chat says where it went, and so does the record.

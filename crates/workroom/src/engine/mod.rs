@@ -29,6 +29,7 @@ use serde_json::{json, Value};
 use store::Store;
 
 use crate::db;
+use crate::rows;
 use crate::task_state::TaskState;
 use agent::entry::{self, AgentEntry};
 use agent::guards::{has_token, names_sign_in, redact};
@@ -836,6 +837,32 @@ impl Engine {
             )
         })?
         .ok_or_else(|| not_found(table.strip_suffix('s').unwrap_or(table), id))
+    }
+
+    /// A task's row, typed (`rows.rs`): a column named wrong is an error where [`Engine::row`] would give null.
+    fn task(&self, id: i64) -> R<rows::Task> {
+        self.db(|c| {
+            db::typed_one(
+                c,
+                "SELECT * FROM tasks WHERE id = ?1",
+                params![id],
+                rows::Task::from_row,
+            )
+        })?
+        .ok_or_else(|| not_found("task", id))
+    }
+
+    /// A turn's row, typed as [`Engine::task`] is.
+    fn turn(&self, id: i64) -> R<rows::Turn> {
+        self.db(|c| {
+            db::typed_one(
+                c,
+                "SELECT * FROM turns WHERE id = ?1",
+                params![id],
+                rows::Turn::from_row,
+            )
+        })?
+        .ok_or_else(|| not_found("turn", id))
     }
 
     fn set_task(&self, task_id: i64, state: TaskState, note: &str) {

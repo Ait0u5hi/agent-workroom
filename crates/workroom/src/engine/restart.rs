@@ -44,11 +44,7 @@ impl Engine {
     fn titles(&self, ids: &[i64]) -> Vec<(i64, String)> {
         ids.iter()
             .map(|&id| {
-                let title = self
-                    .row("tasks", id)
-                    .ok()
-                    .and_then(|t| t["title"].as_str().map(str::to_string))
-                    .unwrap_or_default();
+                let title = self.task(id).ok().map(|t| t.title).unwrap_or_default();
                 (id, title)
             })
             .collect()
