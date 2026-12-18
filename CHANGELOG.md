@@ -10,6 +10,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Attaching from the reply box's + menu works: a file picked in the file chooser was dropped, both because every
   file was refused before Workroom saw it (its list of accepted files matched none) and because the chooser's field
   went away with the menu. The field now stays in the box, and a refused file says why.
+- Security: words of your own that start an ACP agent (`agent.args`), which can turn off the program's own sandbox or
+  questions, are named in "Before you start", and a change to them asks again.
+- Security: "always allow" given for a program alone (`make`, `git`) no longer covers an option before what it
+  runs (`make -f other.mk`, `git -c alias.x=!sh`), and one given for `find`, `sort` or `sed` covers only the uses that
+  read (`find -exec` asks).
 - Installing is one line: `scripts/install.sh` puts `workroom` and `workroom-fence` side by side in `~/.local/bin`,
   from the newest release checked against its `SHA256SUMS`, or, while there is no release, built from the source,
   saying first what is missing (Rust, a C compiler). It never runs `sudo` and edits no shell file; `--dry-run`,

@@ -128,6 +128,11 @@ in with the page password, or is refused when there is none. What holds the door
   every browser it serves comes from the proxy's address, so they share one address's tries, and one stranger's
   wrong guesses make the others wait too. Workroom does not take the proxy's `X-Forwarded-For` as the address: it
   has no way to know which proxy to believe. Tests in `api.rs` hold it.
+- **A signed-in browser holds its key in a cookie the page's scripts cannot read** (`HttpOnly`, `SameSite=Strict`,
+  for 7 days). What this does not hold: browsers keep cookies by host, not by port, so the browser also sends that
+  cookie to any other web server on the same host name or address, at any port, and one run by someone else could
+  keep it and use the page as the person until it ends. Reach the page from other devices only at a name or address
+  that serves nothing else you do not trust, or through HTTPS on a name of its own.
 
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied

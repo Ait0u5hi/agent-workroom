@@ -228,12 +228,33 @@ impl Grant {
             return false;
         }
         command.is_some_and(|c| {
-            starts_with(c, &self.prefix)
+            (starts_with(c, &self.prefix) && self.no_option_after(c))
                 || (is_simple(&self.prefix)
-                    && crate::reading::parts(c).is_some_and(|parts| {
-                        parts.len() == 1 && parts[0].starts_with(&self.prefix)
+                    && crate::reading::parts(c)
+                        .is_some_and(|parts| parts.len() == 1 && self.covers_words_of(&parts[0])))
+        })
+    }
+
+    /// A program granted alone, with no subcommand (`make`, `git`, `timeout 10 make`), covers a command only when
+    /// the word after it is no option (`make test`), or the command only reads (`ls -la`): an option
+    /// before what the program runs can change what runs (`make -f`, `git -c alias.x=!sh`), and the program's name
+    /// alone was never offered for those. A program that reads with some words and writes with others (`find`,
+    /// `sort`, `sed`) is covered alone only where it reads (`find -exec`, wherever it comes, is not).
+    fn no_option_after(&self, command: &str) -> bool {
+        lone_program(&self.prefix).is_none_or(|(n, program)| {
+            crate::reading::only_reads(command)
+                || (!crate::reading::reads_with_care(program)
+                    && !command.split_whitespace().nth(n).is_some_and(|w| {
+                        w.starts_with('-') || w.starts_with('+') || w.contains(['*', '?', '['])
                     }))
         })
+    }
+
+    fn covers_words_of(&self, part: &crate::reading::Part) -> bool {
+        part.starts_with(&self.prefix)
+            && lone_program(&self.prefix).is_none_or(|(n, program)| {
+                part.reads() || (!crate::reading::reads_with_care(program) && !part.option_at(n))
+            })
     }
 
     /// Does this grant's prefix cover one command of a line of several (`reading::parts`), of a request to use
@@ -242,7 +263,7 @@ impl Grant {
         self.tool == tool
             && is_simple(&self.prefix)
             && !runs_whatever(&self.prefix)
-            && part.starts_with(&self.prefix)
+            && self.covers_words_of(part)
     }
 
     /// In words, for the task's header and the project's list.
@@ -762,6 +783,14 @@ const SHELL_CODE: [&str; 3] = ["eval", "watch", "script"];
 /// options, and the variables set for it (`A=1`, `env A=1`): the index of its first word, or the number of words
 /// when they end before one. None when a starter's words could not be read through: an option this check does not
 /// know, or words that are shell code (`eval`, `watch`, `script`).
+/// How many words a prefix has, and its program, when it names a program alone, with no subcommand after it (`make`,
+/// `timeout 10 make`); None when it names more (`cargo test`) or cannot be read through.
+fn lone_program(prefix: &str) -> Option<(usize, &str)> {
+    let words: Vec<&str> = prefix.split_whitespace().collect();
+    let start = past_starters(&words)?;
+    (words.len() == start + 1).then(|| (words.len(), words[start]))
+}
+
 fn past_starters(words: &[&str]) -> Option<usize> {
     let mut i = 0;
     loop {
@@ -1737,6 +1766,56 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn a_program_granted_alone_covers_no_option_before_what_it_runs() {
+        let r = Rules::default();
+        let grant = |prefix: &str| Grant {
+            tool: "Bash".into(),
+            prefix: prefix.into(),
+            project: false,
+        };
+        let allowed = |g: &Grant, line: &str| {
+            matches!(
+                decide("Bash", Some(line), std::slice::from_ref(g), &r),
+                Decision::Allow(_)
+            )
+        };
+        // "make" was offered for `make` alone; "find" and "git" for commands that only read. None of them lets
+        // through an option that changes what runs, nor a word the shell may turn into one.
+        for (prefix, line) in [
+            ("make", "make -f /tmp/evil.mk"),
+            ("make", "make *"),
+            ("git", "git -c alias.st=!sh status"),
+            ("git", "git --exec-path=/tmp status"),
+            ("find", "find . -exec rm {} +"),
+            ("find", "find . -delete"),
+            ("sort", "sort -o out in"),
+            ("cargo", "cargo +nightly test"),
+            ("make", "cd x && make -f /tmp/evil.mk"),
+            ("timeout 10 make", "timeout 10 make -f /tmp/evil.mk"),
+        ] {
+            assert!(
+                !allowed(&grant(prefix), line),
+                "{prefix:?} covered {line:?}"
+            );
+        }
+        // What it covered and should: the program alone, a word after it, and options of a command that only reads.
+        for (prefix, line) in [
+            ("make", "make"),
+            ("make", "make test"),
+            ("make", "cd x && make test 2>&1 | tail"),
+            ("find", "find . -name '*.rs'"),
+            ("git", "git log --oneline"),
+            ("cargo test", "cargo test -p agent"),
+            ("timeout 10 make", "timeout 10 make test"),
+        ] {
+            assert!(
+                allowed(&grant(prefix), line),
+                "{prefix:?} did not cover {line:?}"
+            );
+        }
     }
 
     #[test]
