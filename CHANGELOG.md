@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `docs/finding-bugs.md` sets how bugs are looked for and handed on: reviews read the newest `main`, agents write one
+  sorted list and never open issues, page tests do what a person does, stand-in agents learn real agents' habits, and a
+  real agent drives the page before a deploy. `AGENTS.md` and the pull request template point at it.
 - A sandbox whose network bridge does not come up (its `socat` ended, or the port did not answer within a second) now
   stops the command with exit 70 and says why, instead of starting it with no way out to the places it may reach.
 - `scripts/check_licences.py` reads `cargo metadata` offline first, so `make licences` runs without a network when
