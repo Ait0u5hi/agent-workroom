@@ -59,6 +59,12 @@ struct Word {
     expands: bool,
 }
 
+/// Is `program` one that only reads with some words and writes or starts a program with others (`find -exec`,
+/// `sort -o`, `sed -i`)?
+pub fn reads_with_care(program: &str) -> bool {
+    CAREFUL.contains(&program)
+}
+
 /// Does `line` only read? Each command in it is one of the programs above, with words that keep it reading, and the
 /// line has no command substitution, variable, group, background job, here-document or redirection other than to
 /// `/dev/null` (or reading a file in with `<`).
@@ -88,6 +94,14 @@ impl Part {
                 .iter()
                 .zip(&want)
                 .all(|(w, p)| !w.expands && w.text == *p)
+    }
+
+    /// May word `n` (the program is word 0) be an option: does it start with `-` or `+`, or is it a pattern the shell
+    /// expands, which a file's name can make into one?
+    pub fn option_at(&self, n: usize) -> bool {
+        self.words
+            .get(n)
+            .is_some_and(|w| w.expands || w.text.starts_with('-') || w.text.starts_with('+'))
     }
 
     /// Does this command only read (`only_reads`, for one command)?

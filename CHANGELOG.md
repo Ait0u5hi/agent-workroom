@@ -16,6 +16,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - An ACP agent's turn (Antigravity, Copilot) now refreshes what the agent offers to tasks that have not run: the New
   task form and their reply boxes get its models, thinking levels and commands, and lose the "Authentication required"
   left from the ask at start. An update of one part (only its commands) no longer empties the others.
+- Security: words of your own that start an ACP agent (`agent.args`), which can turn off the program's own sandbox or
+  questions, are named in "Before you start", and a change to them asks again.
+- Security: "always allow" given for a program alone (`make`, `git`) no longer covers an option before what it
+  runs (`make -f other.mk`, `git -c alias.x=!sh`), and one given for `find`, `sort` or `sed` covers only the uses that
+  read (`find -exec` asks).
 - Installing is one line: `scripts/install.sh` puts `workroom` and `workroom-fence` side by side in `~/.local/bin`,
   from the newest release checked against its `SHA256SUMS`, or, while there is no release, built from the source,
   saying first what is missing (Rust, a C compiler). It never runs `sudo` and edits no shell file; `--dry-run`,
