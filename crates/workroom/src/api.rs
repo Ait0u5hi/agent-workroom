@@ -138,6 +138,7 @@ fn read_request_for(
             return Err((408, "the request took too long to arrive"));
         }
         match stream.read(&mut buf) {
+            Err(e) if timed_out(&e) => return Err((408, "the request took too long to arrive")),
             Ok(0) | Err(_) => return Err((400, "the request ended early")),
             Ok(n) => data.extend_from_slice(&buf[..n]),
         }
@@ -194,6 +195,7 @@ fn read_request_for(
             return Err((408, "the request took too long to arrive"));
         }
         match stream.read(&mut buf) {
+            Err(e) if timed_out(&e) => return Err((408, "the request took too long to arrive")),
             Ok(0) | Err(_) => return Err((400, "the request body ended early")),
             Ok(n) => body.extend_from_slice(&buf[..n]),
         }
@@ -219,6 +221,14 @@ const HEAD_SECS: u64 = 10;
 const BODY_SECS: u64 = 10;
 
 /// Set the next read to wait no later than `secs` after `since`; false when that time has passed.
+/// A read that waited out the time `wait_at_most` left it: the request is late, not broken.
+fn timed_out(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
+}
+
 fn wait_at_most(stream: &TcpStream, since: Instant, secs: u64) -> bool {
     let Some(left) = Duration::from_secs(secs).checked_sub(since.elapsed()) else {
         return false;
@@ -2369,6 +2379,23 @@ mod tests {
         let got = read_request(&mut stream, &|_, _| MAX_BODY);
         assert_eq!(got.err().map(|e| e.0), Some(408));
         assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 2));
+        drop(stream);
+        client.join().unwrap();
+    }
+
+    /// A connection that sends nothing is late too, not broken: its read waits out the time left and ends in 408.
+    #[test]
+    fn a_request_that_never_comes_is_late_not_broken() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = std::thread::spawn(move || {
+            let c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            std::thread::sleep(Duration::from_secs(HEAD_SECS + 3));
+            drop(c);
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        let got = read_request(&mut stream, &|_, _| MAX_BODY);
+        assert_eq!(got.err().map(|e| e.0), Some(408));
         drop(stream);
         client.join().unwrap();
     }
