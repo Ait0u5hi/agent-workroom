@@ -319,7 +319,10 @@ browsers), with the exact `workroom config set` line that shows them read-only.
 ## What to know first
 
 - The agent's only way to the network is `api.anthropic.com:443`. Its commands have no network at all, so a project's
-  packages must already be in the repository.
+  packages must already be in the repository, or in a package cache shown read-only (`workroom doctor` names the ones
+  this machine has). Files a build makes that the project commits (a built page, generated code) are made by the
+  agent in its sandbox like any other change, so the build's tools must be shown there too; a check that builds them
+  and compares (`git diff --exit-code` does not work there: the check's copy has no git) is where a stale one shows.
 - The agent's own sign-in file is inside its sandbox, read-only, because the `claude` program needs it. Settings are
   switched on to keep it from the agent's tools, and **they are not proven**: nothing has tried to get past them.
 - Any program that runs as you on this machine can use the page without the password. The password guards the other

@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- README: a project's packages may come from a package cache shown read-only, and files a build makes that the project
+  commits are built by the agent in its sandbox, with the build's tools shown there (#239).
 - A project's check can run only when you ask (Run the check on a task) instead of after each turn that commits:
   the "only when asked" switch beside the check command (`project.check_when` in the record). A task's first check
   no longer builds from nothing: it starts from the build output of the project's last merged task's check, kept at
