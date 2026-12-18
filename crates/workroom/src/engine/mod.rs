@@ -612,7 +612,7 @@ struct TurnEnd {
     init_seen: bool,
     /// Claude Code: the tokens of its conversation after its last answer, and the model that gave it.
     context: Option<(i64, String)>,
-    /// What the program reported the turn used, for the meter (`budgets.rs`): the tokens of its answers added
+    /// What the program reported the turn used, for the meter (`budgets/`): the tokens of its answers added
     /// up, the model that answered last, and an ACP agent's last word on what its conversation has cost so far
     /// (an amount and its unit). Each is none or empty when the program did not say.
     tokens: Option<crate::budgets::Tokens>,

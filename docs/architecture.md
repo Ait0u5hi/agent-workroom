@@ -612,7 +612,7 @@ left of a key without spending from it, and the key is sent only with a task's o
 nothing of it is stored. No sign-in file or token is read for it, and nothing acts on it: Workroom does not move a
 task to another account because one is used up.
 
-What each turn used is kept (`budgets.rs`, the table `meter`): the tokens and the cost in US dollars that the agent
+What each turn used is kept (`budgets/`, the table `meter`): the tokens and the cost in US dollars that the agent
 program itself reported at the turn's end, with the item, organization, workflow, step and account. Workroom has no
 price list; a number a program did not report is stored as unknown with the reason, not as 0. A person's budgets
 (`[budgets.ID]` in the settings file, [budgets.md](budgets.md)) are checked against it in the one place every turn

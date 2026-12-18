@@ -431,7 +431,7 @@ pub struct Agents {
     pub orgs: BTreeMap<String, String>,
     /// The workflow each project names for its new tasks, by the project's folder.
     pub workflows: BTreeMap<String, String>,
-    /// The budgets of the settings file (`budgets.rs`).
+    /// The budgets of the settings file (`budgets/`).
     pub budgets: Vec<Budget>,
     /// The word schedules name each project by, by the project's folder.
     pub intakes: BTreeMap<String, String>,

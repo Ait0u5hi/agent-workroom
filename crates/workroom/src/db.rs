@@ -9,7 +9,7 @@ use serde_json::{json, Map, Value};
 
 /// The meter (`meter`: one row a turn, with what its program reported; a number it did not report is NULL, not 0)
 /// and what budgets keep beside it (`budget_marks`: a warning already given in a period; `budget_allowed`: turns a
-/// person let through past a limit) are described in `budgets.rs`. A database from before gets them empty: turns
+/// person let through past a limit) are described in `budgets/`. A database from before gets them empty: turns
 /// that ran before the meter are not in it.
 ///
 /// Earlier versions kept the decisions agents reported in three more tables (`decisions`, `decision_reversals`,
