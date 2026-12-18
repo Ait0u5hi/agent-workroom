@@ -191,6 +191,42 @@ try {
   await b.until("!!document.querySelector('#account-list li[data-account=copilot] [data-offered=no]')", "the switch to turn off", 10000).catch(() => {});
   ok(!(await kindsNamed()).includes("copilot") && await b.evaluate("!!document.querySelector('#account-list li[data-account=copilot] [data-offered=no]')") && !/is not offered/.test(await b.text("#toast")),
     "turned off again, agent.kinds no longer names it, the switch stays off, and nothing is refused", await b.text("#toast"));
+
+  // Copilot CLI signed in on a machine with no keyring: `copilot login` kept the token in its own config file, which
+  // starts with comment lines and holds each token as an object. The row says signed in, and not a character of the
+  // token reaches the page or the API.
+  const homeBefore = w.env.HOME;
+  const home = `${w.base}/home`;
+  fs.mkdirSync(`${home}/.copilot`, { recursive: true });
+  const copilotState = (signedIn) => fs.writeFileSync(`${home}/.copilot/config.json`, [
+    "// User settings belong in settings.json.",
+    "// This file is managed automatically.",
+    JSON.stringify(signedIn ? {
+      firstLaunchAt: "2026-12-01T00:00:00.000Z",
+      lastLoggedInUser: { host: "https://github.com", login: "someone" },
+      loggedInUsers: [{ host: "https://github.com", kind: "githubDotCom", login: "someone" }],
+      authTokens: { "https://github.com:someone": { token: "gho_PAGETESTTOKEN" }, "https://github.com": { token: "gho_PAGETESTTOKEN" } },
+    } : { firstLaunchAt: "2026-12-01T00:00:00.000Z", loggedInUsers: [], authTokens: {} }, null, 2),
+  ].join("\n"), { mode: 0o600 });
+  copilotState(true);
+  w.env.HOME = home;
+  await w.restart();
+  await w.open("accounts");
+  await b.reload();
+  await b.wait("#account-list li[data-account=copilot]", 20000);
+  const copState = () => b.text("#account-list li[data-account=copilot]");
+  ok(/Signed in/.test(await copState()) && !/Sign-in not known/.test(await copState()),
+    "Copilot CLI signed in with its token in its own config file shows as signed in", await copState());
+  const copApi = (await get("/api/accounts")).accounts.find((a) => a.id === "copilot");
+  ok(copApi.signed_in === "yes" && !JSON.stringify(copApi).includes("PAGETESTTOKEN") && !JSON.stringify(copApi).includes("someone")
+    && !(await b.text("body")).includes("PAGETESTTOKEN"), "the API and the page carry no character of the token and not the account's name", JSON.stringify(copApi));
+  // Signed out in the terminal: "Check again" asks again now, and the row says so with the command to sign in.
+  copilotState(false);
+  await b.click("#account-check");
+  await b.until("/Not signed in/.test(document.querySelector('#account-list li[data-account=copilot]')?.innerText ?? '')", "the row to say not signed in", 15000).catch(() => {});
+  ok(/Not signed in/.test(await copState()) && /copilot login/.test(await copState()), "after Check again, a signed-out Copilot CLI says so and shows how to sign in", await copState());
+  w.env.HOME = homeBefore;
+  await w.restart();
   await post(`/api/projects/${w.project.id}/settings`, { key: "agent.kind", unset: true });
 
   // What new work runs as cannot run a turn (a model server that does not answer): the Add form starts with "Use it

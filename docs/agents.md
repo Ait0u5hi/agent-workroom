@@ -158,8 +158,8 @@ same login. It need not be there yet: the program makes it when you sign in.
 **Signing in is yours.** Workroom shows the command with the account's folder in it; you run it in your own terminal
 on the machine Workroom runs on. Workroom never opens, copies, collects or passes on a sign-in, for an account as for
 the default login. Whether an account is signed in is asked as the Agents page asks it (below), with the account's
-variable set for that one command: `claude auth status` for Claude Code, and for Copilot CLI only whether the sign-in
-file is there.
+variable set for that one command: `claude auth status` for Claude Code, and for Copilot CLI the shape of the
+account's own `config.json` (below).
 
 **A task runs as one account or not at all.** Name the account in `agent.kinds` and the New task form offers it by
 its label; "Before you start" asks again first, naming the account and its sign-in file. The task's sandbox is shown
@@ -453,10 +453,16 @@ says), whether it is signed in, and the command that signs it in, to run in a te
 |---|---|---|
 | Claude Code | It asks the program: `claude auth status`. Only `loggedIn`, `authMethod` and `loginExpiresAt` are kept. | `claude auth login` |
 | Antigravity CLI | It asks the program: `agy login --status`, which ends with 0 when signed in and 1 when not. | `agy login --no-browser` (prints a link; paste back the code the browser shows) |
-| Copilot CLI | It cannot ask: Copilot CLI 1.0.126 has no such command. The page says whether its sign-in file is there; a turn says when the sign-in no longer works. | `copilot login` (a device code when the machine has no display) |
+| Copilot CLI | It cannot ask: Copilot CLI (1.0.128) has no such command. It reads the shape of the program's own state file, `config.json` in its folder: signed in when the file names a signed-in account (`lastLoggedInUser`, `loggedInUsers`) and a token entry for it under `authTokens` is there and not empty ("token in Copilot's own config file"); signed in with the "token in the system keyring" when the account is named and no token is kept in the file (a task's sandbox cannot reach the keyring, so the page says a task may not be signed in); not signed in when the file is not there or names no account. | `copilot login` (a device code when the machine has no display) |
 
-Workroom never opens a sign-in file, here as elsewhere: looking whether one is there reads the folder, not the file.
-"Check again" asks every program again.
+Copilot's file is the one sign-in file Workroom opens, and only for its shape: a token's characters are skipped over as
+it is read and never kept, the bytes read are overwritten with zeros, and the account's name is dropped. Every other
+sign-in file is only looked for: that reads the folder, not the file.
+
+What each program said is kept a short while, so the page opens at once: a version until the program's file changes,
+a sign-in for 30 seconds or until its file changes, and what an account says of its use (`agy usage --json`, a model
+server's `/v1/models`) for a minute, shown while it is asked again in the background. "Check again", on Agents and on
+Accounts, asks every program again and waits for the answers.
 
 ## Organizations
 
