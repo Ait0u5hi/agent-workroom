@@ -228,6 +228,36 @@ function GoalRows({ st }: { st: any }) {
   );
 }
 
+// What waits on other tasks, in any project: each task a link says another blocks, while that one has not ended, with
+// the tasks it waits on. Shown only while something waits.
+export function waitsOn(st: any): Map<number, number[]> {
+  const open = new Set((st?.tasks ?? []).filter((t: any) => t.state !== "merged").map((t: any) => t.id));
+  const out = new Map<number, number[]>();
+  for (const l of st?.links ?? []) {
+    if (l.kind !== "blocks" || l.ended || !open.has(l.to)) continue;
+    out.set(l.to, [...(out.get(l.to) ?? []), l.from]);
+  }
+  return out;
+}
+function Waiting({ st }: { st: any }) {
+  const waits = waitsOn(st);
+  if (!waits.size) return null;
+  const title = (id: number) => taskTitleOf(st, id) || `task ${id}`;
+  const projectOf = (id: number) => st?.tasks?.find((t: any) => t.id === id)?.project_id;
+  return (
+    <div id="overview-waiting" className="box mt-[22px]">
+      <h4 className="sec warn">Waiting on other tasks · <span id="waiting-n">{String(waits.size)}</span></h4>
+      <div className="mini-list max-w-none">{[...waits].map(([id, on]) => (
+        <button key={id} type="button" className="mini" data-task={id} onClick={() => go(`task-${id}`)}>
+          <span className="dot warn"></span>
+          <span className="t">{title(id)}<span className="dim">{` · ${projectNameOf(st, projectOf(id))}`}</span></span>
+          <span className="dim waits-on">{`waits on ${on.map((b) => `“${title(b)}”${projectOf(b) !== projectOf(id) ? ` (${projectNameOf(st, projectOf(b))})` : ""}`).join(", ")}`}</span>
+        </button>
+      ))}</div>
+    </div>
+  );
+}
+
 const BOARD: [string, string, string][] = [["new", "Not started", ""], ["needs", "Needs you", "warn"], ["running", "Running", "info"], ["finished", "Finished today", "dim"]];
 export function Overview({ el }: { el: HTMLElement }) {
   const st = useAppState();
@@ -248,6 +278,7 @@ export function Overview({ el }: { el: HTMLElement }) {
     finished: tasks.filter((t) => t.state === "merged" && (t.state_ts ?? 0) >= today),
   };
   const name = (id: number) => projectNameOf(st, id);
+  const waits = waitsOn(st);
   // Where a running item runs and as what: its project, its agent and its model, on one line.
   const sub = (t: Task) => [name(t.project_id), t.kind ? taskAgentName(st, t) : "", t.model].filter(Boolean).join(" · ");
   return (
@@ -279,6 +310,7 @@ export function Overview({ el }: { el: HTMLElement }) {
           <div id="needs-cards" className="needs-cards">{needs.length || held ? <><HeldCards st={st} confirm={confirm} />{needs.map((t) => <NeedCard key={t.id} t={t} st={st} perms={asks[t.id]} />)}</> : <Empty text="Nothing waits on you." />}</div>
         </div>
         <GoalRows st={st} />
+        <Waiting st={st} />
         <div className="split">
           <div className="box">
             <h4 className="sec info">Running now · <span id="running-n">{String(running.length)}</span></h4>
@@ -303,7 +335,7 @@ export function Overview({ el }: { el: HTMLElement }) {
             <h5 className={`sec ${cls}`}>{`${title} · ${col[key].length}`}</h5>
             {col[key].length ? col[key].map((t) => (
               <div key={t.id} className="bcard" data-task={t.id} data-stage={stageOf(t)} title={stageOf(t) === "failed" ? failWords(t.last_turn) : undefined} {...opens(t.id)}>
-                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.messages_held ? " · message held" : ""}`}</span>{t.title}
+                <span className="k">{`${name(t.project_id)}${stageOf(t) === "failed" ? " · turn failed" : ""}${t.messages_held ? " · message held" : ""}${waits.has(t.id) ? " · waits on a task" : ""}`}</span>{t.title}
               </div>
             )) : <div className="col-empty">Nothing here</div>}
           </div>

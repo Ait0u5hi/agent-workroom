@@ -288,7 +288,7 @@ function hasChildren(lines: string[], p: number): boolean {
   }
   return false;
 }
-const TRIGGER_KEYS = ["on", "enter", "turn_end", "comment", "children_done"];
+const TRIGGER_KEYS = ["on", "enter", "turn_end", "comment", "children_done", "unblocked"];
 
 // An action of a step's `on:` list taken away. A trigger left with no action would read as null, which the program
 // refuses (on.turn_end must be a list), so it goes too, and `on:` when it was the last.

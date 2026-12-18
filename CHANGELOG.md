@@ -10,6 +10,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   A conflict is taken back and named; a change not committed in the way is named. By itself (`base.check_remote =
   update`) Workroom still only fast-forwards, and the note now says the button merges. Record: `project.base_merge`.
   A base ahead of its remote with nothing to bring in counts as up to date instead of being refused.
+- Links between tasks in any projects: one blocks another, uses it, or relates to it (docs/links.md). A task's
+  Details list its links and make new ones; the Overview lists what waits on other tasks and the board marks it. A
+  blocked task is told as each blocker ends, and workflows get the trigger `unblocked`, which runs once every task
+  that blocks an item has ended. A loop of tasks that would wait on each other is refused. API: `GET|POST
+  /api/tasks/N/links`, `POST /api/links/ID/remove`, `links` in `/api/state`; record `link.add`, `link.remove`.
+  A task's Details also say the goal it is in.
 - Workroom serves its page over HTTPS itself when it listens beyond this machine (`https.serve`, default `auto`), so
   the microphone, the clipboard and the page password work safely from another computer or a phone with no proxy or VPN.
   The certificate is signed by a local authority Workroom makes the first time (in `https/` beside the settings file);
