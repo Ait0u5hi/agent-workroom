@@ -288,6 +288,20 @@ def mcp_tools(base, others):
               and "[mcp.far]" in shown and v["turns"][-1]["state"] == "failed",
               "a tool gone between the sandbox and the conversation ends the turn, and no conversation opens without it",
               str(says(v)) + str(v["turns"][-1:]) + v["task"]["note"])
+        # A remote tool pointed elsewhere at that moment: its sandbox was made for the old place, and the new one is
+        # never opened on its proxy; the turn ends instead.
+        elsewhere = socket.socket(); elsewhere.bind(("127.0.0.1", 0))
+        moved = f"https://127.0.0.1:{elsewhere.getsockname()[1]}/mcp"
+        t = hs.new_task(ps, "mcp", title="Moved", agent="acp-tools", start=True)
+        hs.wait(t, lambda v: any("Sandbox ready" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"))
+        cfg.write_text(kept.replace(f'url = "{url}"', f'url = "{moved}"'))
+        v = hs.wait(t, lambda v: v["task"]["state"] != "working")
+        cfg.write_text(kept)
+        elsewhere.close()
+        opened = [p for o in record_of(hs, t, "session.network_opened") for p in o["places"]]
+        check(opened == [] and not any(x.startswith("mcp servers:") for x in says(v)) and v["turns"][-1]["state"] == "failed",
+              "a remote tool moved between the sandbox and the conversation opens no new place, and the turn ends",
+              str(opened) + str(says(v)) + str(v["turns"][-1:]))
         hs.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the tool checks could not run to their end", f"{type(e).__name__}: {str(e)[:400]}")

@@ -346,7 +346,9 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   to the settings' own entries: another agent, or the same project's task without that tool, is refused the place
   by the proxy. For an ACP agent the place is held back when the sandbox is made, and the session's proxy opens it
   (`Proxy::allow_also`) only once the program has said at `initialize` that it takes remote servers, before any
-  prompt is sent; a program that does not is not given the tool and is refused its place. A tool's address that is
+  prompt is sent; a program that does not is not given the tool and is refused its place. Only the places the sandbox
+  was made with are opened: a tool whose address changed in the settings since ends the turn, and its new place
+  waits for the next sandbox. A tool's address that is
   this page is refused, as a model server's is.
 - **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
   is written or recorded. The proxy still adds nothing.

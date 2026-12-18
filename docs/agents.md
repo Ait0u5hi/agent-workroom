@@ -644,7 +644,9 @@ into a home folder), and a script whose runner (`#!/usr/bin/env node`) is in nei
 **A remote tool adds one place to one task's network.** Its host and port join the network list of a task whose
 agent names it, and of no other task: not of the same project's other agents, and not of an agent that does not list
 it. For an ACP agent the place is opened only once the program has said that it takes remote tools (below), before
-its first prompt; one that does not take them is not given the tool, and its sandbox does not reach the place. The
+its first prompt; one that does not take them is not given the tool, and its sandbox does not reach the place. Only
+the place the sandbox was made with is opened: a tool whose `url` changed while the turn started ends that turn, and
+the next turn's sandbox is made for the new place. The
 agent's commands and other tools can reach an opened place too, as any place on the list. Workroom sends the server
 nothing itself and adds no header.
 

@@ -500,6 +500,10 @@ pub struct Live {
     /// What the sandbox was made of (`session::fence_of`). A session whose agent's settings changed since gets a new
     /// sandbox before its next turn.
     built_for: String,
+    /// The places of the task's remote tools that the sandbox was made to hold back (`AgentEntry::held_places`),
+    /// as they were when it was made: the only places an ACP agent's `initialize` may open on its proxy. The
+    /// settings may name others by then; those are never opened in this sandbox.
+    held: Vec<(String, u16)>,
     /// The commit the work copy holds: the one the task's worktree was at when it was handed in, then the one each
     /// turn that brought its work back left the branch at, when that is the turn's own commit on it. A turn starts
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
