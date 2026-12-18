@@ -67,6 +67,8 @@ prints it as it is. Another document that names an action names one of these.
 | `task.merge` | finished into {into} | Workroom |
 | `task.discard` | discarded | Workroom |
 | `task.update` | updated from the base | Workroom |
+| `task.base_behind` | saw the project's {base} behind {upstream} (commits behind: {behind}) | Workroom |
+| `task.base_fetch_failed` | could not fetch {upstream} to compare the project's {base} with it: {why} | Workroom |
 | `task.reopen` | reopened | Workroom |
 | `task.release` | let the held task go | Workroom |
 | `task.move` | moved the task from step {from} to {to} | Workroom |

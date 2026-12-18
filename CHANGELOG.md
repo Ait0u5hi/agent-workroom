@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task says when its project's base branch is behind the remote branch it follows: when its worktree is made, and
+  again at Update from the base, Workroom fetches that one branch (`origin/main` for `main`, say) on a thread of its
+  own, with a 10-second limit, and a note in the conversation names how many changes behind it is. Only the
+  remote-tracking ref is written; your branches are never moved. A fetch that fails is a quiet `task.base_fetch_failed`
+  record entry; `task.base_behind` records the note. `base.check_remote = "off"` turns it off.
 - Security: words of your own that start an ACP agent (`agent.args`), which can turn off the program's own sandbox or
   questions, are named in "Before you start", and a change to them asks again.
 - Security: "always allow" given for a program alone (`make`, `git`) no longer covers an option before what it

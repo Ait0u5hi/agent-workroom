@@ -77,6 +77,10 @@ fn used_when(key: &str) -> (&'static str, &'static str) {
             "It is used at the next daily backup.",
             "used at the next daily backup",
         ),
+        settings::BASE_CHECK_REMOTE => (
+            "It is used when the next task starts, and at the next Update from the base.",
+            "used when the next task starts",
+        ),
         _ => (
             "Agents use it from their next turn. A turn that runs now keeps what it started with.",
             "used from the next turn",
@@ -478,6 +482,7 @@ mod tests {
             settings::INTAKE_SCHEDULES,
             settings::INTAKE_HOOKS_START,
             settings::BACKUP_KEEP,
+            settings::BASE_CHECK_REMOTE,
         ] {
             assert!(
                 !used_from(key).contains("turn") && !used_short(key).contains("turn"),

@@ -155,6 +155,14 @@ pub const ACTIONS: &[Action] = &[
     a("task.merge", "finished into {into}"),
     a("task.discard", "discarded"),
     a("task.update", "updated from the base"),
+    a(
+        "task.base_behind",
+        "saw the project's {base} behind {upstream} (commits behind: {behind})",
+    ),
+    a(
+        "task.base_fetch_failed",
+        "could not fetch {upstream} to compare the project's {base} with it: {why}",
+    ),
     a("task.reopen", "reopened"),
     a("task.release", "let the held task go"),
     a("task.move", "moved the task from step {from} to {to}"),

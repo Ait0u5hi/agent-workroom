@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-base-behind-remote",
+    "date": "2026-12-18",
+    "title": "A task says when its base is behind the remote",
+    "body": "When a task starts or is updated from its base, Workroom fetches the remote branch the base follows and says in the task when the base is behind it. Your branches are never moved. Settings, Files and projects, Look at the base's remote turns it off.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-17-where-agents-reach",
     "date": "2026-12-17",
     "title": "Where each account reaches",

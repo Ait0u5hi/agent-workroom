@@ -8,6 +8,15 @@ copy of your files. What it wrote comes back through one checked path, and you r
 0. Once, before any agent starts: `workroom doctor` has found what the sandbox needs on this machine, and you have
    accepted "Before you start", which says what an agent can reach. Both are in [first-run.md](first-run.md).
 1. You describe a task for one of your git repositories. It gets a branch and a git worktree.
+   The worktree starts from the base branch as your repository has it, which may be older than its remote. So once
+   the worktree is made, and again when Update from the base runs, Workroom fetches the one remote branch the base
+   follows (its upstream, else `origin`'s branch of the same name) on a thread of its own, with your own git sign-in,
+   no hook, no question and a 10-second limit (`engine/base_remote.rs`, `worktree::fetch_upstream`). When the base
+   is behind it, the task says so in its conversation (`task.base_behind`). The fetch writes only that branch's
+   remote-tracking ref (`refs/remotes/...`): no tag, no other branch, never one of your branches, and nothing is
+   merged or reset; bringing your base up to date stays yours to do. A fetch that fails is a quiet
+   record entry (`task.base_fetch_failed`) and holds up nothing. A repository whose base follows no remote does
+   nothing; `base.check_remote = "off"` turns the look off.
 2. The worktree's files are copied into an empty work copy, without git metadata.
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder. It is
    Claude Code, driven through its own command-line stream, or another program that speaks the Agent Client Protocol

@@ -42,6 +42,7 @@ mod actions;
 mod adding;
 mod agents_page;
 mod backups;
+mod base_remote;
 mod budgets;
 mod chats;
 mod check;

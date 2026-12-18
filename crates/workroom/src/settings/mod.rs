@@ -139,6 +139,11 @@ pub const QUIET_MINUTES: &str = "agent.quiet_minutes";
 /// How many daily backups of Workroom's own data are kept ([`Settings::backup_keep`], `backup.rs`); 0 makes none.
 pub const BACKUP_KEEP: &str = "backup.keep";
 
+/// Whether a task's first turn, and Update from the base, fetch the remote branch a project's base follows and say
+/// when the base is behind it (`engine::base_remote`): `on`, the default, or `off`. It reaches nothing an agent can
+/// use, so it is not one a project has of its own (those are about its agents) and it asks nothing again.
+pub const BASE_CHECK_REMOTE: &str = "base.check_remote";
+
 /// Whether the schedules of workflow files fire. Off unless the person turns it on, on this machine: an
 /// organization's folder that was copied here starts nothing by being here.
 pub const INTAKE_SCHEDULES: &str = "intake.schedules";
@@ -669,6 +674,12 @@ impl Settings {
     /// `off`, the narrowest.
     pub fn messages_reach(&self) -> &'static str {
         self.word(MESSAGES_REACH).unwrap_or("off")
+    }
+
+    /// Does a task look at the remote branch its project's base follows ([`BASE_CHECK_REMOTE`])? A word the file
+    /// check would refuse reads as on, the default.
+    pub fn base_check_remote(&self) -> bool {
+        self.word(BASE_CHECK_REMOTE) != Some("off")
     }
 
     /// Does an item a webhook made run its first step's actions by itself?
@@ -2908,6 +2919,7 @@ mod tests {
                 "agent.program",
                 "agent.quiet_minutes",
                 "backup.keep",
+                "base.check_remote",
                 "home",
                 "host",
                 "intake.hooks_start",
@@ -2933,6 +2945,7 @@ mod tests {
                     "agent.kind",
                     vec!["claude", "antigravity", "copilot", "acp"]
                 ),
+                ("base.check_remote", vec!["on", "off"]),
                 ("rules.edits", vec!["allow", "ask", "deny"]),
                 ("rules.commands", vec!["allow", "ask", "deny"]),
                 ("rules.read_commands", vec!["allow", "ask"]),

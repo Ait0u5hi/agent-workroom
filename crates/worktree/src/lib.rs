@@ -2,8 +2,9 @@
 //! the merge into the project.
 //!
 //! - Every call runs the same careful way: no global or system settings, no hooks, no file-system monitor, no prompt.
-//!   The two exceptions read the person's settings on purpose: their name for a merge, and their sign-in for a clone
-//!   they ask for (which still runs no hook and asks nothing). The repository's own `.git/config` is read. It belongs to the person, and an agent cannot write it, because git
+//!   The three exceptions read the person's settings on purpose: their name for a merge, their sign-in for a clone
+//!   they ask for, and the same sign-in for the fetch of the one remote branch a project's base follows, which writes
+//!   only that branch's remote-tracking ref (both still run no hook and ask nothing). The repository's own `.git/config` is read. It belongs to the person, and an agent cannot write it, because git
 //!   metadata never goes into a work copy and never comes back from one (`fence`, `copy.rs`).
 //! - File names are the agent's choice, so a path is always taken as it is written and never as a pattern.
 //! - A merge takes the commit it is given, not whatever the branch is at by then.
@@ -22,8 +23,8 @@ const EMAIL: &str = "workroom@localhost"; // leak-gate: allow a made-up address,
 /// The mail address an agent's commits carry.
 const AGENT_EMAIL: &str = "agent@workroom.localhost"; // leak-gate: allow a made-up address, no machine
 
-/// The git command, set up the careful way. Every call in this file goes through here but `person_identity` and
-/// `clone`.
+/// The git command, set up the careful way. Every call in this file goes through here but `person_identity`, `clone`
+/// and `fetch_upstream`.
 fn command(dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new(GIT);
     c.arg("-C")
@@ -678,6 +679,184 @@ pub fn head_of(repo: &Path, branch: &str) -> Result<String, String> {
     .map_err(|_| format!("the branch {branch} is not in the repository"))
 }
 
+/// The remote branch a project's base branch follows: the remote's name, the branch there (`refs/heads/...`), and the
+/// remote-tracking ref that holds its copy here (`refs/remotes/...`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Upstream {
+    pub remote: String,
+    pub branch: String,
+    pub tracking: String,
+}
+
+impl Upstream {
+    /// As git says it: `origin/main`.
+    pub fn short(&self) -> String {
+        self.tracking
+            .strip_prefix("refs/remotes/")
+            .unwrap_or(&self.tracking)
+            .to_string()
+    }
+}
+
+/// The remote branch `base` follows: the upstream git has for it (`branch.BASE.remote` and `.merge`), else `origin`'s
+/// branch of the same name when there is a remote-tracking ref for it. None for a repository with no such remote, for
+/// a branch that follows another branch of the same repository, and for anything that would not land under
+/// `refs/remotes/`: what [`fetch_upstream`] writes is never one of the person's own branches.
+pub fn upstream_of(repo: &Path, base: &str) -> Option<Upstream> {
+    let line = one_line(
+        repo,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(upstream:remotename)%00%(upstream:remoteref)%00%(upstream)",
+            &format!("refs/heads/{base}"),
+        ],
+    )
+    .ok()?;
+    let mut parts = line.split('\0').map(str::to_string);
+    let (remote, branch, tracking) = (
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+        parts.next().unwrap_or_default(),
+    );
+    let found = if !remote.is_empty() && !branch.is_empty() && !tracking.is_empty() {
+        Upstream {
+            remote,
+            branch,
+            tracking,
+        }
+    } else {
+        let tracking = format!("refs/remotes/origin/{base}");
+        one_line(repo, &["rev-parse", "--verify", "--quiet", &tracking]).ok()?;
+        one_line(repo, &["config", "--get", "remote.origin.url"]).ok()?;
+        Upstream {
+            remote: "origin".into(),
+            branch: format!("refs/heads/{base}"),
+            tracking,
+        }
+    };
+    let plain = |s: &str| !s.is_empty() && !s.starts_with('-') && !s.chars().any(char::is_control);
+    (found.remote != "."
+        && plain(&found.remote)
+        && found.branch.starts_with("refs/heads/")
+        && found.tracking.starts_with("refs/remotes/")
+        && plain(&found.branch)
+        && plain(&found.tracking))
+    .then_some(found)
+}
+
+/// Fetch the one branch `up` names into its remote-tracking ref, and nothing else: no tags, no submodules, no other
+/// branch, and never a branch of the person's own (the ref written is under `refs/remotes/`, [`upstream_of`]). Like
+/// [`clone`] it reaches the remote with the person's own sign-in (their git settings, SSH agent and keys, a credential
+/// helper), and like it runs no hook and asks no question: a sign-in that needs one fails instead. It speaks the
+/// transports git has of its own (a local path, git, HTTP(S), SSH), none that runs a command. Past `timeout` it is
+/// ended.
+pub fn fetch_upstream(
+    repo: &Path,
+    up: &Upstream,
+    timeout: std::time::Duration,
+) -> Result<(), String> {
+    use std::io::Read;
+    if !up.tracking.starts_with("refs/remotes/") || !up.branch.starts_with("refs/heads/") {
+        return Err(format!("{} is not a remote-tracking ref", up.tracking));
+    }
+    let mut c = Command::new(GIT);
+    c.arg("-C")
+        .arg(repo)
+        .args([
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "protocol.allow=never",
+            "-c",
+            "protocol.file.allow=always",
+            "-c",
+            "protocol.git.allow=always",
+            "-c",
+            "protocol.http.allow=always",
+            "-c",
+            "protocol.https.allow=always",
+            "-c",
+            "protocol.ssh.allow=always",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "fetch.writeCommitGraph=false",
+            "fetch",
+            "--quiet",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--no-write-fetch-head",
+            "--",
+            &up.remote,
+            &format!("+{}:{}", up.branch, up.tracking),
+        ])
+        .env_clear()
+        .env(
+            "PATH",
+            std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin".into()),
+        )
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never")
+        .env(
+            "GIT_SSH_COMMAND",
+            "ssh -o BatchMode=yes -o ConnectTimeout=10",
+        )
+        .env("LC_ALL", "C.UTF-8")
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped());
+    for name in PERSON_ENV {
+        if let Some(v) = std::env::var_os(name) {
+            c.env(name, v);
+        }
+    }
+    let mut child = c
+        .spawn()
+        .map_err(|e| format!("git could not be started: {e}"))?;
+    let mut err = child.stderr.take();
+    // Read on a thread of its own: a program git started (ssh) may hold the output open after git is ended.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        if let Some(e) = err.as_mut() {
+            let _ = e.take(16 * 1024).read_to_string(&mut text);
+        }
+        let _ = tx.send(text);
+    });
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => return Ok(()),
+            Ok(Some(_)) => {
+                let said = rx
+                    .recv_timeout(std::time::Duration::from_secs(1))
+                    .unwrap_or_default();
+                return Err(format!("git fetch failed: {}", said.trim()));
+            }
+            Ok(None) if started.elapsed() > timeout => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!(
+                    "git fetch took longer than {} seconds and was stopped",
+                    timeout.as_secs()
+                ));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(e) => return Err(format!("git could not be waited for: {e}")),
+        }
+    }
+}
+
+/// How many commits the remote-tracking ref of `up` has that `base` does not: how far the base is behind it.
+pub fn behind_upstream(repo: &Path, base: &str, up: &Upstream) -> Result<u64, String> {
+    commits_between(repo, &format!("refs/heads/{base}"), &up.tracking)
+}
+
 /// Put one path of a worktree back as it is in the last commit; a path that commit does not have is removed. An error
 /// means the file may still be there, so a caller that must not keep it must not commit.
 pub fn restore_path(worktree: &Path, path: &str) -> Result<(), String> {
@@ -1198,6 +1377,25 @@ fn clone_hint(said: &str) -> &'static str {
     }
 }
 
+/// Where the person's git finds its settings and keys, and how this machine reaches the network: what [`clone`] and
+/// [`fetch_upstream`] take from Workroom's own environment, and nothing else.
+const PERSON_ENV: [&str; 14] = [
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "SSH_AUTH_SOCK",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "HTTP_PROXY",
+    "http_proxy",
+    "ALL_PROXY",
+    "all_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "GIT_SSL_CAINFO",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+];
+
 /// Clone the repository at `url` into `into`, which must not exist yet. The one call here, besides
 /// [`person_identity`], that reads the person's own git settings and environment: the point is to reach their
 /// repositories with their own sign-in (SSH keys and agent, a credential helper). It still runs no hook, asks no
@@ -1240,23 +1438,7 @@ pub fn clone(url: &str, into: &Path, timeout: std::time::Duration) -> Result<Rep
     .stdin(std::process::Stdio::null())
     .stdout(std::process::Stdio::null())
     .stderr(std::process::Stdio::piped());
-    // Where the person's git finds its settings and keys, and how this machine reaches the network.
-    for name in [
-        "HOME",
-        "XDG_CONFIG_HOME",
-        "SSH_AUTH_SOCK",
-        "HTTPS_PROXY",
-        "https_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-        "NO_PROXY",
-        "no_proxy",
-        "GIT_SSL_CAINFO",
-        "SSL_CERT_FILE",
-        "SSL_CERT_DIR",
-    ] {
+    for name in PERSON_ENV {
         if let Some(v) = std::env::var_os(name) {
             c.env(name, v);
         }
@@ -2112,5 +2294,69 @@ mod tests {
         .unwrap_err();
         assert!(why.starts_with("git clone failed"), "{why}");
         assert!(!into.exists());
+    }
+
+    #[test]
+    fn the_base_is_compared_with_the_remote_branch_it_follows_and_stays_where_it_is() {
+        let (temp, seed, _wt) = repo("upstream");
+        let origin = temp.join("origin.git");
+        let o = origin.display().to_string();
+        git(&temp, &["init", "-q", "--bare", "-b", "main", &o]).unwrap();
+        git(&seed, &["push", "-q", &o, "main"]).unwrap();
+        let project = temp.join("clone");
+        git(&temp, &["clone", "-q", &o, &project.display().to_string()]).unwrap();
+        let up = upstream_of(&project, "main").expect("a clone's main follows origin's");
+        assert_eq!(
+            (up.remote.as_str(), up.branch.as_str(), up.short()),
+            ("origin", "refs/heads/main", "origin/main".to_string())
+        );
+        for n in 0..2 {
+            std::fs::write(seed.join(format!("n{n}.txt")), "x\n").unwrap();
+            commit_all(&seed, "more", "test").unwrap().unwrap();
+        }
+        git(&seed, &["push", "-q", &o, "main"]).unwrap();
+        let mine = head_of(&project, "main").unwrap();
+        assert_eq!(
+            behind_upstream(&project, "main", &up).unwrap(),
+            0,
+            "not fetched yet"
+        );
+        fetch_upstream(&project, &up, std::time::Duration::from_secs(20)).unwrap();
+        assert_eq!(behind_upstream(&project, "main", &up).unwrap(), 2);
+        assert_eq!(
+            head_of(&project, "main").unwrap(),
+            mine,
+            "the person's main is not moved"
+        );
+        assert_eq!(
+            one_line(&project, &["rev-parse", "refs/remotes/origin/main"]).unwrap(),
+            head_of(&seed, "main").unwrap()
+        );
+
+        // No upstream set, but origin's branch of that name is there: that one.
+        git(&project, &["branch", "--unset-upstream", "main"]).unwrap();
+        assert_eq!(upstream_of(&project, "main"), Some(up.clone()));
+        // A branch that follows another branch of the same repository, and a repository with no remote: none.
+        git(&project, &["branch", "-q", "other"]).unwrap();
+        git(
+            &project,
+            &["branch", "-q", "--set-upstream-to=main", "other"],
+        )
+        .unwrap();
+        assert_eq!(upstream_of(&project, "other"), None);
+        assert_eq!(upstream_of(&seed, "main"), None);
+
+        // A remote that is not there fails, and moves nothing.
+        let gone = temp.join("not-there.git").display().to_string();
+        git(&project, &["remote", "set-url", "origin", &gone]).unwrap();
+        let why = fetch_upstream(&project, &up, std::time::Duration::from_secs(20)).unwrap_err();
+        assert!(why.starts_with("git fetch failed"), "{why}");
+        assert_eq!(head_of(&project, "main").unwrap(), mine);
+        // A ref outside refs/remotes is never written.
+        let mine_too = Upstream {
+            tracking: "refs/heads/main".into(),
+            ..up
+        };
+        assert!(fetch_upstream(&project, &mine_too, std::time::Duration::from_secs(5)).is_err());
     }
 }

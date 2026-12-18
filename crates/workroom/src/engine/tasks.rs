@@ -488,6 +488,8 @@ impl Engine {
             )
         };
         self.emit(task_id, sid, "note", json!({ "text": made }));
+        // Off the turn's path: a note follows when the base is behind the remote branch it follows.
+        self.look_at_base_remote(task_id, sid, base_remote::Look::Start);
         Ok(sid)
     }
 
@@ -732,6 +734,8 @@ impl Engine {
                 &format!("Merge {base} into {branch} (Workroom)"),
             )
             .map_err(|e| no(409, e))?;
+            // Off the update's path, whatever it brought: a note follows when the base is behind its remote.
+            self.look_at_base_remote(task_id, 0, base_remote::Look::Update);
             match outcome {
                 worktree::Updated::UpToDate => {
                     self.emit(task_id, 0, "note", json!({"text": format!("The task's branch already has everything from {base}.")}));
