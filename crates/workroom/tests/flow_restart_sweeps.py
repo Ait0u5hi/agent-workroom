@@ -1,6 +1,6 @@
 """The flow check's `restart_sweeps` part, in a Workroom of its own: `flow.py WORKROOM --only restart_sweeps` runs it alone.
 What the parts share is in flowlib.py."""
-import signal, sqlite3, time
+import json, signal, sqlite3, time
 from flowlib import check, idle, new_repo, rested, says, step_yaml, workflow_yaml, Workroom
 
 
@@ -32,6 +32,10 @@ def restart_sweeps(base, others):
             h.wait(t, idle)
         turns_of = lambda t: len(h.task(t)["turns"])
         told_before = turns_of(noted)
+        # A second maker, whose workflow was at work on it as Workroom stopped (so it is flagged at the start).
+        p2 = h.new_task(pa, "say hi", title="Fans out, then stopped", workflow="fan")
+        kids2 = [k["id"] for k in h.wait(p2, at("gather"))["workflow"]["children"]]
+        h.ok("POST", f"/api/tasks/{kids2[0]}/move", {"step": "closed"})
         h.kill(signal.SIGTERM)
 
         # While it is stopped: the last item ends (as it would have just before a stop, before its maker was looked
@@ -46,6 +50,11 @@ def restart_sweeps(base, others):
         stale = con.execute("INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, state, why, created_ts) "
                             "VALUES (?, ?, 'agent', 'Asker', ?, 'say held for an ended item', 1, 'held', 'held: a long chain', ?)",
                             (asker, last_turn, kids[1], int(time.time()))).lastrowid
+        # And the second maker's last item ends while its workflow was at work on it.
+        con.execute("UPDATE tasks SET step = 'closed' WHERE id = ?", (kids2[1],))
+        flow2 = json.loads(con.execute("SELECT flow FROM tasks WHERE id = ?", (p2,)).fetchone()[0] or "{}")
+        flow2["running"] = {"action": "run_command", "step": "gather", "run": ["true"], "since": int(time.time())}
+        con.execute("UPDATE tasks SET flow = ? WHERE id = ?", (json.dumps(flow2, separators=(",", ":")), p2))
         con.commit(); con.close()
 
         h.start()
@@ -65,6 +74,14 @@ def restart_sweeps(base, others):
         time.sleep(1)
         check(turns_of(noted) == told_before and idle(h.task(noted)),
               "a note that asks nothing still waits for the item's next turn", str(h.task(noted)["turns"])[:300])
+        v = h.task(p2)
+        check(v["task"]["step"] == "gather" and v["workflow"]["needs_person"] and "restarted while" in (v["workflow"]["why"] or "")
+              and [e["detail"]["by"] for e in h.entries("task.move", task=p2)][-1:] != ["children_done"],
+              "a maker its workflow was at work on as Workroom stopped is flagged at the start, and its children_done is not run over that",
+              json.dumps(v["workflow"])[:400])
+        h.ok("POST", f"/api/tasks/{p2}/move", {"step": "gather", "again": True})
+        v = h.wait(p2, at("all-done"))
+        check(v["task"]["step"] == "all-done", "once the person runs the step again, the items that ended are taken up", v["task"]["step"])
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the restart sweep checks could not run to their end", f"{type(e).__name__}: {str(e)[:400]}")
