@@ -87,6 +87,7 @@ fn req(method: &str, headers: &[(&str, &str)]) -> Request {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect(),
         body: Vec::new(),
+        secure: false,
     }
 }
 
@@ -430,7 +431,7 @@ fn a_browser_that_has_not_signed_in_may_send_only_a_small_body() {
         c.write_all(head.as_bytes()).unwrap();
         c.shutdown(std::net::Shutdown::Write).unwrap();
         // Only the head: a request refused for its length is refused before its body is read.
-        let (mut s, _) = listener.accept().unwrap();
+        let mut s = Conn::plain(listener.accept().unwrap().0);
         let most = |_: &str, h: &HashMap<String, String>| {
             if cookie_in(h) == Some("good") {
                 MAX_BODY
@@ -601,7 +602,7 @@ fn a_request_that_comes_too_slowly_is_let_go() {
             std::thread::sleep(Duration::from_secs(1));
         }
     });
-    let (mut stream, _) = listener.accept().unwrap();
+    let mut stream = Conn::plain(listener.accept().unwrap().0);
     stream
         .set_read_timeout(Some(Duration::from_secs(30)))
         .unwrap();
@@ -623,7 +624,7 @@ fn a_request_that_never_comes_is_late_not_broken() {
         std::thread::sleep(Duration::from_secs(HEAD_SECS + 3));
         drop(c);
     });
-    let (mut stream, _) = listener.accept().unwrap();
+    let mut stream = Conn::plain(listener.accept().unwrap().0);
     let got = read_request(&mut stream, &|_, _| MAX_BODY);
     assert_eq!(got.err().map(|e| e.0), Some(408));
     drop(stream);
@@ -646,7 +647,7 @@ fn a_body_too_large_for_a_hook_that_comes_slowly_is_let_go() {
             std::thread::sleep(Duration::from_secs(1));
         }
     });
-    let (mut stream, _) = listener.accept().unwrap();
+    let mut stream = Conn::plain(listener.accept().unwrap().0);
     let started = Instant::now();
     let got = read_request(&mut stream, &|_, _| MAX_BODY_SIGNED_OUT);
     assert_eq!(

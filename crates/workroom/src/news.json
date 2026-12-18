@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-https",
+    "date": "2026-12-18",
+    "title": "HTTPS from Workroom itself",
+    "body": "Opened from another computer or a phone, the page is now served over HTTPS, so the microphone and copying work there. Trust Workroom's local authority once on each device: open /https on it and follow the steps. Or use a certificate of your own.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-dictation",
     "date": "2026-12-18",
     "title": "Speak instead of typing",
