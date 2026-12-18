@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- New workflow from an example: Make it pressed while your accounts are still being read waits for them, so the agents
+  it adds run as the login the dialog picks instead of Claude Code's own; accounts that cannot be read are said, with
+  Try again, instead of "No account is offered", and nothing is made until they are.
 - The What's new window reads its list again each time it opens, so a tab left open across an update shows the new
   entries.
 - An install updated from before the What's new list is told what is new even when it has made no item yet: a
