@@ -84,6 +84,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "base.check_remote",
             "home",
             "host",
+            "https.serve",
             "intake.hooks_start",
             "intake.schedules",
             "messages.reach",
@@ -94,8 +95,29 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "rules.read_commands",
         ]
     );
-    assert_eq!(keys(|s| s.at_start), ["home", "host", "port"]);
-    assert_eq!(keys(|s| s.terminal_only), ["home", "host"]);
+    assert_eq!(
+        keys(|s| s.at_start),
+        [
+            "home",
+            "host",
+            "port",
+            "https.serve",
+            "https.cert",
+            "https.key",
+            "https.names"
+        ]
+    );
+    assert_eq!(
+        keys(|s| s.terminal_only),
+        [
+            "home",
+            "host",
+            "https.serve",
+            "https.cert",
+            "https.key",
+            "https.names"
+        ]
+    );
     let choices: Vec<(&str, Vec<&str>)> = SETTINGS
         .iter()
         .filter_map(|s| s.choices().map(|c| (s.key, c)))
@@ -103,6 +125,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
     assert_eq!(
         choices,
         [
+            ("https.serve", vec!["auto", "on", "off"]),
             (
                 "agent.kind",
                 vec!["claude", "antigravity", "copilot", "acp"]

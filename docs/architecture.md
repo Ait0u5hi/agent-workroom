@@ -217,6 +217,24 @@ in with the page password, or is refused when there is none. What holds the door
   cookie to any other web server on the same host name or address, at any port, and one run by someone else could
   keep it and use the page as the person until it ends. Reach the page from other devices only at a name or address
   that serves nothing else you do not trust, or through HTTPS on a name of its own.
+- **The page is served over HTTPS when it listens beyond this machine** (`https.serve = auto`; `crate::https`,
+  `api/conn.rs`). The same port takes both: a connection whose first byte starts a TLS handshake is answered over TLS
+  (1.2 or 1.3, rustls), any other as plain HTTP. Plain HTTP is answered only to this user's own browser at
+  `127.0.0.1`, to a hook, and for the pages that help a device trust the authority (`/https`, `/workroom-ca.crt` and
+  their style sheets); a `GET` from anywhere else is sent to the same path over HTTPS (308) and any other method
+  is refused (403), so a password is not sent in the clear by mistake. Over TLS the session cookie is `Secure`. The
+  certificate is the person's own (`https.cert`, `https.key`) or one Workroom's local authority signs, made the
+  first time in `https/` beside the settings file: a folder only this user may enter, the authority's key and the
+  machine's key readable by this user alone. The authority may sign certificates and nothing below it may
+  (`pathlen 0`); the machine's certificate is good for 397 days, for server use only, for `localhost`, the
+  loopback addresses, the host name and `NAME.local`, the machine's own addresses and `https.names`, and is signed
+  again at a start when those names change or fewer than 30 days are left. These settings are set from the terminal
+  only and read at the start. What this does not hold: a device that trusts the authority believes any certificate
+  signed with its key, for any name, so whoever can read `https/authority.key` (this user, or root) can pretend to
+  be any site to that device; the authority is not limited to this machine's names (browsers do not all honour such
+  limits). The certificate offered at `/workroom-ca.crt` comes over plain HTTP, so the person must compare its
+  SHA-256 with the one `workroom start` printed before trusting it. The ring crypto provider is used, without the
+  post-quantum key exchange rustls' other provider has. Tests in `https/tests.rs` and the flow part `https` hold it.
 
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied
@@ -471,8 +489,8 @@ above. What is promised of it:
   `hook:ID`, the item's `task.create` by the same actor, and that actor as the principal of what the item's
   workflow then does.
 - **What this does not hold.** The hook is open to whoever reaches the port: the rate limit bounds what one hook
-  is asked, not the connections a machine takes, and Workroom speaks plain HTTP, so a tunnel or proxy in front
-  is the person's to set up. A sender on this machine under another account is read as far as its request's
+  is asked, not the connections a machine takes, and a hook is answered over plain HTTP as well as HTTPS, so a
+  sender that does not use HTTPS sends its body in the clear. A sender on this machine under another account is read as far as its request's
   head once a hook exists (it was refused unread before), and gets nothing but a hook. The fence around a body
   is a label for the agent, not a boundary. Counts of refused requests are lost at a restart. Whoever can write
   to the settings folder can write a schedule; whoever can write the settings file can turn schedules on.
