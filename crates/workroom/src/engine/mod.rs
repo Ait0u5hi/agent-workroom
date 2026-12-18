@@ -680,19 +680,22 @@ impl Engine {
         }
         write_wall(&home)?;
         let conn = db::open(&crate::paths::db_file(&home))?;
-        // The projects of the database, besides the file's own: no account's login folder is in one, or the start is
-        // refused, as it is for a project of the file.
+        // The projects of the database, besides the file's own: an account whose login folder is in one is not used,
+        // and the settings say why. The start is not refused for it: no project is taken out of the database, so
+        // a Workroom that knew such a project before the rule would not start again, and the account could not be
+        // changed from the page.
         let projects: Vec<PathBuf> = db::rows(&conn, "SELECT path FROM projects", [])?
             .iter()
             .filter_map(|r| r["path"].as_str().map(PathBuf::from))
             .collect();
-        crate::settings::logins_outside(&cfg.agents.accounts, &projects)?;
+        let mut agents_now = cfg.agents.clone();
+        let login_problem = crate::settings::without_logins_in(&mut agents_now, &projects);
         let store = Store::open(&crate::paths::db_file(&home))?;
         let record = Record::new(crate::paths::record_file(&home));
         let agents = (
             Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
-            Arc::new(cfg.agents.clone()),
-            None,
+            Arc::new(agents_now),
+            login_problem,
         );
         let engine = Arc::new(Engine {
             home,

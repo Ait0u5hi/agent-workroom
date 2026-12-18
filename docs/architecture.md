@@ -143,7 +143,8 @@ where the person listed accounts to go on with when one reaches its usage limit 
 and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
 outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder
 that holds or lies in a login folder is not added as a project or started with git, and an account written by hand
-into a project Workroom knows leaves the settings file unused. Named agents (`agent_files.rs`) are Markdown files in
+into a project Workroom knows leaves the settings file unused. Found when Workroom starts (a project added before the
+rule), such an account is not used, and the settings say why: no task runs as it until its login is moved. Named agents (`agent_files.rs`) are Markdown files in
 the `agents/` folder of their organization; they choose among what the settings already allow and widen nothing. A task started
 as one keeps a copy of its instructions in its own row, so what its author agent is told cannot change under it; they
 are the person's words.

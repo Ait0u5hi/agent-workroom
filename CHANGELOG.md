@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Workroom starts again when a project it knows holds an account's login folder (one added before that was
+  refused): the account is not used, and the settings say why, until its login is moved or the account removed.
+  Before, the start was refused, and nothing could be changed.
 - Offering accounts on the Accounts page several at once no longer loses a switch: each reads agent.kinds where
   it writes it. With agent.kinds set by WORKROOM_AGENT_KINDS, offering an account or no longer offering it (on the
   page, or when adding one) is refused and says where the list is, instead of changing only the file and saying it

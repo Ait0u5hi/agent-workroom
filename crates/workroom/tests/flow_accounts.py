@@ -230,6 +230,19 @@ def accounts(base, others):
         check("sign-in read: default sign-in" in says(h.wait(t2, idle)), "the default login still runs")
         h.kill(signal.SIGTERM)
 
+        # A Workroom that knows a project holding an account's login folder (one added before the rule, or the file
+        # written by hand while it was stopped) still starts: the account is not used, and the settings say why.
+        kept = cfg.read_text()
+        cfg.write_text(kept + '\n[accounts.d]\nkind = "claude"\nlogin_dir = "~/site/.d"\n')
+        h.start()
+        listed = h.ok("GET", "/api/accounts")
+        status, said = h.call("POST", "/api/tasks", {"project_id": project, "title": "On d", "prompt": "argv", "kind": "d"})
+        check("meets the project" in (listed["problem"] or "") and "d" not in {a["id"] for a in listed["accounts"]} and status == 400,
+              "a start with an account whose login is in a project Workroom knows is not refused: the account is not used, and why is said",
+              f"{listed['problem']} {status} {said}")
+        h.kill(signal.SIGTERM)
+        cfg.write_text(kept)
+
         # agent.kinds in the environment wins over the file's: an account it names is not removed, with why.
         cfg.write_text(cfg.read_text() + '\n[accounts.z]\nkind = "claude"\nlogin_dir = "~/logins/z"\n')
         kept = cfg.read_text()

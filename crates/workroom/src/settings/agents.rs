@@ -142,6 +142,38 @@ pub fn logins_outside(accounts: &[Account], projects: &[PathBuf]) -> Result<(), 
     Ok(())
 }
 
+/// Takes out of `agents` every account whose login folder meets one of `projects`, and says why, in words for the
+/// person; none when no account does. For a Workroom that starts with such an account (a project added before the
+/// rule, say): it starts, so the person can move the login or remove the account, and no task runs as that account
+/// meanwhile, as none runs as an account that is gone. The file is left as it is.
+pub fn without_logins_in(agents: &mut Agents, projects: &[PathBuf]) -> Option<String> {
+    let bad: Vec<(String, String)> = agents
+        .accounts
+        .iter()
+        .filter_map(|a| {
+            logins_outside(std::slice::from_ref(a), projects)
+                .err()
+                .map(|why| (a.id.clone(), why))
+        })
+        .collect();
+    if bad.is_empty() {
+        return None;
+    }
+    let ids: Vec<&str> = bad.iter().map(|(id, _)| id.as_str()).collect();
+    agents.accounts.retain(|a| !ids.contains(&a.id.as_str()));
+    agents
+        .choices
+        .retain(|(_, id), _| !ids.contains(&id.as_str()));
+    Some(format!(
+        "{}. Until it is moved out of the project, or the account is removed, no task runs as {}",
+        bad.iter()
+            .map(|(_, why)| why.as_str())
+            .collect::<Vec<_>>()
+            .join("; "),
+        ids.join(", ")
+    ))
+}
+
 /// A local-model account's server, from `base_url` and `model` of its table: none when neither is written.
 ///
 /// Only an account of Claude Code or Hermes Agent can have one for now. It has no sign-in, so a `login_dir` beside it
