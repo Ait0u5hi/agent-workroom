@@ -398,6 +398,19 @@ fn offered_efforts(report: &Value) -> Vec<String> {
     out
 }
 
+/// The thinking levels a named agent's program offers: what its account's program reported (reports are kept by the
+/// agent's id, an account's id for an account), with what the kind's own login reported. An account of `acp` runs
+/// a program of its own, which only its own report names.
+fn efforts_of(reports: &Value, a: &agent_files::NamedAgent) -> Vec<String> {
+    let mut out = offered_efforts(&reports[a.kind.as_str()]);
+    if !a.account.is_empty() {
+        out.extend(offered_efforts(&reports[a.account.as_str()]));
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
 /// One change to the folder of named agents at a time: two at once could each pick the same new file name.
 pub(super) static SAVING_ORG_FILES: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -478,7 +491,7 @@ impl Engine {
 
     /// A named agent's thinking level, against what its program offers (`NamedAgent::check_effort`).
     fn check_effort(&self, a: &agent_files::NamedAgent, kept: Option<&str>) -> R<()> {
-        let offered = offered_efforts(&self.reports_by_agent()[a.kind.as_str()]);
+        let offered = efforts_of(&self.reports_by_agent(), a);
         a.check_effort(&offered, kept).map_err(|why| no(400, why))
     }
 
@@ -831,6 +844,20 @@ mod tests {
         let claude = json!({"models": [{"value": "opus", "efforts": ["low", "max"]}, {"value": "haiku", "efforts": null}]});
         assert_eq!(offered_efforts(&claude), ["low", "max"]);
         assert!(offered_efforts(&Value::Null).is_empty());
+        // A named agent on an account is checked against what that account's program offers, kept under its id.
+        let reports = json!({"myacp": acp, "claude": claude});
+        let mut a = agent_files::NamedAgent {
+            id: "r".into(),
+            name: "R".into(),
+            kind: "acp".into(),
+            account: "myacp".into(),
+            effort: "minimal".into(),
+            ..Default::default()
+        };
+        assert_eq!(efforts_of(&reports, &a), ["high", "minimal"]);
+        assert!(a.check_effort(&efforts_of(&reports, &a), None).is_ok());
+        a.account = String::new();
+        assert!(a.check_effort(&efforts_of(&reports, &a), None).is_err());
     }
 
     #[test]

@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A named agent on an account (an ACP program of its own, say) can be saved with a thinking level that account's
+  program offers; it was checked against the kind's own login only, and refused.
 - "Before you start" tells accounts apart by their ids: two accounts with the same label are each said (with their
   ids), and one whose label is the new-work account's is no longer left out, its billing to an API key included.
 - `workroom doctor` says no sign-in is needed only when new work runs as an account on a model server or with an
