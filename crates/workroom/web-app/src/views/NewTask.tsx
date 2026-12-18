@@ -113,6 +113,15 @@ export const CHAT = "chat";
 const CHAT_OPTION: Option = [CHAT, "No project: quick chat", "A scratch folder of its own, nothing to review or finish"];
 type Carry = { from: number; title: string; prompt: string; kind?: string };
 
+// What is missing before a task carried from a chat can be made, in words for the person, or null. Its prompt ends by
+// asking what to do now (the carried prompt's last line): with nothing written after it, the agent would be told what
+// was said and nothing to do. (An empty prompt is the server's to refuse, in a toast, as for every task.)
+export function promptMissing(prompt: string, carried?: string): string | null {
+  const ask = carried?.trimEnd().split("\n").pop()?.trim();
+  if (ask && prompt.trimEnd().endsWith(ask)) return `Say what to do now: write it after “${ask}”, at the end of the prompt.`;
+  return null;
+}
+
 // Letting an agent edit without asking is chosen for one task: the form never carries it over to the next one.
 let asked: { project?: string; carry?: Carry; agent?: string; n: number } = { n: 0 };
 const askFns = new Set<() => void>();
@@ -137,6 +146,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [mode, setMode] = useState("");
   const [named, setNamed] = useState("");
   const [carry, setCarry] = useState<Carry | null>(null);
+  const [missing, setMissing] = useState<string | null>(null);
   const projects: any[] = st?.projects ?? [];
   const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projectOptions(projects)];
   const chosen = options.some(([v]) => v === project) ? project : String(projects[0]?.id ?? CHAT);
@@ -166,7 +176,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const take = () => {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
-        seen.current = asked.n; setMode(""); setNamed(""); setCarry(asked.carry ?? null);
+        seen.current = asked.n; setMode(""); setNamed(""); setCarry(asked.carry ?? null); setMissing(null);
         // A chat carried into a task keeps the agent it ran as, where the project offers it.
         if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); setKind(asked.carry.kind ?? ""); }
       }
@@ -178,6 +188,14 @@ export function NewTask({ el }: { el: HTMLElement }) {
   }, []);
   const modeNow = modeOf(edits, mode);
   const create = async () => {
+    // Refused here, before anything is made: the field is focused at its end, where the words go.
+    const why = promptMissing(prompt, carry?.prompt);
+    if (why) {
+      setMissing(why);
+      const box = byId("task-prompt") as HTMLTextAreaElement | null;
+      box?.focus(); box?.setSelectionRange(box.value.length, box.value.length);
+      return;
+    }
     const body = chat ? { title: title.trim(), prompt, ...agentModelBody(st, chosen, kind, model), mode: modeNow }
       : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}) };
     const t = await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", body), null);
@@ -193,7 +211,9 @@ export function NewTask({ el }: { el: HTMLElement }) {
         : chat ? "Ask an agent anything, with no project. It works in a scratch folder of its own, in the sandbox. A chat that turns into work can become a task on a project later."
         : "A task is a prompt plus a project. You watch it, answer what it asks, then read the change."}</p>
       <div id="task-form" className="stack">
-        <label className="field">{chat ? "What do you want to ask?" : "What should the agent do?"}<textarea id="task-prompt" placeholder={chat ? "Ask or describe anything" : "Describe the work"} value={prompt} onChange={(e) => setPrompt(e.target.value)} /></label>
+        <label className="field">{chat ? "What do you want to ask?" : "What should the agent do?"}<textarea id="task-prompt" placeholder={chat ? "Ask or describe anything" : "Describe the work"} value={prompt}
+          aria-invalid={missing ? true : undefined} aria-describedby={missing ? "task-prompt-missing" : undefined} onChange={(e) => { setPrompt(e.target.value); setMissing(null); }} /></label>
+        {missing ? <p id="task-prompt-missing" role="alert" className="text-xs font-medium text-destructive">{missing}</p> : null}
         <label className="field">{chat ? "Title (optional)" : "Title"}<input id="task-title" type="text" placeholder="A few words for the list" autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <div className="row chips">
           <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} onChange={setProject} options={options} />
