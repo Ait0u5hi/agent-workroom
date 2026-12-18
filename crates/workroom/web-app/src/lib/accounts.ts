@@ -39,6 +39,9 @@ export type Account = {
   new_work_default?: boolean;
   /** Agents get no sign-in of it (agent.login_file is none), whatever its program says of this machine. */
   sign_in_hidden?: boolean;
+  /** What the page can run for it (POST /api/accounts/ID/run): its program's own sign-in and update, and for a kind's
+   *  own login whose program is not on this machine, the maker's one-line installer, or else the maker's page. */
+  can_sign_in?: boolean; can_update?: boolean; install_line?: string | null; install_docs?: string | null;
   /** Until when it rests after reaching its usage limit (Unix seconds), and the limit's window; null when it does not. */
   resting_until?: number | null; resting_kind?: string | null;
 };

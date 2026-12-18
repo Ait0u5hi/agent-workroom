@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyRound, Pencil, Plus, RotateCw, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
+import { Download, ExternalLink, KeyRound, LogIn, Pencil, Plus, RefreshCw, RotateCw, ShieldCheck, ShieldOff, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { AgentAvatar, EmptyState, ErrorState, LoadingRows, useConfirm } from "@/components/workbench";
@@ -16,9 +16,11 @@ import { whole } from "@/lib/figures";
 import { Pill } from "@/components/app/pill";
 import { CopyText } from "@/components/app/copy";
 import { send } from "@/lib/api";
+import { ProgramRun, startRun, type RunView, type What } from "./program-run";
 
-// Accounts: the logins, API keys and model servers agents run as (GET /api/accounts). A sign-in is the person's own, in
-// their own terminal: the page shows the command and never asks for a password. A key goes to /key and is never shown
+// Accounts: the logins, API keys and model servers agents run as (GET /api/accounts). A sign-in is the person's own: the
+// program's own sign-in runs, in a terminal of Workroom's or of the person's (the page shows the command), and the page
+// never asks for a password. A key goes to /key and is never shown
 // back: only whether one is set, for which place, and its last four characters.
 
 type NamedAgent = Pick<Named, "id" | "name" | "kind" | "account"> & { org: string };
@@ -32,6 +34,12 @@ export default function AccountsPage() {
   const [keyFor, setKeyFor] = useState<Account | null>(null);
   const [checking, setChecking] = useState(false);
   const again = async () => { setChecking(true); await checkAgain(); setChecking(false); };
+  // A program's own sign-in, update or install, running in Workroom's terminal and shown in a dialog.
+  const [run, setRun] = useState<{ run: RunView; name: string } | null>(null);
+  const runFor = async (a: Account, what: What) => {
+    const r = await startRun(a.id, what);
+    if (r) setRun({ run: r, name: what === "sign_in" ? a.label : a.kind_name });
+  };
 
   const all = q.data?.accounts ?? [];
   const shown = all.filter((a) => !(a.default && !a.found));
@@ -93,7 +101,7 @@ export default function AccountsPage() {
                     {g.rows.map((a) => (
                       <AccountRow key={a.id} a={a} users={users(a)}
                         onEdit={() => setEditing({ account: a })} onRemove={() => void remove(a)}
-                        onKey={() => setKeyFor(a)} onRemoveKey={() => void removeKey(a)} />
+                        onKey={() => setKeyFor(a)} onRemoveKey={() => void removeKey(a)} onRun={(what) => void runFor(a, what)} />
                     ))}
                   </ul>
                 </div>
@@ -101,15 +109,30 @@ export default function AccountsPage() {
             </div>
           )}
         {missing.length > 0 && (
-          <p className="border-t px-5 py-3 text-xs text-muted-foreground">
-            Not on this machine: {missing.map((a) => a.kind_name).join(", ")}. Install one and its own login shows here.
-          </p>
+          <div id="account-missing" className="grid gap-2 border-t px-5 py-3 text-xs text-muted-foreground">
+            <p>Not on this machine. Install one and its own login shows here.</p>
+            <ul className="flex flex-wrap gap-2">
+              {missing.map((a) => (
+                <li key={a.id} data-missing={a.kind} className="flex items-center gap-2 rounded-full border py-1 pl-3 pr-1">
+                  <span className="font-medium text-foreground">{a.kind_name}</span>
+                  {a.install_line ? (
+                    <Button type="button" variant="ghost" id={`account-install-${a.kind}`} className="h-7 rounded-full px-2.5 text-xs" title={a.install_line}
+                      onClick={() => void runFor(a, "install")}><Download className="size-3.5" />Install</Button>
+                  ) : a.install_docs ? (
+                    <a href={a.install_docs} target="_blank" rel="noopener noreferrer" className="inline-flex h-7 items-center gap-1 rounded-full px-2.5 text-primary hover:bg-muted">
+                      <ExternalLink className="size-3.5" />How to install</a>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </ListCard>
       {editing && (
         <AccountDialog account={editing.account} programs={programs.data?.agents ?? []} current={all.find((a) => a.new_work_default)} onClose={() => setEditing(null)} />
       )}
       {keyFor && <KeyDialog account={keyFor} onClose={() => setKeyFor(null)} />}
+      {run && <ProgramRun run={run.run} name={run.name} onClose={() => setRun(null)} />}
       {dialog}
     </Page>
   );
@@ -120,12 +143,15 @@ function useNamedAgents() {
   return useAgentsOf((useOrgs().data?.orgs ?? []).map((o) => o.id), { refetchOnMount: "always" });
 }
 
-function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
-  a: Account; users: NamedAgent[]; onEdit: () => void; onRemove: () => void; onKey: () => void; onRemoveKey: () => void;
+function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey, onRun }: {
+  a: Account; users: NamedAgent[]; onEdit: () => void; onRemove: () => void; onKey: () => void; onRemoveKey: () => void; onRun: (what: What) => void;
 }) {
   const way = wayOf(a);
   const Icon = WAY[way].icon;
   const actions = [
+    ...(way === "signin" && a.can_sign_in ? [{ label: a.signed_in === "yes" ? "Sign in again" : "Sign in", icon: LogIn, run: () => onRun("sign_in"), id: `account-signin-menu-${a.id}` }] : []),
+    // A program is updated once for every account of it: from its own login's row.
+    ...(a.default && a.can_update ? [{ label: `Update ${a.kind_name}`, icon: RefreshCw, run: () => onRun("update"), id: `account-update-${a.id}` }] : []),
     ...(!a.default ? [{ label: "Edit", icon: Pencil, run: onEdit, id: `account-edit-${a.id}` }] : []),
     ...(way === "key" ? [{ label: a.key?.set ? "Replace key" : "Set key", icon: ShieldCheck, run: onKey, id: `account-key-${a.id}` }] : []),
     ...(way === "key" && a.key?.set ? [{ label: "Remove key", icon: ShieldOff, run: onRemoveKey, danger: true, id: `account-key-remove-${a.id}` }] : []),
@@ -156,9 +182,15 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
         <div className="absolute right-3 top-3 @min-[62rem]/main:static"><RowMenu label={`More for ${a.label}`} actions={actions} /></div>
       ) : <span className="hidden @min-[62rem]/main:block" />}
       {needsSignIn && (
-        <div className="@min-[62rem]/main:col-span-5">
-          <p className="mb-1.5 text-xs text-muted-foreground">Sign it in from a terminal on the machine Workroom runs on. Workroom never sees your password.</p>
-          <CopyText text={a.sign_in_command!} className="max-w-2xl" />
+        <div className="flex flex-wrap items-center gap-2 @min-[62rem]/main:col-span-5">
+          {a.can_sign_in && (
+            <Button type="button" id={`account-signin-${a.id}`} className="wb-press h-9 rounded-full px-4" onClick={() => onRun("sign_in")}>
+              <LogIn className="size-4" />Sign in here
+            </Button>
+          )}
+          <span className="text-xs text-muted-foreground">{a.can_sign_in ? "or in a terminal on this machine:" : "Sign it in from a terminal on the machine Workroom runs on:"}</span>
+          <CopyText text={a.sign_in_command!} className="min-w-0 max-w-xl flex-1" />
+          <p className="w-full text-xs text-muted-foreground">The program’s own sign-in runs; Workroom never sees your password.</p>
         </div>
       )}
     </li>

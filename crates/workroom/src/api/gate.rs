@@ -2,10 +2,12 @@
 //! signed in may reach (the sign-in page and the one-time setup).
 
 use super::*;
+use std::path::Path;
 
 /// The name of the cookie that carries a signed-in browser's session.
 pub(super) const COOKIE: &str = "workroom_session";
-/// How long a sign-in lasts. Every session also ends when the program stops or the password changes.
+/// How long a sign-in lasts. A session also ends when the password changes or clears, and at sign-out. It outlives a
+/// restart of the program: sessions are kept in `page-sessions` beside the password ([`password::sessions_file_for`]).
 pub(super) const SESSION_SECS: i64 = 7 * 24 * 3600;
 /// Wrong passwords taken before the page stops checking for a while: in a minute, and in an hour.
 /// They are counted for each address a guess comes from (an IPv6 address by its /64, which one network is given
@@ -16,6 +18,7 @@ pub(super) const TRIES_PER_MINUTE: usize = 5;
 const TRIES_PER_HOUR: usize = 30;
 pub(super) const TRIES_PER_HOUR_ALL: usize = 300;
 
+#[derive(Clone, Copy, PartialEq, Debug)]
 struct Session {
     expires: i64,
     /// The fingerprint of the password it was made under.
@@ -28,6 +31,9 @@ pub(crate) struct Gate {
     /// so `workroom password set` or `clear` takes effect at once.
     settings_file: Option<PathBuf>,
     sessions: Mutex<HashMap<[u8; 32], Session>>,
+    /// Where the sessions are kept, so that a restart (an update, a deploy) does not sign every browser out. None
+    /// when there is no settings file, and so no password either.
+    sessions_file: Option<PathBuf>,
     /// The times of recent wrong guesses, by the address they came from.
     wrong: Mutex<HashMap<String, VecDeque<i64>>>,
     /// While no password is set on an address other machines reach: the fingerprint of the one-time setup code that
@@ -40,6 +46,48 @@ pub(crate) struct Gate {
 /// What a browser elsewhere is told while the page waits for its first password.
 const NO_PASSWORD_YET: &str =
     "no page password yet: open the one-time setup link printed where Workroom was started";
+
+fn unhex32(word: &str) -> Option<[u8; 32]> {
+    if word.len() != 64 || !word.is_ascii() {
+        return None;
+    }
+    let mut out = [0u8; 32];
+    for (i, b) in out.iter_mut().enumerate() {
+        *b = u8::from_str_radix(&word[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(out)
+}
+
+/// The sessions kept in `file` that have not ended by `at`. A line that does not read is passed over: the browser
+/// it was for signs in again.
+fn read_sessions(file: &Path, at: i64) -> HashMap<[u8; 32], Session> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return HashMap::new();
+    };
+    text.lines()
+        .filter_map(|line| {
+            let mut words = line.split_whitespace();
+            let key = unhex32(words.next()?)?;
+            let expires: i64 = words.next()?.parse().ok()?;
+            let under = unhex32(words.next()?)?;
+            (expires > at).then_some((key, Session { expires, under }))
+        })
+        .collect()
+}
+
+fn write_sessions(file: &Path, sessions: &HashMap<[u8; 32], Session>) -> Result<(), String> {
+    let mut lines: Vec<String> = sessions
+        .iter()
+        .map(|(key, s)| format!("{} {} {}\n", hex(key), s.expires, hex(&s.under)))
+        .collect();
+    lines.sort();
+    crate::fsutil::write_atomic(
+        file,
+        lines.concat().as_bytes(),
+        crate::fsutil::WriteOpts::PRIVATE,
+    )
+    .map_err(|e| format!("cannot write {}: {e}", file.display()))
+}
 
 fn session_key(token: &str) -> [u8; 32] {
     password::fingerprint(token) // leak-gate: allow password module call, no secret
@@ -60,9 +108,18 @@ use ledger::hex::hex;
 
 impl Gate {
     pub(crate) fn new(settings_file: Option<PathBuf>) -> Gate {
+        let sessions_file = password::sessions_file_for(settings_file.as_deref()); // leak-gate: allow password module call, no secret
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs() as i64);
+        let kept = sessions_file
+            .as_deref()
+            .map(|f| read_sessions(f, now))
+            .unwrap_or_default();
         Gate {
             settings_file,
-            sessions: Mutex::new(HashMap::new()),
+            sessions: Mutex::new(kept),
+            sessions_file,
             wrong: Mutex::new(HashMap::new()),
             setup: Mutex::new(None),
             checking: Mutex::new(()),
@@ -131,7 +188,18 @@ impl Gate {
                 under: password::fingerprint(hash), // leak-gate: allow password module call, no secret
             },
         );
+        self.keep(&sessions);
         Ok(token)
+    }
+
+    /// Write the sessions down, so that the next start knows them. A failure is said in the log and changes nothing
+    /// else: the session holds until the program stops, as it did before sessions were kept.
+    fn keep(&self, sessions: &HashMap<[u8; 32], Session>) {
+        if let Some(file) = &self.sessions_file {
+            if let Err(e) = write_sessions(file, sessions) {
+                eprintln!("workroom: page sign-ins are not kept across a restart: {e}");
+            }
+        }
     }
 
     /// Choose the first password with the setup code. The right code, unused, and an acceptable password: `record` <!-- leak-gate: allow names the password step, no secret -->
@@ -240,7 +308,10 @@ impl Gate {
 
     pub(super) fn sign_out(&self, req: &Request) {
         if let Some(token) = cookie_of(req) {
-            lock(&self.sessions).remove(&session_key(token));
+            let mut sessions = lock(&self.sessions);
+            if sessions.remove(&session_key(token)).is_some() {
+                self.keep(&sessions);
+            }
         }
     }
 }
