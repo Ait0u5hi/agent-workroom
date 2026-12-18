@@ -132,7 +132,13 @@ read-only bind (`agent.extra_ro`) may hold or lie in any account's login folder 
 agent runs as. A read-only bind may not hold or lie in any kind's default sign-in either (a Copilot agent is shown
 nothing of `~/.claude`), nor in the home folder's places that hold keys (`~/.ssh`, `~/.config` and the like) or
 Workroom's data folder, except a folder of downloaded packages in one (`~/.cargo/registry`, `~/.cargo/git`,
-`~/.gradle/caches`, `~/.m2/repository`) by its real place; each bind is looked at again before every turn, so a link pointed elsewhere later is refused. An account whose sign-in file is not there runs
+`~/.gradle/caches`, `~/.m2/repository`) by its real place; each bind is looked at again before every turn, so a link pointed elsewhere later is refused.
+Such a folder is shown where tools look in the sandbox's home folder, `/tmp/home` (`~/.cargo/registry=/tmp/home/.cargo/registry`):
+Claude Code's home folder there. Another agent's home folder is its own folder of the session, where no bind may go
+because the agent writes it, so a tool that finds its folder by `HOME` is told the place with its own variable instead:
+`CARGO_HOME=/tmp/home/.cargo` when a bind is in `/tmp/home/.cargo`, `RUSTUP_HOME=/tmp/home/.rustup` when one is in
+`/tmp/home/.rustup`, and neither otherwise. Java's tools (Gradle, Maven) go by the sandbox's user entry, whose home is
+`/tmp/home`, and need none. An account whose sign-in file is not there runs
 with no sign-in, and the program says so; it is never given the default login in its stead. Workroom moves a task
 from one account to another in one case only, the one you set up: an account of `agent.fallback` that reached its
 usage limit (below). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in

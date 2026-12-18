@@ -35,7 +35,7 @@ def acp_flow(base, others):
 
     def one():
         """a task, a follow-up, a review step of a workflow"""
-        prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nexists /run/workroom-login/credentials.json\nargv\nenv HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private"
+        prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nexists /run/workroom-login/credentials.json\nargv\nenv HOME\nenv CARGO_HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private"
         t = h.new_task(project["id"], prompt, title="ACP", start=True)
         v = h.wait(t, lambda v: v["permissions"])
         p = v["permissions"][0]
@@ -56,7 +56,8 @@ def acp_flow(base, others):
               and any("The agent's plan:" in n for n in notes), "its thoughts and plan are shown")
         sid = v["sessions"][0]["id"]
         login = home / "login" / f"s{sid}"
-        check(f"HOME={login}" in said, "its home folder is the session's own folder, kept for the next turn", str(said))
+        check(f"HOME={login}" in said and "CARGO_HOME=(unset)" in said,
+              "its home folder is the session's own folder, kept for the next turn, and with no bind in the sandbox's no tool is sent there", str(said))
         # The stand-in opens a conversation only when it can read its sign-in, so the turn itself shows that the file
         # was there at the start. By the prompt it is gone: the agent's own reads and its commands find nothing.
         check(any(x.startswith("no sign-in at") and x.endswith("No such file or directory") for x in said)
@@ -288,6 +289,20 @@ def acp_flow(base, others):
         check("(its AGENTS.md), which you follow:" in told and "acp-agents-rule" in told,
               "a project's AGENTS.md is passed to an ACP agent ahead of its first prompt, named as such", told[-300:])
 
+    def caches():
+        """a read-only bind of a tool's packages in the sandbox's home folder reaches an ACP agent's commands (#260)"""
+        registry = base / "acp-cargo-registry"; registry.mkdir()
+        (registry / "marker").write_text("a crate\n")
+        home6, repo6 = base / "h-acp6", new_repo(base / "repo-acp6")
+        w = Workroom(home6, {**env, "WORKROOM_AGENT_LOGIN_FILE": "none", "WORKROOM_AGENT_ARGS": "acp",
+                             "WORKROOM_AGENT_EXTRA_RO": f"{registry}=/tmp/home/.cargo/registry"}).start(); others.append(w)
+        pid = w.ok("POST", "/api/projects", {"path": str(repo6)})["id"]
+        t = w.new_task(pid, "env CARGO_HOME\nenv RUSTUP_HOME\nexists /tmp/home/.cargo/registry/marker", title="Caches", start=True)
+        said = "\n".join(says(w.wait(t, idle))).splitlines()
+        check("CARGO_HOME=/tmp/home/.cargo" in said and "RUSTUP_HOME=(unset)" in said and "exists: /tmp/home/.cargo/registry/marker yes" in said,
+              "an ACP agent, whose home folder is its own, is told where a bind of cargo's packages is (CARGO_HOME), and nothing for a tool with none", str(said))
+        w.kill(signal.SIGTERM)
+
     def asked():
         """an ACP agent that opens a conversation without a sign-in: its models, thinking levels and commands are in the
         menus before any turn"""
@@ -299,6 +314,6 @@ def acp_flow(base, others):
               "an ACP agent that needs no sign-in to open a conversation is asked what it offers when Workroom starts", str(r)[:400])
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, four, notes, two, quota, script, three, asked):
+    for fn in (probed, one, four, notes, caches, two, quota, script, three, asked):
         part(fn)
     h.kill(signal.SIGTERM)

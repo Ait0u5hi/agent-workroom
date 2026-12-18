@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A read-only bind of cargo's packages at `/tmp/home/.cargo/...` (`agent.extra_ro`) now reaches Antigravity's,
+  Copilot's and any other ACP agent's commands: their `HOME` is their own folder, so Workroom sets
+  `CARGO_HOME=/tmp/home/.cargo` (and `RUSTUP_HOME` for a bind in `/tmp/home/.rustup`) when such a bind is there (#260).
 - A project's `AGENTS.md` is passed to the agent as its `CLAUDE.md` is: alone, or after `CLAUDE.md` when it has both,
   each named, within the same size limit, and as it was at the base commit for a turn that only reads (#261). Adding a
   project says whether each is committed.
