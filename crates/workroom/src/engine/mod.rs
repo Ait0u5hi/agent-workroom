@@ -41,6 +41,7 @@ mod acp;
 mod actions;
 mod adding;
 mod agents_page;
+mod asking;
 mod backups;
 mod base_remote;
 mod budgets;
@@ -481,6 +482,11 @@ enum Pending {
     Claude { request_id: String, input: Value },
     /// An ACP agent's: the JSON-RPC id of its request and the options it offered.
     Acp { id: Value, options: Vec<Value> },
+    /// A question asked with Workroom's own tool `ask_user` (`messages.rs`): the call that waits for the answer, which
+    /// is handed `{"answers": ...}` or `{"declined": TEXT}`.
+    Workroom {
+        to: std::sync::mpsc::SyncSender<Value>,
+    },
 }
 
 /// A session's fence and what runs in it now. It lives as long as this Workroom process: after a restart the next

@@ -114,7 +114,7 @@ impl Engine {
     pub(super) fn gate_permission(
         &self,
         live: &Arc<Live>,
-        ctx: &TurnCtx,
+        ctx: &GateTurn,
         asked: Asked,
         answer: &dyn Fn(bool, &str),
     ) {
@@ -146,11 +146,11 @@ impl Engine {
                 Ok(ctx.rules.clone())
             } else {
                 self.task_agent(task_id)
-                    .map(|agent| agent.rules.stricter(&ctx.rules))
+                    .map(|agent| agent.rules.stricter(ctx.rules))
                     .map_err(|e| e.text)
             },
             grants: &grants,
-            mode: &ctx.mode,
+            mode: ctx.mode,
             plan_approved: live.plan_approved.load(Ordering::SeqCst),
             read_only: ctx.read_only,
         };
@@ -158,35 +158,77 @@ impl Engine {
             Gate::Allow(why) => auto(true, &why),
             Gate::Deny(why) => auto(false, &why),
             Gate::Ask => {
-                let shown = clip_value(&asked.input, asked.shown_max);
-                let stored = shown.to_string();
-                let Ok(perm_id) = self.db(|c| {
-                    db::insert(
-                        c,
-                        "INSERT INTO permissions (session_id, task_id, turn_id, request_id, tool, input, state, asked_ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7)",
-                        params![sid, task_id, ctx.turn_id, asked.request_id, tool, stored, now()],
-                    )
-                }) else {
-                    return auto(false, "Workroom could not store the request, so it was refused.");
-                };
-                if let Some(h) = lock(&live.turn).as_mut() {
-                    h.pending.insert(perm_id, asked.pending);
+                if self.ask_person(live, ctx, &asked).is_none() {
+                    auto(
+                        false,
+                        "Workroom could not store the request, so it was refused.",
+                    );
                 }
-                self.emit(
-                    task_id,
-                    sid,
-                    "ask",
-                    json!({"permission_id": perm_id, "tool": tool, "input": shown, "description": asked.description,
-                        "question": asked.question, "call": asked.call}),
-                );
-                self.note(
-                    task_id,
-                    &self.agent_actor(task_id),
-                    "permission.ask",
-                    json!({"session": sid, "permission": perm_id, "tool": tool, "what": asked.what}),
-                );
-                self.notice_ask(task_id, perm_id, &tool, &asked.what);
             }
+        }
+    }
+
+    /// A request for the person: stored in `permissions`, kept as pending for its answer, shown with an `ask` event,
+    /// written as `permission.ask` (by the agent), and noticed. Its id, or none when it could not be stored.
+    pub(super) fn ask_person(
+        &self,
+        live: &Arc<Live>,
+        ctx: &GateTurn,
+        asked: &Asked,
+    ) -> Option<i64> {
+        let (task_id, sid, tool) = (ctx.task_id, ctx.sid, asked.tool.clone());
+        let shown = clip_value(&asked.input, asked.shown_max);
+        let stored = shown.to_string();
+        let perm_id = self
+            .db(|c| {
+                db::insert(
+                    c,
+                    "INSERT INTO permissions (session_id, task_id, turn_id, request_id, tool, input, state, asked_ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7)",
+                    params![sid, task_id, ctx.turn_id, asked.request_id, tool, stored, now()],
+                )
+            })
+            .ok()?;
+        if let Some(h) = lock(&live.turn).as_mut() {
+            h.pending.insert(perm_id, asked.pending.clone());
+        }
+        self.emit(
+            task_id,
+            sid,
+            "ask",
+            json!({"permission_id": perm_id, "tool": tool, "input": shown, "description": asked.description,
+                "question": asked.question, "call": asked.call}),
+        );
+        self.note(
+            task_id,
+            &self.agent_actor(task_id),
+            "permission.ask",
+            json!({"session": sid, "permission": perm_id, "tool": tool, "what": asked.what}),
+        );
+        self.notice_ask(task_id, perm_id, &tool, &asked.what);
+        Some(perm_id)
+    }
+}
+
+/// The turn a request is decided in: its session, task and turn, the rules it started with, its mode, and whether it
+/// may only read the work.
+pub(super) struct GateTurn<'a> {
+    pub sid: i64,
+    pub task_id: i64,
+    pub turn_id: i64,
+    pub rules: &'a agent::rules::Rules,
+    pub mode: &'a str,
+    pub read_only: bool,
+}
+
+impl TurnCtx {
+    pub(super) fn gate(&self) -> GateTurn<'_> {
+        GateTurn {
+            sid: self.sid,
+            task_id: self.task_id,
+            turn_id: self.turn_id,
+            rules: &self.rules,
+            mode: &self.mode,
+            read_only: self.read_only,
         }
     }
 }

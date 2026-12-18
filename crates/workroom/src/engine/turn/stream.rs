@@ -225,7 +225,7 @@ impl Engine {
         // Decided as an ACP agent's request is, by the one gate (`gate.rs`).
         let asked = gate::asked_of_claude(&request_id, req);
         let input = asked.input.clone();
-        self.gate_permission(live, ctx, asked, &|allowed, why| {
+        self.gate_permission(live, &ctx.gate(), asked, &|allowed, why| {
             let response = if allowed {
                 allow_response(&request_id, input.clone())
             } else {

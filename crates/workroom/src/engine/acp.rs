@@ -252,8 +252,9 @@ impl Engine {
                 let takes_http = r["agentCapabilities"]["mcpCapabilities"]["http"]
                     .as_bool()
                     .unwrap_or(false);
-                // Workroom's own message tools are a remote server too: an agent that takes none is not given them.
-                let messages = self.messaging_for(task_id);
+                // Workroom's own server (its message tools, `ask_user`) is a remote server too: an agent that takes
+                // none is not given it.
+                let messages = self.workroom_server_for(task_id);
                 // As the turn's start resolved them. When that cannot be done again now (a tool taken out of the
                 // settings since), the turn ends here: a conversation is not opened with fewer tools, or none.
                 let entry = match self.task_agent(task_id) {
@@ -728,7 +729,7 @@ impl Engine {
             .unwrap_or_default();
         // Decided as Claude Code's request is, by the one gate (`gate.rs`).
         let asked = gate::asked_of_acp(&id, &v["params"]);
-        self.gate_permission(live, ctx, asked, &|allowed, _| {
+        self.gate_permission(live, &ctx.gate(), asked, &|allowed, _| {
             let _ = self.send(live, ctx, &answer(&id, &options, allowed));
         });
     }

@@ -3,9 +3,11 @@
 // conversation shows that turn as started by the message, with a link back; a chain of agents answering each other is
 // held, shows in the item's head, the side column and Needs you, opens its item on Messages from there (and only that
 // item), and is released from the item's tab and dropped from Needs you (after a Keep it), each checked in the API;
-// the setting's words in Settings; the agent's messages choice where the API has it; and a phone's width with nothing
+// an ACP agent's question asked with Workroom's ask_user, answered on the question card with one tap; the setting's
+// words in Settings; the agent's messages choice where the API has it; and a phone's width with nothing
 // pushed out sideways.
 //   node pages-messages.mjs WORKROOM [PICTURE-FOLDER]
+import path from "node:path";
 import { startWorkroom, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-messages");
@@ -145,6 +147,23 @@ try {
   await b.click("#ag-save");
   await waitFor(async () => (await get("/api/orgs/default/agents")).agents.find((a) => a.id === "careful-reviewer")?.messages === "receive", "the agent's messages to be saved");
   ok(true, "the agent's messages choice is saved through the API");
+
+  // ---------------------------------------------------------------------------------------------- an ACP agent asks
+  // An ACP agent has no question tool of its own: it asks with Workroom's ask_user, and the person answers it on the
+  // same card as Claude Code's question, with one tap, while the agent's turn waits (#214).
+  await post("/api/accounts", { id: "asker", label: "Asking agent", kind: "acp", program: path.join(import.meta.dirname, "fake_acp.py"), args: "acp --mcp-http", egress: "", offer: true });
+  await post("/api/consent", { hash: (await get("/api/consent")).hash });
+  const asker = (await post("/api/tasks", { project_id: pid, title: "Pick a base", kind: "asker", prompt: 'wr ask_user {"question": "Which base?", "options": ["main", "next"]}\nsay going on' })).id;
+  await post(`/api/tasks/${asker}/start`);
+  await b.goto(`${w.url}#task-${asker}`);
+  await b.wait(".question .q-option[data-label='next']", 30000);
+  ok(/Which base\?/.test(await b.text(".question")), "the ACP agent's question shows on the question card, with its options", await b.text(".question"));
+  await b.click(".question .q-option[data-label='next']");
+  await waitFor(async () => (await get(`/api/tasks/${asker}`)).events.some((e) => e.kind === "say" && /going on/.test(e.data?.text ?? "")), "the agent to go on after the answer");
+  const said = (await get(`/api/tasks/${asker}`)).events.filter((e) => e.kind === "say").map((e) => e.data.text).join("\n");
+  ok(/ask_user said: The person answered: next/.test(said), "one tap on an option answers the ACP agent, in the same turn", said);
+  await b.until("!document.querySelector('.question')", "the card to go once answered", 10000);
+  ok(true, "the question card goes once it is answered");
 
   // ---------------------------------------------------------------------------------------------- a phone
   await b.viewport(390, 844);

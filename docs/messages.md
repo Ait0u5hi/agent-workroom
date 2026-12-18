@@ -29,7 +29,31 @@ call by its kind, not its server, so Workroom cannot yet tell them apart.
 
 The tools are at `http://127.0.0.1:8081/.workroom/mcp` inside the sandbox, so with messages on that port is taken
 there: a program the agent runs cannot listen on it. With messages off (`off`, or an agent whose file says `off`)
-the port is free.
+the port is free for Claude Code; an agent of another program keeps the server for its question tool (below).
+
+### A question for you: `ask_user`
+
+Claude Code asks you a question with a tool of its own. An agent of another program (Antigravity CLI, Copilot CLI,
+Hermes Agent, any ACP agent) has none: it could only end its turn and wait for your next message. So Workroom gives
+it one more tool on the same server, whether messages are on or off, and in a quick chat too:
+
+| Tool | What it does |
+|---|---|
+| `ask_user` | `question`, and optionally `options` (up to 8 answers to pick from) and `multiple` (more than one may be picked). The call waits for your answer and gives it to the agent as its result: `The person answered: ...` |
+
+The question is shown on the same card as Claude Code's, in the item and in Needs you, and noticed the same way. It
+goes through the same steps as every request for you ([architecture.md](architecture.md), the one gate): a question
+that names the agent's sign-in is refused before you see it, and the rest are yours to answer, never a rule's. It is
+written as `permission.ask` and your answer as `permission.answer`, as Claude Code's are. Decline it and the agent is
+told you did not answer.
+
+The call waits while the turn runs, for at most 9 minutes (most ACP programs give up on a call after 10). When the
+program gives up sooner, the turn ends or the time runs out, the card is taken away, the conversation says why, and
+the agent is told to ask in its reply instead. An answer sent after that is refused, as one to any request that no
+longer waits. Your answer is words for the agent, like a message of yours: it allows nothing.
+
+The agent is given the server only when it says it takes servers over HTTP, as for the message tools. Claude Code is
+not given `ask_user`.
 
 An agent with no name of its own (no named agent) is called by its item and its program, such as
 `Agent on “QA pass” (Qwen 4 on this machine)`, so two agents of the same program are told apart.

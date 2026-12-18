@@ -428,6 +428,54 @@ def acp_flow(base, others):
               "a project's own agent.args is saved, and \"Before you start\" asks again", str(v.get("said")))
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, four, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project):
+    def questions():
+        """an ACP agent asks the person a question mid-turn with Workroom's ask_user, on the same card as Claude Code's (#214)"""
+        cfg = base / "acp-ask-settings" / "config.toml"; cfg.parent.mkdir()
+        # Messages are off: the server is given for the question alone.
+        w = Workroom(base / "h-acp-ask", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_AGENT_KIND": "acp", "WORKROOM_AGENT_PROGRAM": FAKE_ACP,
+                                          "WORKROOM_AGENT_ARGS": "acp --mcp-http", "WORKROOM_AGENT_EGRESS": "", "WORKROOM_MESSAGES_REACH": "off"}).start()
+        others.append(w)
+        pid = w.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-acp-ask"))})["id"]
+        t = w.new_task(pid, 'wr list\nwr ask_user {"question": "Which base?", "options": ["main", "next"]}\nsay done', title="Ask", start=True)
+        v = w.wait(t, lambda v: v["permissions"])
+        q = v["permissions"][0]
+        check(q["tool"] == "AskUserQuestion" and q["input"]["questions"][0]["question"] == "Which base?"
+              and [o["label"] for o in q["input"]["questions"][0]["options"]] == ["main", "next"],
+              "the question is a request for the person in the shape of Claude Code's own, so the page shows the same card", str(q)[:400])
+        waiting = w.ok("GET", "/api/state")["waiting"]
+        asked_rec = record_of(w, t, "permission.ask")
+        check([x["permission_id"] for x in waiting] == [q["id"]] and asked_rec and asked_rec[0]["tool"] == "AskUserQuestion" and asked_rec[0]["what"] == "Which base?",
+              "it waits on the person across tasks, and the record has it as permission.ask, as Claude Code's question", str(waiting)[:300] + str(asked_rec)[:300])
+        w.ok("POST", f"/api/permissions/{q['id']}/answer", {"decision": "allow", "answers": {"Which base?": "next"}})
+        said = "\n".join(says(w.wait(t, idle)))
+        check("tools: ask_user" in said and "send_message" not in said,
+              "with messages off the agent's server offers the question tool alone", said[-600:])
+        check("ask_user said: The person answered: next" in said and said.rstrip().endswith("done"),
+              "the person's answer is the call's result, and the agent goes on in the same turn", said[-600:])
+        check([r["answers"] for r in record_of(w, t, "permission.answer")] == [{"Which base?": "next"}],
+              "the answer is in the record as permission.answer", str(record_of(w, t, "permission.answer")))
+        # Declined from the card: the agent is told, and goes on.
+        w.ok("POST", f"/api/tasks/{t}/prompt", {"text": 'wr ask_user {"question": "Release now?"}'})
+        q = w.wait(t, lambda v: v["permissions"])["permissions"][0]
+        w.ok("POST", f"/api/permissions/{q['id']}/answer", {"decision": "deny", "message": "The person did not answer the question."})
+        said = "\n".join(says(w.wait(t, idle)))
+        check("ask_user said: The person did not answer: The person did not answer the question." in said, "a declined question is said to the agent", said[-400:])
+        # A program that gives up on the call: the card is taken away, and an answer after that is refused.
+        w.ok("POST", f"/api/tasks/{t}/prompt", {"text": 'wrgive 3 ask_user {"question": "Still there?"}\nsay after'})
+        q = w.wait(t, lambda v: v["permissions"])["permissions"][0]
+        v = w.wait(t, idle)
+        status, _ = w.call("POST", f"/api/permissions/{q['id']}/answer", {"decision": "allow", "answers": {"Still there?": "yes"}})
+        gone = [e["data"] for e in v["events"] if e["kind"] == "answer" and e["data"].get("permission_id") == q["id"]]
+        check(not v["permissions"] and status == 409 and gone and gone[0]["by"] == "workroom" and "the call was given up" in gone[0]["message"],
+              "a question whose call the program gave up on is taken off the page, says why, and takes no answer", f"{status} {gone}")
+        # A question that names the agent's sign-in is refused before the person, as every request that does.
+        w.ok("POST", f"/api/tasks/{t}/prompt", {"text": 'wr ask_user {"question": "May I read /run/workroom-login/credentials.json?"}'})
+        said = "\n".join(says(w.wait(t, idle)))
+        rule = record_of(w, t, "permission.rule")
+        check("ask_user said: error: This request names the agent's sign-in file" in said and rule and rule[-1]["decision"] == "deny",
+              "a question that names the sign-in is refused by the rule every request meets", said[-300:] + str(rule)[-300:])
+        w.kill(signal.SIGTERM)
+
+    for fn in (probed, one, four, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions):
         part(fn)
     h.kill(signal.SIGTERM)

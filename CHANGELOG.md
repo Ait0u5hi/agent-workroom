@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An ACP agent (Antigravity CLI, Copilot CLI, Hermes Agent, any other) can ask you a question mid-turn with Workroom's
+  `ask_user` tool: it shows on the same card as Claude Code's questions, and your answer goes back into the same turn
+  (#214).
 - A project can set its own `agent.program` and `agent.args`, so two projects run two different ACP programs; "Before
   you start" names them and asks again when they change, as for `agent.kind` (#220).
 - Settings shows "More agents to choose for a task" (`agent.kinds`) as one switch for each agent program and account,

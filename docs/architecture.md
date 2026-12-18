@@ -435,7 +435,9 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   program does not see a file of the host.
 
 Messages between agents (`engine/messages.rs`, [messages.md](messages.md)) are tools Workroom serves itself, as an
-MCP server named `workroom`, to the agent of every item while `messages.reach` is not `off`. What is promised:
+MCP server named `workroom`, to the agent of every item while `messages.reach` is not `off`. The same server gives an
+agent of another program than Claude Code, which has no question tool of its own, `ask_user` (`engine/asking.rs`)
+whether messages are on or off; "messages on" below means a session with that server. What is promised:
 
 - **The sender is the session, not what an agent says.** The server is reached at `http://127.0.0.1:8081/.workroom/mcp`:
   a second port of the fence's bridge (`SANDBOX_WORKROOM_URL`), on the same relay socket as `8080`, so a program
@@ -466,6 +468,12 @@ MCP server named `workroom`, to the agent of every item while `messages.reach` i
 - **An agent file narrows, never widens.** A named agent's `messages` (`send`, `receive`, `off`) takes tools or
   peers away; with `messages.reach` off no file gives them back. A call that waits for an answer holds only the
   proxy's connection for that call, at most 300 seconds, and a turn of its own is never started by the answer.
+- **A question goes through the one gate.** `ask_user` is a request for the person like Claude Code's
+  `AskUserQuestion`: one that names the sign-in is refused by the rule every request meets, and the rest are stored,
+  shown on the same card and written as `permission.ask` by the same code (`Engine::ask_person`), answered by the
+  person only and written as `permission.answer`. The call waits for the answer while the turn runs, the program
+  holds the connection and at most 540 seconds; then the request is cancelled and an answer after it is refused.
+  The answer is words for the agent: it allows nothing. A test in `crates/workroom/tests/flow_acp_flow.py` holds it.
 - **The tools are not asked about.** Their calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
   recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only
   begins like Workroom's is asked about as before.

@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-acp-questions",
+    "date": "2026-12-18",
+    "title": "ACP agents ask you questions",
+    "body": "Antigravity, Copilot, Hermes and other ACP agents can now ask you a question while they work. It shows on the same card as Claude Code's questions, and your answer goes back to the agent in the same turn.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-agent-kinds-switches",
     "date": "2026-12-18",
     "title": "Choose the agents a task may run with switches",
