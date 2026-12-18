@@ -245,8 +245,8 @@ function BudgetRow({ b, scope, onEdit, onAllow, onRemove }: { b: Budget; scope: 
   const stopped = b.state === "stopped" || b.state === "allowed" || (b.items ?? []).some((i) => i.state === "stopped" || i.state === "allowed");
   const ends = b.period === "total" ? "No period: all of the meter" : b.period_end_shown ? `Starts again ${b.period_end_shown}` : (b.items?.[0]?.period_end_shown ? `Starts again ${b.items[0].period_end_shown}` : "");
   return (
-    <li data-budget={b.id} className="relative grid gap-3 px-5 py-4 md:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_auto] md:items-center md:gap-6">
-      <div className="min-w-0 pr-10 md:pr-0">
+    <li data-budget={b.id} className="relative grid grid-cols-1 gap-3 px-5 py-4 @min-[46rem]/main:grid-cols-[minmax(0,15rem)_minmax(0,1fr)_auto] @min-[46rem]/main:items-center @min-[46rem]/main:gap-6">
+      <div className="min-w-0 pr-10 @min-[46rem]/main:pr-0">
         <div className="truncate font-semibold" title={scope}>{scope}</div>
         <div className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
           <span className="font-mono">{b.id}</span><span aria-hidden>·</span>
@@ -279,7 +279,7 @@ function BudgetRow({ b, scope, onEdit, onAllow, onRemove }: { b: Budget; scope: 
       </div>
       <div className="flex items-center gap-2">
         {stopped && <Button variant="outline" className="wb-press h-10 rounded-full" onClick={onAllow} id={`budget-allow-${b.id}`}><Unlock className="size-4" /> Allow more turns</Button>}
-        <div className="absolute right-3 top-3 md:static">
+        <div className="absolute right-3 top-3 @min-[46rem]/main:static">
           <RowMenu label={`More for the budget ${b.id}`} actions={[
             { label: "Edit", icon: Pencil, run: onEdit, id: `budget-edit-${b.id}` },
             // A budget of each item lets turns past it for one item: with no item counted yet, there is none to choose.
