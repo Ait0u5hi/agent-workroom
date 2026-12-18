@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Make it a task (from a quick chat) no longer makes a task that only retells the chat: with nothing written after
+  "What to do now, in this project:", Create task says what is missing and puts the cursor there.
 - A picture pasted into the reply box (Ctrl+V of a screenshot) is attached to the message, as the + menu says it can be.
 - Attaching from the reply box's + menu works: a file picked in the file chooser was dropped, both because every
   file was refused before Workroom saw it (its list of accepted files matched none) and because the chooser's field

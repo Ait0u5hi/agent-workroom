@@ -862,6 +862,19 @@ try {
   ok(/Make a task from this chat/.test(await b.text("#task-dialog-title")) && /Here is the answer/.test(await b.evaluate("document.querySelector('#task-prompt').value"))
     && !(await menuOf("#task-project")).some(([label]) => /quick chat/.test(label)) && !(await b.evaluate("document.querySelector('#task-dialog').hidden")),
     "Make it a task opens New task on the person's projects, with what was said in the chat", await b.evaluate("document.querySelector('#task-prompt').value"));
+  // The prompt ends by asking what to do now: made with nothing after that, the task would start with nothing to do.
+  // Create refuses it on the page, says what is missing and puts the cursor where the words go; nothing is made.
+  const carried = await b.evaluate("document.querySelector('#task-prompt').value");
+  const taskCount = () => b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => s.tasks.length)");
+  const tasksBefore = await taskCount();
+  await b.click("#task-create");
+  await b.until("!!document.querySelector('#task-prompt-missing')", "the refusal of a carried chat with nothing to do", 5000).catch(() => {});
+  ok(/What to do now, in this project:\n$/.test(carried) && /Say what to do now/.test(await b.text("#task-prompt-missing")) && !(await b.evaluate("document.querySelector('#task-dialog').hidden"))
+    && await b.evaluate("document.activeElement?.id === 'task-prompt' && document.activeElement.selectionStart === document.activeElement.value.length") && await taskCount() === tasksBefore,
+    "a chat carried into a task with nothing written after \"What to do now\" is refused on the page: it says so, the cursor is put at the end of the prompt, and no task is made",
+    `${await b.text("#task-dialog")} | tasks ${tasksBefore} -> ${await taskCount()}`);
+  await b.type("#task-prompt", `${carried}say carried on`);
+  ok(await b.evaluate("!document.querySelector('#task-prompt-missing')"), "the refusal goes once the person writes", await b.text("#task-dialog"));
   await b.click("#task-create");
   await b.until(`document.querySelector('#t-key')?.dataset.id !== '${chatId}' && document.querySelector('#t-key')?.textContent !== 'Quick chat' && !document.querySelector('#task').hidden`, "the carried task to open");
   ok(await b.evaluate(`fetch('/api/tasks/${chatId}').then((r) => r.json()).then((v) => v.events.some((e) => e.kind === 'note' && /Carried into/.test(e.data.text)))`), "the chat says which task it was carried into");
