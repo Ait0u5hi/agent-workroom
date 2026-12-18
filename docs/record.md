@@ -94,6 +94,7 @@ prints it as it is. Another document that names an action names one of these.
 | `turn.end` | turn ended | Workroom |
 | `session.sandbox` | sandbox up | Workroom |
 | `session.stop` | stopped | Workroom |
+| `session.git_view` | could not lay out the repository's read-only view: {why} | Workroom |
 | `session.settings_removed` | removed a settings file the agent wrote: {file} | Workroom |
 | `session.network_opened` | opened {places} for the agent's remote tools | Workroom |
 | `wall.unsure` | the wall may be weaker: the account's own settings outrank it | Workroom |

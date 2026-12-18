@@ -208,6 +208,10 @@ pub const ACTIONS: &[Action] = &[
     a("session.sandbox", "sandbox up"),
     a("session.stop", "stopped"),
     a(
+        "session.git_view",
+        "could not lay out the repository's read-only view: {why}",
+    ),
+    a(
         "session.settings_removed",
         "removed a settings file the agent wrote: {file}",
     ),

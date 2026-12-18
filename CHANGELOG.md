@@ -11,6 +11,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   there is one), so a command that restarts Workroom is not cut off, and the Workroom running when it ends says how it
   ended in the task's conversation. Ended after an hour. Empty for every project until set. The record has
   `project.after_finish`, `task.after_finish_start` and `task.after_finish`.
+- Git works inside the sandbox, read-only: an agent's commands (and a project's check) can run `git status`, `git
+  diff`, `git log`, `git ls-files` and `git blame` on the task's work, with the repository's branches, history and
+  tags. They read a view Workroom lays out at the task's commit before each turn; nothing in it can be written, the
+  repository's own settings (its remotes) are not in it, and Workroom still commits the work. A quick chat gets none.
+  "Before you start" says so (version 8, so it asks once more). The record has `session.git_view` when a view could
+  not be made.
 - A task that started on an old copy is brought up to date where it is, without stopping it or starting a new task:
   Update from main is offered while a turn runs too, waits for the turn to end and is made then, before a message
   written meanwhile goes (also after a restart of Workroom). Update main on the "behind" note does the same for a task

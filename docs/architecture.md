@@ -28,6 +28,19 @@ copy of your files. What it wrote comes back through one checked path, and you r
 2. The worktree's files are copied into an empty work copy, without git metadata. Where the file system can
    (Btrfs, XFS), a file's blocks are cloned copy-on-write instead of read and written: still a file of its own, which
    an edit on either side does not reach; elsewhere the bytes are copied.
+   Git in the sandbox reads a view of the repository instead (`worktree::view`, `engine/git_view.rs`): a git folder
+   of Workroom's own, outside every folder the sandbox can write, with no objects of its own (it reads the
+   repository's object folder), the repository's branches, remote-tracking branches and tags, the task's branch at
+   the commit the work copy holds, an index of that commit, and settings written by Workroom alone (the work tree is
+   the work copy; no hook, monitor or other program; none of the repository's own settings, so not its remotes or a
+   sign-in written in one). The sandbox is shown the view and the object folder read-only at their own paths, and
+   `GIT_DIR` names the view, so `git status`, `diff`, `log`, `ls-files` and `blame` work there and a `git add`,
+   `commit` or `config` fails with "Read-only file system". The view is brought to the task's commit before each
+   turn, in place. A check gets the same view of the commit it checks, named by a `.git` file at the top of its work
+   copy (written before anything runs there, and never taken back), so a test that makes a repository of its own is
+   not sent to it. A quick chat gets none: its repository holds every other chat. The view shows the repository's
+   whole history, as `git log` in the project folder would; "Before you start" says so. A test in
+   `crates/workroom/tests/flow_git_view.py` holds it.
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder. It is
    Claude Code, driven through its own command-line stream, or another program that speaks the Agent Client Protocol
    itself, such as Antigravity CLI, Copilot CLI or Hermes Agent ([agents.md](agents.md)). Claude Code's wall

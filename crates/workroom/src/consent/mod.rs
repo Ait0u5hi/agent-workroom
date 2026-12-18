@@ -26,7 +26,7 @@ mod text;
 pub use text::*;
 
 /// Goes up when the text changes in what it says, not for a typo.
-pub const VERSION: u64 = 7;
+pub const VERSION: u64 = 8;
 const SUBJECT: &str = "consent";
 
 /// What the text says about this machine. Each is named, so a change can be shown by name.

@@ -6,6 +6,7 @@ mod commit;
 mod merge;
 mod remote;
 mod tracking;
+mod view;
 mod worktrees;
 
 use std::path::PathBuf;
