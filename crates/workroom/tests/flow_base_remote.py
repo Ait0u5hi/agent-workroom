@@ -112,16 +112,48 @@ def base_remote(base, others):
         again = h.ok("POST", f"/api/projects/{pid_behind}/update-base", {})
         check(again.get("moved") is False and "already has everything" in again.get("said", ""), "a second press finds nothing to do", json.dumps(again))
 
-        # Never where something would be lost: a main with a commit of its own is not moved, and says why.
+        # A main with commits of its own (a task finished into it, not on origin yet) that is behind origin too: a
+        # fast-forward cannot bring it up to date, so Update main merges origin's main into it, keeping its own
+        # commits, and a task started after that starts from the newest. Nothing of the person's is lost.
         own = clone("br-own")
         push(1)
         (own / "own.txt").write_text("mine\n"); git(own, "add", "-A"); git(own, "commit", "-q", "-m", "own")
         own_main = git(own, "rev-parse", "main").strip()
         pid_own = h.ok("POST", "/api/projects", {"path": str(own)})["id"]
-        status, refused = h.call("POST", f"/api/projects/{pid_own}/update-base", {})
+        merged = h.ok("POST", f"/api/projects/{pid_own}/update-base", {})
+        origin_tip = git(origin, "rev-parse", "main").strip()
+        own_now = git(own, "rev-parse", "main").strip()
+        parents = git(own, "rev-list", "--parents", "-n", "1", "main").split()[1:]
+        check(merged.get("moved") is True and merged.get("merged") is True
+              and "Merged origin's main into the project's main, which keeps its 1 commit of its own: 1 change came in" in merged.get("said", "")
+              and parents == [own_main, origin_tip] and (own / "own.txt").read_text() == "mine\n"
+              and git(own, "rev-list", "--count", "main..refs/remotes/origin/main").strip() == "0"
+              and git(own, "status", "--porcelain").strip() == "",
+              "a main with a commit of its own that is behind origin gets origin's main merged in, and keeps its own commit",
+              f"{json.dumps(merged)} {parents} {own_main} {origin_tip}")
+        rec = h.entries("project.base_merge")
+        check(len(rec) == 1 and rec[0]["actor"] == "person" and rec[0]["detail"].get("own") == 1 and rec[0]["detail"].get("commits") == 1
+              and rec[0]["detail"].get("from") == own_main and rec[0]["detail"].get("to") == own_now,
+              "the record says the person merged origin's main into the base, and how many commits of its own it kept", json.dumps(rec)[:600])
+        t_own = h.new_task(pid_own, "say hello", title="After the merge", start=True)
+        h.wait(t_own, idle, secs=60)
+        check(h.task(t_own)["task"]["base_sha"] == own_now and behind_notes(t_own) == [],
+              "a task started after it starts from the merged main, and is told of nothing behind", json.dumps(notes(t_own))[:600])
+
+        # Never where something would be lost: where origin's main conflicts with the base's own commit, nothing is
+        # merged, the folder is as it was, and the refusal names the file.
+        clash = clone("br-clash")
+        (clash / "seed-clash.txt").write_text("the base's own\n"); git(clash, "add", "-A"); git(clash, "commit", "-q", "-m", "own clash")
+        (seed / "seed-clash.txt").write_text("origin's\n"); git(seed, "add", "-A"); git(seed, "commit", "-q", "-m", "origin clash")
+        git(seed, "push", "-q", str(origin), "main")
+        clash_main = git(clash, "rev-parse", "main").strip()
+        pid_clash = h.ok("POST", "/api/projects", {"path": str(clash)})["id"]
+        status, refused = h.call("POST", f"/api/projects/{pid_clash}/update-base", {})
         check(status == 409 and "has 1 commit of its own that origin/main does not have" in refused.get("error", "")
-              and git(own, "rev-parse", "main").strip() == own_main,
-              "a base with commits of its own is not moved, and the refusal says why", f"{status} {refused}")
+              and "origin/main conflicts with main in: seed-clash.txt" in refused.get("error", "")
+              and git(clash, "rev-parse", "main").strip() == clash_main and git(clash, "status", "--porcelain").strip() == ""
+              and len(h.entries("project.base_merge")) == 1,
+              "a merge of origin's main that conflicts is taken back, and the refusal names the file", f"{status} {refused}")
 
         # A task that started on the old copy is brought up to date where it is, also while its turn runs: Update waits
         # for the turn to end and is made then, before a message the person wrote meanwhile goes, so that message goes
@@ -215,6 +247,29 @@ def base_remote(base, others):
               and (dirty / changed).read_text() == "a change of the person's, not committed\n",
               "a base that cannot move without overwriting a change of the person's stays, and the task says why, with the button",
               json.dumps(notes(t_dirty))[:800])
+
+        # The case met on a real project: work was finished into main and is not on origin yet, and origin moved on.
+        # By itself Workroom only fast-forwards, so the task starts from the base as it is and says the button merges;
+        # the button then merges origin's main in (keeping the finished work) and updates the task from it.
+        ahead = clone("br-ahead")
+        push(2)
+        (ahead / "finished.txt").write_text("finished here\n"); git(ahead, "add", "-A"); git(ahead, "commit", "-q", "-m", "finished here")
+        ahead_main = git(ahead, "rev-parse", "main").strip()
+        pid_ahead = h.ok("POST", "/api/projects", {"path": str(ahead)})["id"]
+        t_ahead = h.new_task(pid_ahead, "say hello", title="Main has work of its own", start=True)
+        h.wait(t_ahead, idle, secs=60)
+        why = [n for n in notes(t_ahead) if n.get("base_behind")]
+        check(len(why) == 1 and "main has 1 commit of its own that origin/main does not have" in why[0].get("text", "")
+              and "Update main merges origin/main into it and keeps its own commits." in why[0]["text"]
+              and "yourself" not in why[0]["text"] and git(ahead, "rev-parse", "main").strip() == ahead_main,
+              "with update, a base with commits of its own is not merged by itself, and the note says the button merges", json.dumps(notes(t_ahead))[:800])
+        upd = h.ok("POST", f"/api/projects/{pid_ahead}/update-base", {"task": t_ahead})
+        ahead_now = git(ahead, "rev-parse", "main").strip()
+        check(upd.get("merged") is True and "The task was updated from main too" in upd.get("said", "")
+              and h.task(t_ahead)["task"]["base_sha"] == ahead_now
+              and git(ahead, "rev-list", "--count", "main..refs/remotes/origin/main").strip() == "0"
+              and git(ahead, "merge-base", "--is-ancestor", ahead_main, "main") == "",
+              "the button merges origin's main into it and the task is updated from the merged main", json.dumps(upd))
 
         # The setting turns the look off.
         off = clone("br-off")

@@ -159,8 +159,8 @@ fn some_paths(paths: &[String]) -> String {
 /// Why a merge of `commit` into what `repo` has checked out would walk over work of the person's that is in no
 /// commit: the files the merge would write that are changed there (or new there, not ignored), in words that say
 /// what to do. None when nothing is in the way.
-fn in_the_way(repo: &Path, commit: &str) -> Result<Option<String>, String> {
-    // What the task's branch changed since it left the base: what the merge writes.
+fn in_the_way(repo: &Path, commit: &str, again: &str) -> Result<Option<String>, String> {
+    // What the incoming side changed since it left the base: what the merge writes.
     let writes = changed_since(repo, &format!("HEAD...{commit}"))?;
     if writes.is_empty() {
         return Ok(None);
@@ -190,7 +190,7 @@ fn in_the_way(repo: &Path, commit: &str) -> Result<Option<String>, String> {
             some_paths(&new)
         ));
     }
-    words.push("Then finish again. Nothing was changed".to_string());
+    words.push(format!("Then {again}. Nothing was changed"));
     Ok(Some(words.join(". ")))
 }
 
@@ -198,25 +198,45 @@ fn in_the_way(repo: &Path, commit: &str) -> Result<Option<String>, String> {
 /// be the one checked out there. `commit` is the full hash of what the person read: work that
 /// reached the task's branch after it does not come along. A merge that does not go through is taken back.
 pub fn merge(repo: &Path, base: &str, commit: &str, message: &str) -> Result<String, String> {
+    merge_in(
+        repo,
+        base,
+        commit,
+        message,
+        "the task's branch",
+        "finish again",
+    )
+}
+
+/// [`merge`], with the words for what comes in (`theirs`, "the task's branch") and for what to do once the way is
+/// clear (`again`, "finish again").
+pub(crate) fn merge_in(
+    repo: &Path,
+    base: &str,
+    commit: &str,
+    message: &str,
+    theirs: &str,
+    again: &str,
+) -> Result<String, String> {
     if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(format!("{commit:?} is not the full hash of a commit"));
     }
     let current = one_line(repo, &["symbolic-ref", "--short", "-q", "HEAD"]).unwrap_or_default();
     if current != base {
         return Err(format!(
-            "the project folder has {} checked out, not the base branch {base}; check out {base} there and merge again",
+            "the project folder has {} checked out, not the base branch {base}; check out {base} there and {again}",
             if current.is_empty() { "no branch" } else { &current }
         ));
     }
     // The project folder is the person's. Whatever they have under way there is not this program's to end.
     if let Some(what) = in_progress(repo) {
         return Err(format!(
-            "the project folder has {what} of its own in progress; finish or abort it there, then merge again. Nothing was changed"
+            "the project folder has {what} of its own in progress; finish or abort it there, then {again}. Nothing was changed"
         ));
     }
     // So are the edits there that are in no commit. Git would refuse the merge over them in words of its own; the
     // person is told which files, and how to go on, before anything is tried.
-    if let Some(why) = in_the_way(repo, commit)? {
+    if let Some(why) = in_the_way(repo, commit, again)? {
         return Err(why);
     }
     let (name, email) = person_identity(repo);
@@ -249,7 +269,7 @@ pub fn merge(repo: &Path, base: &str, commit: &str, message: &str) -> Result<Str
                 ))
             } else {
                 Err(format!(
-                    "the task's branch conflicts with {base} in: {}. The merge was taken back; nothing changed in the project folder",
+                    "{theirs} conflicts with {base} in: {}. The merge was taken back; nothing changed in the project folder",
                     files.join(", ")
                 ))
             }
