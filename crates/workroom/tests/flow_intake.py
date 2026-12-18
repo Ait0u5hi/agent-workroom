@@ -177,6 +177,13 @@ def intake(base, others):
         con.close()
         check(kept is not None and kept[0] - time.time() > 2 * 24 * 3600,
               "a taken webhook-id is remembered for days, past the sender's last try again, not only for the 5 minutes a time is taken", str(kept))
+        # A new key starts the sender over: the ids taken under the old one are forgotten, so a sender that counts its
+        # ids from the start again with the new key is not told its first new request was taken already.
+        before = len(tasks())
+        secret = h.ok("POST", "/api/hooks/inbox/secret")["secret"]
+        fresh = post("/hooks/inbox", body, signed(secret, body, "msg_1"))
+        check(fresh[0] == 200 and not fresh[1].get("duplicate") and fresh[1].get("task") not in (None, t1) and len(tasks()) == before + 1,
+              "after a new key, a webhook-id taken under the old one makes an item again", str(fresh))
 
         # From elsewhere: the hook needs no page password, and everything else does.
         away = "workroom.example.test"
