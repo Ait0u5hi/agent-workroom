@@ -8,7 +8,7 @@ Deleting something later does not take it back. So the checks run by themselves,
 | Step | What runs | What it refuses |
 |---|---|---|
 | `git commit` | `.githooks/pre-commit`, `.githooks/commit-msg` | Private text in the staged files or the message |
-| `git push` | `.githooks/pre-push` | The same in every pushed commit and the whole tree; for maintainers also credentials and wrong commit identities |
+| `git push` | `.githooks/pre-push` | The same in every commit the remote does not have yet and the whole tree; for maintainers also credentials and wrong commit identities; a push that rewrites a branch (see below) |
 | Arriving at GitHub | Push protection | Credentials in a known format |
 | `make pr` | The same text check | Private text in the pull request's title or body |
 | Pull request | CI: `checks` and `secrets` | All of the above again, and a credential anywhere in history |
@@ -21,6 +21,15 @@ If your hooks run from one global folder (`git config --global core.hooksPath`) 
 `pre-push` read the setting `pushcheck.ownHooks`, `make setup` keeps that folder, because a local `core.hooksPath`
 would switch it off. It sets `pushcheck.ownHooks` instead, which asks the global hooks to run this clone's
 `.githooks` after their own. Any other global folder gets the local `.githooks`, as before.
+
+The push hook lets any branch move forward. A push that rewrites a branch (a forced push) passes only on an agent's own
+branch, `claude/` or `workroom/`, and never on the default branch.
+
+Where the global hook is the push check of [gh-workflows](https://github.com/Ait0u5hi/gh-workflows)
+(`scripts/push-check.py`), it has run the same text check on the push already, so `.githooks/pre-push` leaves that part
+out. It keeps what the shared check does not do, the rule on rewriting and a configured leak gate, and does all of it in
+a clone without the shared check. The shared check does not read a push to a private repository or to a folder on the
+same machine, so with it those pushes get no text check.
 
 ## What is checked
 
