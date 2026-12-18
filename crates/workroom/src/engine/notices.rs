@@ -107,7 +107,7 @@ impl Engine {
             task_id,
             room_id: 0,
             title: format!("{title} {asks}"),
-            body: what.to_string(),
+            body: local_paths(&self.home, what),
         });
     }
 
@@ -325,5 +325,61 @@ impl Engine {
         }
         self.emit(0, 0, "notice", json!({"marked": what}));
         self.notices_view()
+    }
+}
+
+/// A path inside a session's work copy, as the agent names it, from the work copy's top: the long folder in front
+/// of it is the sandbox's and says nothing to a reader (the page's `local` does the same).
+fn local_paths(home: &Path, text: &str) -> String {
+    let top = format!("{}/sessions/s", home.display());
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(at) = rest.find(&top) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + top.len()..];
+        let digits = after.chars().take_while(char::is_ascii_digit).count();
+        match after[digits..].strip_prefix("/work") {
+            Some(tail) if digits > 0 && tail.starts_with('/') => rest = &tail[1..],
+            // The work copy's top itself.
+            Some(tail) if digits > 0 && (tail.is_empty() || tail.starts_with([' ', '\n'])) => {
+                out.push('.');
+                rest = tail;
+            }
+            _ => {
+                out.push_str(&top);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ask_names_a_file_from_its_work_copys_top_not_the_sandboxs_folder() {
+        let home = Path::new("/opt/a/data");
+        assert_eq!(
+            local_paths(home, "/opt/a/data/sessions/s1/work/notes.py"),
+            "notes.py"
+        );
+        assert_eq!(
+            local_paths(
+                home,
+                "cat /opt/a/data/sessions/s12/work/src/a.rs > /opt/a/data/sessions/s12/work/b.txt"
+            ),
+            "cat src/a.rs > b.txt"
+        );
+        assert_eq!(local_paths(home, "ls /opt/a/data/sessions/s3/work"), "ls .");
+        // Not a work copy: left as it is.
+        for kept in [
+            "/opt/a/data/sessions/s1/home/x",
+            "/opt/a/data/sessions/sx/work/y",
+            "/opt/a/data/sessions/s1/workshop",
+        ] {
+            assert_eq!(local_paths(home, kept), kept);
+        }
     }
 }

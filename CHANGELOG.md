@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A notification of an ask names a file from the top of the task's work (`notes.py`), not by the sandbox's long
+  folder in front of it.
 - The bell no longer keeps settled things unread: an ask answered, or cancelled by a Stop or a restart, and an item
   told ready, failed or interrupted that has since been merged, discarded or set to work again count as read by
   themselves.
