@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A sandbox whose network bridge does not come up (its `socat` ended, or the port did not answer within a second) now
+  stops the command with exit 70 and says why, instead of starting it with no way out to the places it may reach.
 - Installing is one line: `scripts/install.sh` puts `workroom` and `workroom-fence` side by side in `~/.local/bin`,
   from the newest release checked against its `SHA256SUMS`, or, while there is no release, built from the source,
   saying first what is missing (Rust, a C compiler). It never runs `sudo` and edits no shell file; `--dry-run`,
