@@ -91,6 +91,26 @@ def workflow_edges(base, others):
               "a message that waited is not sent by itself into an item whose step waits for the person: it stays in the line, and goes when the person sends it",
               str(kept))
 
+        # Another agent asks the item something while its workflow runs a command on it: the wake is refused then
+        # ("its workflow is acting on it"), and the end of the run looks again, as the end of a turn does.
+        add(workflow_yaml("slowcmd", "rest",
+            step_yaml("rest", "Resting", "backlog"),
+            step_yaml("run", "Running", "active", on={"enter": ['run_command: { run: ["sleep", "3"], timeout: 30 }']}, outcomes={"ok": "after"}),
+            step_yaml("after", "After", "active"),
+            step_yaml("end", "End", "done")))
+        w = new("Asked while it runs", "slowcmd", "say ready")
+        h.ok("POST", f"/api/tasks/{w}/start")
+        h.wait(w, lambda v: idle(v) and v["turns"])
+        move(w, "run")
+        h.wait(w, lambda v: (v["workflow"]["running"] or {}).get("action") == "run_command")
+        asker = h.new_task(pa, f'wr send_message {{"to": {w}, "needs_reply": true, "text": "say answered after the run"}}', title="Asks it", start=True)
+        va = h.wait(asker, lambda v: idle(v) and v["turns"])
+        refused = " ".join(says(va))
+        v = h.wait(w, lambda v: v["task"]["step"] == "after" and idle(v) and len(v["turns"]) == 2, secs=30)
+        check("workflow is acting on it" in refused and v["turns"][1]["prompt"].startswith("Started by message"),
+              "a question another agent sends while the item's workflow runs a command wakes the item when that run ends, not never",
+              refused[-300:] + str([t["prompt"][:60] for t in v["turns"]]))
+
         # A step's agent that cannot start leaves nothing of itself on the item: its agent and conversation stay.
         (root / "prompts").mkdir(exist_ok=True)
         (root / "prompts" / "gone.md").write_text("Review it.\n")

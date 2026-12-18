@@ -227,8 +227,9 @@ impl Engine {
         }
         // Nobody chose: the task runs as `agent.default` where the person set one (a model server of their own,
         // say), never a sign-in they did not pick. A webhook's, a schedule's and another item's new items too.
+        // Where it is not offered now, the work is refused, and says why: it does not run as the project's own login.
         if kind.is_empty() {
-            kind = self.agents().default_word(dir);
+            kind = self.agents().default_for(dir).map_err(|why| no(409, why))?;
         }
         let Some(agent) = self.agent_of_kind(dir, &kind) else {
             let offered: Vec<String> = self
@@ -822,6 +823,16 @@ impl Engine {
         }
         // Sandboxes made before this hold the files as they were.
         self.drop_task_lives(task_id);
+        // A folder that is there but no working worktree (a removal left it half done: its `.git` is gone or points
+        // nowhere) is as good as none: it is moved aside and deleted, and the worktree made again in its place.
+        if wt.is_dir() && !worktree::is_worktree(&wt) {
+            self.remove_worktree(&repo, &wt).map_err(|e| {
+                no(
+                    409,
+                    format!("the task's worktree is broken and could not be moved aside: {e}"),
+                )
+            })?;
+        }
         let brought_back = !wt.is_dir();
         if brought_back {
             worktree::worktree_readd(&repo, &wt, &branch, &base).map_err(|e| {
@@ -906,10 +917,22 @@ impl Engine {
             );
         }
         let mut preface = preface;
-        if let Some(step) = self.reopen_in_workflow(task_id)? {
-            preface.push_str(&format!(
+        // The worktree is made again and the reopen is in the record by now: a move in the workflow that cannot be
+        // made does not undo that, nor leave the item closed with its worktree back, to be reopened again and again.
+        // It stays in its step and says why.
+        match self.reopen_in_workflow(task_id) {
+            Ok(Some(step)) => preface.push_str(&format!(
                 " The item is back in the step \"{step}\" of its workflow, and goes on from there as the workflow says."
-            ));
+            )),
+            Ok(None) => {}
+            Err(e) => {
+                self.emit(
+                    task_id,
+                    0,
+                    "note",
+                    json!({"text": format!("It stays in its step: its workflow could not move it back ({}).", e.text)}),
+                );
+            }
         }
         self.set_task(task_id, TaskState::Idle, "reopened");
         Ok(Some(preface))
@@ -947,7 +970,7 @@ impl Engine {
                 // What Workroom brought back and could not commit is kept on the branch.
                 let _ = self.commit_rest(task_id, 0, wt, "work not yet committed, at discard");
             }
-            worktree::worktree_remove(Path::new(project["path"].as_str().unwrap_or("")), wt)
+            self.remove_worktree(Path::new(project["path"].as_str().unwrap_or("")), wt)
                 .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
             removed = true;
         }

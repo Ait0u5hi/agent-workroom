@@ -69,8 +69,12 @@ def budgets(base, others):
             u = h.ok("GET", f"/api/usage?by=day&since=2020-01-01&tz={zone}")
             check(u.get("tz") == zone and [x["day"] for x in u["usage"]] == [datetime.now(ZoneInfo(zone)).strftime("%Y-%m-%d")],
                   f"by day with tz={zone} counts the days of that zone", str(u)[:400])
-        status, said = h.call("GET", "/api/usage?tz=Mars/Olympus")
-        check(status == 400 and "not a time zone" in said.get("error", ""), "a time zone this machine does not know is refused", str(said))
+        machine = h.ok("GET", "/api/usage?by=day&since=2020-01-01")
+        status, said = h.call("GET", "/api/usage?by=day&since=2020-01-01&tz=Nowhere/Zone")
+        check(status == 200 and said.get("tz") == machine.get("tz") and said.get("tz_unknown") == "Nowhere/Zone" and said["usage"] == machine["usage"]
+              and "tz_unknown" not in machine,
+              "a time zone this machine does not know counts in the machine's own, and the answer says so, so the page still shows the usage",
+              f"{status} {str(said)[:300]} {machine.get('tz')}")
 
         # Budgets are tables of the settings file, checked before they are written, and in the record.
         refused = []

@@ -87,6 +87,14 @@ impl Engine {
                 now_is.insert(k, own[k].as_str().unwrap_or("").to_string());
             }
         }
+        // The same agent on the account `agent.fallback` moved the item to, when the one it runs as reached its
+        // usage limit, is not another agent: the item stays on that account afterwards, in its conversation
+        // (docs/agents.md), and is not put back on the resting account before every turn only to be moved again.
+        if now_is.get("named_agent") == Some(&was.1)
+            && self.moved_by_fallback(dir, &was.0, now_is.get("kind").map_or("", |k| k.as_str()))
+        {
+            now_is.insert("kind", was.0.clone());
+        }
         let get = |k: &str| now_is.get(k).cloned().unwrap_or_default();
         self.db(|c| {
             db::exec(
@@ -102,6 +110,20 @@ impl Engine {
             switched: was != (get("kind"), get("named_agent")),
             now_is,
         })
+    }
+
+    /// Whether an item that runs as `now` (a kind or an account) where its agent runs as `kind` got there by
+    /// `agent.fallback`: two accounts, both of the list. Only the fallback moves an item between them.
+    fn moved_by_fallback(&self, dir: &str, now: &str, kind: &str) -> bool {
+        if now == kind {
+            return false;
+        }
+        let list = self.agents().fallback.clone();
+        let account = |k: &str| self.agent_of_kind(dir, k).map(|a| a.id);
+        match (account(now), account(kind)) {
+            (Some(now), Some(kind)) => now != kind && list.contains(&now) && list.contains(&kind),
+            _ => false,
+        }
     }
 
     /// Before a turn that no step's action starts (a person's message, a start by hand, Workroom's own request
@@ -168,6 +190,7 @@ impl Engine {
             told,
             recorded,
             shown,
+            earlier,
         }))
     }
 

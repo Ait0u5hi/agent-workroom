@@ -166,7 +166,8 @@ async function openBrowserOnce(profileParent) {
     text: (css) => evaluate(`[...document.querySelectorAll(${q(css)})].map((e) => e.innerText.trim()).join('\\n')`),
     async shot(file) { fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true }); const r = await send("Page.captureScreenshot", { format: "png" }); fs.writeFileSync(file, Buffer.from(r.data, "base64")); return file; },
     // A narrower window, as a phone has; with no size, the window as it was opened.
-    async viewport(width, height) { await send(width ? "Emulation.setDeviceMetricsOverride" : "Emulation.clearDeviceMetricsOverride", width ? { width, height, deviceScaleFactor: 1, mobile: true } : {}); await sleep(200); },
+    // A window of that size, a phone's unless mobile is false; with none, the browser's own again.
+    async viewport(width, height, mobile = true) { await send(width ? "Emulation.setDeviceMetricsOverride" : "Emulation.clearDeviceMetricsOverride", width ? { width, height, deviceScaleFactor: 1, mobile } : {}); await sleep(200); },
     // The person's settings the page reads from the browser, such as [{ name: "prefers-reduced-motion", value: "reduce" }];
     // with none, the browser's own again.
     media: (features = []) => send("Emulation.setEmulatedMedia", { features }),

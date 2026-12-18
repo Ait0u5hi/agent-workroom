@@ -16,7 +16,7 @@ import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
 import { go } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName, finishWords } from "../lib/words";
+import { agentName, doneNothingLeft, finishLeft, finishWords, turnFailed } from "../lib/words";
 import { cost } from "../lib/figures";
 import { CATEGORY_DOT } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
@@ -25,7 +25,7 @@ import { FinishBadge, useFinish } from "../task/finish";
 // A card of the board, opened beside the board: what the item is doing, what its agent said last, a message to its
 // agent, and a move to another step with a note for the next agent. The whole item stays one click away.
 type PanelCard = {
-  id: number; title: string; step: string; current: boolean;
+  id: number; title: string; state?: string; step: string; current: boolean;
   status: {
     step: { id: string; name: string; category?: string; final?: boolean }; waiting: boolean; needs_person: boolean; held: boolean; why: string | null; busy: boolean;
     running: { action: string; since: number } | null; offered?: { word: string; to: string }[];
@@ -40,10 +40,31 @@ type Ev = { id: number; kind: string; ts: number; data: any }; // eslint-disable
 const MAX_NOTE = 4000;
 const ACTIVITY = 6;
 
+// Where a card stands, from the board's card and the item as the state (or the item's own view) has it.
+export function stateOf(card: Pick<PanelCard, "state" | "status">, app: any): CardState | null { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const state = app?.state ?? card.state;
+  if (state === "discarded") return "discarded";
+  if (state === "merged") return "done";
+  if (card.status.busy || state === "working") return "running";
+  if (app && turnFailed(app)) return "failed";
+  // Its workflow ended in a final step of the done kind with work on its branch: Finish is left. With none, it is done.
+  if (app && !(app.pending > 0) && finishLeft(app)) return "finish";
+  if (app && !(app.pending > 0) && doneNothingLeft(app)) return "done";
+  if (app?.pending > 0 || card.status.waiting || card.status.needs_person || state === "idle") return "review";
+  if (state === "new") return "queued";
+  return null;
+}
+
+// The item, read again on each of its events that changes what the panel shows (a turn's start and end, a move, an
+// action of its workflow, a question). While something runs on it, it is read again every few seconds too: the
+// workflow lets go of an item it acted on without an event of its own.
+const LIVE_KINDS = ["say", "state", "result", "note", "queue", "workflow", "prompt", "ask", "answer", "check"];
 function useTaskLive(id: number | null) {
-  const q = useQuery({ queryKey: ["task", id], queryFn: () => api("GET", `/api/tasks/${id}`), enabled: id !== null });
-  useLiveReread([["task", id]], (e) => e.task_id === id && ["say", "state", "result", "note", "queue", "workflow", "prompt"].includes(e.kind),
-    { ms: 150, mode: "debounce" }, id !== null);
+  const q = useQuery({
+    queryKey: ["task", id], queryFn: () => api("GET", `/api/tasks/${id}`), enabled: id !== null,
+    refetchInterval: (query) => { const d: any = query.state.data; return d?.task?.state === "working" || d?.workflow?.busy ? 4000 : false; }, // eslint-disable-line @typescript-eslint/no-explicit-any
+  });
+  useLiveReread([["task", id]], (e) => e.task_id === id && LIVE_KINDS.includes(e.kind), { ms: 150, mode: "debounce" }, id !== null);
   return q;
 }
 
@@ -70,12 +91,21 @@ function activity(events: Ev[]): { id: number; ts: number; text: string }[] {
   return lines.slice(-ACTIVITY).reverse();
 }
 
-export function CardPanel({ card, state, agent, steps, builtin, onClose }: {
+export function CardPanel({ card: boardCard, state: boardState, agent, steps, builtin, onClose }: {
   card: PanelCard | null; state: CardState | null; agent: string; steps: Step[]; builtin: boolean; onClose: () => void;
 }) {
   const phone = useIsMobile();
-  const q = useTaskLive(card?.id ?? null);
-  const v: any = q.data; // eslint-disable-line @typescript-eslint/no-explicit-any
+  const q = useTaskLive(boardCard?.id ?? null);
+  const v: any = q.data?.task?.id === boardCard?.id ? q.data : undefined; // eslint-disable-line @typescript-eslint/no-explicit-any
+  // The item as its own view has it, read on its own events: the board's card can lag behind a move the workflow made
+  // (the board reads again at most every 400 ms, and not after the workflow lets go of the item), as can the state.
+  const card: PanelCard | null = boardCard && v?.workflow?.step
+    ? { ...boardCard, state: v.task.state, step: v.task.step ?? boardCard.step, status: { ...boardCard.status, ...v.workflow } }
+    : boardCard;
+  const state = card && v ? stateOf(card, { ...v.task, pending: v.permissions?.length ?? 0 }) : boardState;
+  // A board that shows the item elsewhere, or still busy, reads again.
+  const lag = !!boardCard && !!card && card !== boardCard && (boardCard.step !== card.step || boardCard.status.busy !== card.status.busy);
+  useEffect(() => { if (lag) void queryClient.invalidateQueries({ queryKey: ["board"] }); }, [lag, card?.step, card?.status.busy]);
   // An item with no named agent runs as the project's agent program: it is named as the item's page names it.
   agent = agent || v?.task?.agent_name || agentName("author", v?.task?.speaker);
   const [finishDialog, finish] = useFinish();
@@ -134,11 +164,20 @@ export function CardPanel({ card, state, agent, steps, builtin, onClose }: {
                 <Button id="cp-open" variant="outline" className="wb-press h-9 rounded-full" onClick={() => { onClose(); go(`task-${card.id}`); }}>
                   <ExternalLink />Open the item
                 </Button>
-                {v?.task?.state === "new" && !card.status.held && (
+                {/* On a workflow of the person's own, an item starts by a move to a step that starts its agent (Move it,
+                    below); a plain start runs the agent on its text outside the workflow's steps, so it is offered as
+                    that, as the item's page offers it. */}
+                {v?.task?.state === "new" && !card.status.held && (builtin ? (
                   <Button id="cp-start" className="wb-press wb-glow h-9 rounded-full" onClick={() => void act(() => api("POST", `/api/tasks/${card.id}/start`), "Started.")}>
                     <Play />Start
                   </Button>
-                )}
+                ) : (
+                  <Button id="cp-here" variant="outline" className="wb-press h-9 rounded-full"
+                    title="Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent."
+                    onClick={() => void act(() => api("POST", `/api/tasks/${card.id}/start`), "The agent is starting in its sandbox, outside the workflow's steps.")}>
+                    <Play />Run the agent here
+                  </Button>
+                ))}
               </div>
             </header>
             {q.isError ? (
@@ -200,7 +239,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
       </Section>
 
       <Section id="cp-message" title={`Message ${who}`}
-        hint={fresh ? "Start the item first: its agent has not begun." : running ? "It waits for the turn that is running and goes when it ends, unless you send it now." : ended ? "A message opens the item again." : "It goes to the agent now."}>
+        hint={fresh ? (builtin ? "Start the item first: its agent has not begun." : "Its agent has not begun: move it to a step that starts its agent first (Move it, below).") : running ? "It waits for the turn that is running and goes when it ends, unless you send it now." : ended ? "A message opens the item again." : "It goes to the agent now."}>
         <Textarea id="cp-text" aria-label={`Message ${who}`} placeholder={running ? "Message the running agent…" : `Message ${who}…`} value={text} disabled={fresh}
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }}
           className="min-h-20 rounded-xl" />

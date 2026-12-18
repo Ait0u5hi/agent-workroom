@@ -5,7 +5,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
-import { local, seconds, short } from "../lib/words";
+import { CUT_FINISH, local, seconds, short } from "../lib/words";
 import { actionWords, useRecordActions } from "../lib/recordWords";
 import { CheckPill } from "./pills";
 import { Markdown } from "../lib/Markdown";
@@ -55,9 +55,11 @@ export function baseNow(diff: { base?: string; base_tip?: string }, branch: stri
   return tip && diff.base_tip !== diff.base ? `${branch} @ ${tip}, where it is now (the task started from ${from})` : `${branch} @ ${from}`;
 }
 
-export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, words, actions, looked }: {
+export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, words, actions, looked, cut = false }: {
   id: number; v: any; diff: any; diffError: Error | null; files: DiffFile[]; setLooked: (head: string | null) => void;
   show: Record<string, boolean>; words: Record<string, string>; actions: Record<string, () => unknown>; looked: string | null;
+  // The last turn was cut by a restart or a Stop: its work is half done, and Finish is not the first thing offered.
+  cut?: boolean;
 }) {
   const [file, setFile] = useState<string | null>(null);
   useRecordActions();
@@ -99,12 +101,13 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
         <div className="row">{bar("carry", "primary", words.carry)}</div>
       </div> : <div className="box finish-bar">
         <div className="fb-text">
+          {cut && show.merge ? <div id="fin-cut" className="warn-text">{CUT_FINISH}</div> : null}
           <div>Finishing takes <b>the commit you read</b>, not whatever the branch is at later.</div>
           <div id="diff-head" className="mono small dim">{diffError ? diffError.message : !diff ? "" : diff.head ? `${diff.branch} @ ${short(diff.head).slice(0, 7)} → ${baseNow(diff, project.base_branch)} · ${count} file${count === 1 ? "" : "s"} +${add} −${del}` : "The task has no worktree yet."}</div>
         </div>
         <div className="row">
           {bar("update", "", words.update)}
-          {bar("merge", "primary", head && show.merge ? `Finish ${head}` : words.merge)}
+          {bar("merge", cut ? "" : "primary", head && show.merge ? `Finish ${head}` : words.merge)}
         </div>
       </div>}
       <div className="rv-grid">

@@ -28,6 +28,11 @@ export type Account = {
   key_header: string | null; context_tokens: number | null; key: Key | null; usage: AccountUsage; sign_in_method: string | null;
   expires: string | null; sign_in_unknown_why: string | null; sign_in_command: string | null; offered: boolean;
   always_offered: boolean;
+  /** agent.kinds names it: the Offered switch shows and changes this. `offered` is also true where a project's own
+   *  agent (its agent.kind) or its own agent.kinds runs it. */
+  in_agent_kinds?: boolean;
+  /** Whether the Offered switch can change it (no ACP agent's login has one). */
+  offer_switch?: boolean;
   /** What new work runs as when nobody chooses (agent.default, else the default login). */
   new_work_default?: boolean;
   /** Agents get no sign-in of it (agent.login_file is none), whatever its program says of this machine. */

@@ -39,14 +39,27 @@ function askTitle(p: any): [string, string] {
 const diffLines = (mark: "-" | "+", text: string) => text.split("\n").map((l) => `${mark} ${l}`);
 const placesWords = (net: string[]) => net.map((x) => x.replace(/:443$/, "")).join(", ");
 // Where the asking agent works and what it reaches, as the server made its sandbox: its own account's places (the
-// task view's `network`, from its account, not what new work runs as), and a quick chat's scratch folder, or a team
-// chat agent's (its chat is a quick chat), not a copy of a project. `network` null: the settings no longer offer what
-// it runs as, and its sandbox is not made again, so nothing is said about it.
-export type Place = { chat: boolean; network: string[] | null };
-export const placeOf = (v: any): Place => ({ chat: !!v?.chat, network: Array.isArray(v?.network) ? v.network : null });
-const reachWords = (net: string[] | null) => (net === null ? "" : `, and can reach ${net.length ? `only ${placesWords(net)}` : "no network"}`);
-const workIn = (chat: boolean) => (chat ? "in this chat's own scratch folder, not in a project" : "on this task's own copy of the project");
-const changesWhere = (chat: boolean) => (chat ? "Only this chat's own scratch folder changes: a chat has no project of yours to change."
+// task view's `network`, from its account, not what new work runs as), what a command it runs reaches (`commands`:
+// Claude Code's command sandbox takes the network from its commands, another program's reach what it does), and a
+// quick chat's scratch folder, or a team chat agent's (its chat is a quick chat), not a copy of a project. `network`
+// null: the settings no longer offer what it runs as, and its sandbox is not made again, so nothing is said about it.
+export type Place = { chat: boolean; room?: boolean; network: string[] | null; commands: string[] | null };
+export const placeOf = (v: any, room = false): Place => ({ chat: !!v?.chat, room, network: Array.isArray(v?.network) ? v.network : null,
+  commands: Array.isArray(v?.commands_network) ? v.commands_network : Array.isArray(v?.network) ? v.network : null });
+const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+// What a command reaches; when that is less than the agent itself reaches, the agent's own places are named too, so
+// the card does not read as if the agent could not reach its model.
+function reachWords(place: Place) {
+  const { network: net, commands: cmd } = place;
+  if (cmd === null) return "";
+  if (!cmd.length) return net?.length ? `, with no network (only the agent itself reaches ${placesWords(net)})` : ", with no network";
+  if (net && !sameList(net, cmd)) return `, and can reach only ${placesWords(cmd)} (the agent itself reaches ${placesWords(net)})`;
+  return `, and can reach only ${placesWords(cmd)}`;
+}
+const workIn = (place: Place) => (place.room ? "in its own scratch folder in this team chat, not in a project"
+  : place.chat ? "in this chat's own scratch folder, not in a project" : "on this task's own copy of the project");
+const changesWhere = (place: Place) => (place.room ? "Only the agent's own scratch folder changes: a team chat has no project of yours to change."
+  : place.chat ? "Only this chat's own scratch folder changes: a chat has no project of yours to change."
   : "Only this task's own copy of the project changes. Your project changes when you finish the task.");
 // The turn a request came from only reads the work (`access: read` on its step when it started).
 export const askedReading = (v: any, p: any) => !!(v?.turns ?? []).find((t: any) => t.id === p.turn_id)?.read_only;
@@ -97,8 +110,8 @@ export function PermissionCard({ p, projectName, speaker, place }: { p: any; pro
   } else lines.push(JSON.stringify(i, null, 2));
   const [title] = askTitle(p);
   const why = command && i.description ? capital(i.description) : p.description && p.description !== p.tool ? p.description : "";
-  const where = command ? `It runs in the sandbox, ${workIn(place.chat)}${reachWords(place.network)}.`
-    : CHANGE_TOOLS.includes(p.tool) ? changesWhere(place.chat) : "";
+  const where = command ? `It runs in the sandbox, ${workIn(place)}${reachWords(place)}.`
+    : CHANGE_TOOLS.includes(p.tool) ? changesWhere(place) : "";
   return (
     <div className="ask-card perm" data-perm={p.id}>
       <div className="head"><h4>{`${agentName("author", speaker)} ${title}`}</h4><span className="wait">{`waiting ${ago(p.asked_ts)}`}</span></div>
@@ -178,7 +191,7 @@ export function PlanCard({ p, place, reads = false }: { p: any; place: Place; re
         : <div className="ask-why plan-none">No plan text was sent with this request. Read what the agent said above before you let it start, or ask it for its plan.</div>}
       {reads
         ? <div className="note plan-reads">This step only reads the work, so the agent can read here and change no file: every change it tries is refused. Go on: it goes on in this turn, reading only, and reports what it found and what it would change. The task keeps its mode for the next step that changes the work. Keep planning: it hears what you write.</div>
-        : <div className="note">Start work: the task leaves plan mode and the agent goes on in this turn. Each change it makes then follows your rules for edits. {changesWhere(place.chat)} Keep planning: it changes nothing yet, and hears what you write.</div>}
+        : <div className="note">Start work: the task leaves plan mode and the agent goes on in this turn. Each change it makes then follows your rules for edits. {changesWhere(place)} Keep planning: it changes nothing yet, and hears what you write.</div>}
       <div className="row ask-buttons">
         <button className="primary perm-allow plan-start" type="button" disabled={busy} onClick={() => ans({ decision: "allow" })}>{reads ? "Go on, reading only" : "Start work"}</button>
         <button className="plan-keep" type="button" disabled={busy} aria-expanded={open} onClick={() => setOpen(!open)}>Keep planning…</button>
@@ -241,8 +254,9 @@ export function QuestionCard({ p }: { p: any }) {
 // The card for one request that waits for the person, by what the agent asks: a question, to start work on its
 // plan, or to use a tool. The task's chat and a team chat show the same cards.
 // `v` is the view of the task that asks.
-export function AskCard({ p, v, projectName, speaker }: { p: any; v: any; projectName: string; speaker?: string | null }) {
+// `room`: the card is shown in a team chat, where the asking agent works in a scratch folder of its own.
+export function AskCard({ p, v, projectName, speaker, room = false }: { p: any; v: any; projectName: string; speaker?: string | null; room?: boolean }) {
   if (p.tool === "AskUserQuestion") return <QuestionCard p={p} />;
-  if (p.tool === PLAN_TOOL) return <PlanCard p={p} place={placeOf(v)} reads={askedReading(v, p)} />;
-  return <PermissionCard p={p} projectName={projectName} speaker={speaker} place={placeOf(v)} />;
+  if (p.tool === PLAN_TOOL) return <PlanCard p={p} place={placeOf(v, room)} reads={askedReading(v, p)} />;
+  return <PermissionCard p={p} projectName={projectName} speaker={speaker} place={placeOf(v, room)} />;
 }

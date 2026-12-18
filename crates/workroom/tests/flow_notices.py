@@ -46,8 +46,20 @@ def notices(base, others):
     h.wait(tid, idle)
     ask = [n for n in listed()["notices"] if n["kind"] == "asks"][0]
     check(ask["waiting"] is False and ask["key"] == f"ask-{perm}", "once answered, the ask's notice says it no longer waits", str(ask))
+    # What is settled waits for nobody, so the bell does not count it: the ask answered, and the item told ready before
+    # the person's follow-up set it to work again.
+    first = [n for n in listed()["notices"] if n["id"] == ready["id"]][0]
+    check(ask["read"] is True and first["read"] is True, "an answered ask, and a ready item the person wrote to since, are read by themselves",
+          str([ask, first]))
     kinds = [n["kind"] for n in listed()["notices"]]
     check(kinds[:2] == ["ready", "asks"] and kinds.count("ready") == 2, "the newest notice comes first, and each turn that waits tells once", str(kinds))
+    # An ask cancelled by a Stop is read too: nothing waits on it any more.
+    h.ok("POST", f"/api/tasks/{tid}/prompt", {"text": "bash echo stopped before an answer"})
+    stopped_ask = wait_notice(lambda n: n["kind"] == "asks" and "stopped before" in n["body"], "the ask to stop")
+    h.ok("POST", f"/api/tasks/{tid}/stop")
+    h.wait(tid, idle)
+    stopped_ask = until(lambda: [n for n in listed()["notices"] if n["id"] == stopped_ask["id"] and n["read"]], "the stopped ask to be read", 20)[0]
+    check(stopped_ask["waiting"] is False, "an ask a Stop cancelled is read by itself, and says it no longer waits", str(stopped_ask))
 
     # A failed turn tells that it failed, and why.
     after_turn(tid, "fail")
@@ -126,6 +138,8 @@ def notices(base, others):
     check(h.finish(chosen)[0] == 200, "Finish merges it")
     told = [n for n in listed()["notices"] if n["id"] == told["id"]][0]
     check(told["now"] == "merged" and in_state(chosen)["ended_in"] is None, "once merged, the notice says so, and nothing is left to finish", str(told))
+    check(all(n["read"] for n in listed()["notices"] if n["task_id"] == chosen), "once merged, every notice of the item is read by itself",
+          str([n for n in listed()["notices"] if n["task_id"] == chosen]))
     # By the workflow itself: the notice of the turn says it is done in its workflow, and what is left.
     shipped = h.new_task(project, "writenow q.txt shipped\nsay OUTCOME: ship", title="Ship the parser", workflow="ship")
     h.ok("POST", f"/api/tasks/{shipped}/move", {"step": "build"})

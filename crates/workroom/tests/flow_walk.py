@@ -204,6 +204,13 @@ def flow(h, home, repo):
     check(len(state["tasks"]) == 7 and len(state["projects"]) == 1, "after the restart the projects and tasks are still there")
     v = h.task(k)
     check(v["task"]["state"] == "idle" and v["turns"][-1]["state"] == "interrupted", "the turn that was running is marked interrupted")
+    # The bell tells of it, once, as a turn cut by the restart (not as one that ended and waits for the person); the
+    # state's list says the same of the item's last turn, which the page words as interrupted.
+    cut = [n for n in h.ok("GET", "/api/notices")["notices"] if n["task_id"] == k]
+    check([(n["kind"], n["key"]) for n in cut] == [("interrupted", f"interrupted-{v['turns'][-1]['id']}")] and "interrupted by a restart" in cut[0]["title"]
+          and "follow-up" in cut[0]["body"], "the bell tells that the restart cut the turn", json.dumps(cut)[:400])
+    check(next(t for t in state["tasks"] if t["id"] == k)["last_turn"]["state"] == "interrupted", "the state's list says the item's last turn was interrupted")
+    check(not [n for n in h.ok("GET", "/api/notices")["notices"] if n["task_id"] == st], "a turn the person stopped tells the bell nothing")
     d = h.ok("GET", f"/api/tasks/{k}/diff")
     check([f["path"] for f in d["files"]] == ["before-kill.txt"], "what the agent had written before the kill was brought back and committed")
     check(len(h.task(t1)["events"]) > 20 and "+hi" in h.ok("GET", f"/api/tasks/{t1}/diff")["patch"], "history and diffs of earlier tasks are still there")

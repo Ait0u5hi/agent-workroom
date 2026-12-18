@@ -28,9 +28,11 @@ const day = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString([], { mo
 export function WhatsNew() {
   const isOpen = useOpen();
   const q = useQuery<{ entries: Entry[] }>({ queryKey: ["news"], queryFn: () => api("GET", "/api/news"), enabled: isOpen, staleTime: Infinity });
-  // Reading it is reading the notification that told of it.
+  // Reading it is reading the notification that told of it. Each opening reads the list again: a tab open since before
+  // an update would show the old program's list (what it has shows meanwhile).
   useEffect(() => {
     if (!isOpen) return;
+    if (queryClient.getQueryData(["news"])) void queryClient.invalidateQueries({ queryKey: ["news"] });
     const notices = queryClient.getQueryData<{ notices: Notice[] }>(["notices"])?.notices ?? [];
     const ids = notices.filter((n) => n.kind === "news" && !n.read).map((n) => n.id);
     if (ids.length) {

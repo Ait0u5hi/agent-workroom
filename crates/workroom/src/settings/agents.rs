@@ -126,6 +126,12 @@ pub fn accounts_of(
 /// one), and each kind's default one in the home folder.
 pub fn logins_outside(agents: &Agents, projects: &[PathBuf]) -> Result<(), String> {
     let accounts = &agents.accounts;
+    login_dirs_outside(accounts, projects)?;
+    sign_in_files_outside(agents, projects)
+}
+
+/// No account's login folder meets a project.
+fn login_dirs_outside(accounts: &[Account], projects: &[PathBuf]) -> Result<(), String> {
     for account in accounts {
         let Some(login) = &account.login_dir else {
             continue;
@@ -142,6 +148,12 @@ pub fn logins_outside(agents: &Agents, projects: &[PathBuf]) -> Result<(), Strin
             ));
         }
     }
+    Ok(())
+}
+
+/// No sign-in file (an account's, one set by hand, each kind's default one) lies in a project.
+fn sign_in_files_outside(agents: &Agents, projects: &[PathBuf]) -> Result<(), String> {
+    let accounts = &agents.accounts;
     let mut files: Vec<PathBuf> = accounts.iter().filter_map(Account::login_file).collect();
     files.extend(
         std::iter::once(&agents.every)
@@ -171,6 +183,39 @@ pub fn logins_outside(agents: &Agents, projects: &[PathBuf]) -> Result<(), Strin
         }
     }
     Ok(())
+}
+
+/// Takes out of `agents` every account whose login folder meets one of `projects`, and says why, in words for the
+/// person; none when no account does. For a Workroom that starts with such an account (a project added before the
+/// rule, say): it starts, so the person can move the login or remove the account, and no task runs as that account
+/// meanwhile, as none runs as an account that is gone. The file is left as it is.
+pub fn without_logins_in(agents: &mut Agents, projects: &[PathBuf]) -> Option<String> {
+    let bad: Vec<(String, String)> = agents
+        .accounts
+        .iter()
+        .filter_map(|a| {
+            login_dirs_outside(std::slice::from_ref(a), projects)
+                .err()
+                .map(|why| (a.id.clone(), why))
+        })
+        .collect();
+    if bad.is_empty() {
+        return None;
+    }
+    let ids: Vec<&str> = bad.iter().map(|(id, _)| id.as_str()).collect();
+    agents.accounts.retain(|a| !ids.contains(&a.id.as_str()));
+    agents
+        .choices
+        .retain(|(_, id), _| !ids.contains(&id.as_str()));
+    Some(format!(
+        "An account is not used: {}. Until its login is moved out of the project, or the account is removed, no task \
+         runs as {}.",
+        bad.iter()
+            .map(|(_, why)| why.as_str())
+            .collect::<Vec<_>>()
+            .join("; "),
+        ids.join(", ")
+    ))
 }
 
 /// A local-model account's server, from `base_url` and `model` of its table: none when neither is written.
@@ -449,21 +494,48 @@ impl Agents {
         self.offered(dir).into_iter().find(|a| a.id == kind)
     }
 
-    /// The word a task on the project in `dir` runs as when nobody chooses: `agent.default` where the project is
-    /// offered it, else the empty word, the project's own. A project whose own agent is set apart (its own
-    /// `agent.kind`) keeps it when the default is not offered there.
+    /// The word a task on the project in `dir` runs as when nobody chooses, for what shows it: [`Agents::default_for`],
+    /// with the project's own (the empty word) where that refuses.
     pub fn default_word(&self, dir: &str) -> String {
+        self.default_for(dir).unwrap_or_default()
+    }
+
+    /// The word a task on the project in `dir` runs as when nobody chooses: the empty word, the project's own, when
+    /// `agent.default` is empty, names what the project runs, or the project sets its own `agent.kind` (a project's
+    /// own setting wins over the one of every project, as everywhere else); else `agent.default`, where it is offered
+    /// there. Where it is not (its program is not found now, or the project's own `agent.kinds` leaves it out), why,
+    /// in words for the person: the work is not given the project's own login instead, which may be a paid sign-in
+    /// the person kept from work nobody pointed at it.
+    pub fn default_for(&self, dir: &str) -> Result<String, String> {
         if self.default.is_empty() {
-            return String::new();
+            return Ok(String::new());
+        }
+        let own_kind = self.own.get(dir).is_some_and(|values| {
+            values
+                .iter()
+                .any(|(k, v)| *k == "agent.kind" && !v.is_empty())
+        });
+        if own_kind {
+            return Ok(String::new());
         }
         let offered = self.offered(dir);
         if offered.first().is_some_and(|a| a.id == self.default) {
-            return String::new();
+            return Ok(String::new());
         }
         if offered.iter().any(|a| a.id == self.default) {
-            return self.default.clone();
+            return Ok(self.default.clone());
         }
-        String::new()
+        Err(format!(
+            "new work runs as {} (agent.default), which is not offered {} now (its program is not found, or \
+             agent.kinds leaves it out), so it is not started as another: choose who runs it, or set agent.default to \
+             one that is offered",
+            self.default,
+            if self.projects.contains_key(dir) {
+                "for this project"
+            } else {
+                "here"
+            },
+        ))
     }
 
     /// The account an agent runs as, when it is one of the file's.

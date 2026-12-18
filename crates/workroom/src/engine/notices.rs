@@ -7,13 +7,15 @@
 //! - `asks`: an agent asks a permission or a question (one per request)
 //! - `ready`: an item's turn ended and nothing more runs on it, so it waits for the person
 //! - `failed`: an item's turn failed
+//! - `interrupted`: an item's turn was cut by a restart of Workroom (`recover.rs`)
 //! - `held`: a message between agents is held for the person
 //! - `budget`: a budget passed its warning mark (once per budget and period)
 //! - `made`: a schedule or a webhook made an item
 //! - `room`: a team chat's round ended (settled, stopped at its cap, or an agent could not answer)
 //! - `news`: Workroom was updated, and what is new since the last start (`news.rs`)
 //!
-//! Read and cleared are marks on the notice alone. The newest MAX_KEPT are kept.
+//! Read and cleared are marks on the notice alone, but one that tells of what is settled since is read by itself
+//! (`read_settled_notices`). The newest MAX_KEPT are kept.
 
 use super::*;
 
@@ -55,6 +57,32 @@ impl Engine {
         }
     }
 
+    /// What a notice of an item told of is settled: an ask answered, or cancelled when its turn ended (a Stop, a
+    /// restart); an item that was ready, failed, cut or made, now merged, discarded or at work again. Its unread
+    /// notices of those are marked read, so the bell does not count what waits for nobody. Called when the item's
+    /// state changes and when an ask of it is answered (`emit`).
+    pub(super) fn read_settled_notices(&self, task_id: i64) {
+        let at = now();
+        let marked = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE notices SET read_ts = ?1 WHERE task_id = ?2 AND read_ts = 0 AND cleared_ts = 0 AND ( \
+                   (kind = 'asks' AND NOT EXISTS (SELECT 1 FROM permissions p WHERE notices.key = 'ask-' || p.id AND p.state = 'pending')) \
+                   OR (kind IN ('ready', 'failed', 'interrupted', 'made') \
+                       AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND t.state IN ('merged', 'discarded', 'working'))))",
+                params![at, task_id],
+            )
+        });
+        if marked.is_ok_and(|n| n > 0) {
+            self.emit(
+                0,
+                0,
+                "notice",
+                json!({"marked": "settled", "task_id": task_id}),
+            );
+        }
+    }
+
     /// The title an item goes by in a notice.
     fn notice_title(&self, task_id: i64) -> String {
         self.row("tasks", task_id)
@@ -79,7 +107,7 @@ impl Engine {
             task_id,
             room_id: 0,
             title: format!("{title} {asks}"),
-            body: what.to_string(),
+            body: local_paths(&self.home, what),
         });
     }
 
@@ -141,6 +169,30 @@ impl Engine {
             }
             _ => {}
         }
+    }
+
+    /// A turn was running when Workroom last ended, and was cut there: the item waits for a follow-up, not as one
+    /// whose turn ended. A team chat's agent tells of nothing of its own.
+    pub(super) fn notice_interrupted(&self, task_id: i64, turn_id: i64, read_only: bool) {
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        if task["room"].as_str().is_some_and(|r| !r.is_empty()) {
+            return;
+        }
+        let title = task["title"].as_str().unwrap_or("An item").to_string();
+        self.notice(Notice {
+            key: format!("interrupted-{turn_id}"),
+            kind: "interrupted",
+            task_id,
+            room_id: 0,
+            title: format!("{title}: the turn was interrupted by a restart"),
+            body: if read_only {
+                "It only read the work. Send a follow-up to go on.".to_string()
+            } else {
+                "Its work so far is kept. Send a follow-up to go on.".to_string()
+            },
+        });
     }
 
     /// When an item's own workflow has ended in a final step of the `done` kind, its work neither merged nor
@@ -273,5 +325,61 @@ impl Engine {
         }
         self.emit(0, 0, "notice", json!({"marked": what}));
         self.notices_view()
+    }
+}
+
+/// A path inside a session's work copy, as the agent names it, from the work copy's top: the long folder in front
+/// of it is the sandbox's and says nothing to a reader (the page's `local` does the same).
+fn local_paths(home: &Path, text: &str) -> String {
+    let top = format!("{}/sessions/s", home.display());
+    let (mut out, mut rest) = (String::new(), text);
+    while let Some(at) = rest.find(&top) {
+        out.push_str(&rest[..at]);
+        let after = &rest[at + top.len()..];
+        let digits = after.chars().take_while(char::is_ascii_digit).count();
+        match after[digits..].strip_prefix("/work") {
+            Some(tail) if digits > 0 && tail.starts_with('/') => rest = &tail[1..],
+            // The work copy's top itself.
+            Some(tail) if digits > 0 && (tail.is_empty() || tail.starts_with([' ', '\n'])) => {
+                out.push('.');
+                rest = tail;
+            }
+            _ => {
+                out.push_str(&top);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_ask_names_a_file_from_its_work_copys_top_not_the_sandboxs_folder() {
+        let home = Path::new("/opt/a/data");
+        assert_eq!(
+            local_paths(home, "/opt/a/data/sessions/s1/work/notes.py"),
+            "notes.py"
+        );
+        assert_eq!(
+            local_paths(
+                home,
+                "cat /opt/a/data/sessions/s12/work/src/a.rs > /opt/a/data/sessions/s12/work/b.txt"
+            ),
+            "cat src/a.rs > b.txt"
+        );
+        assert_eq!(local_paths(home, "ls /opt/a/data/sessions/s3/work"), "ls .");
+        // Not a work copy: left as it is.
+        for kept in [
+            "/opt/a/data/sessions/s1/home/x",
+            "/opt/a/data/sessions/sx/work/y",
+            "/opt/a/data/sessions/s1/workshop",
+        ] {
+            assert_eq!(local_paths(home, kept), kept);
+        }
     }
 }

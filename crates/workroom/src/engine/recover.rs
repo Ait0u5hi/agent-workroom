@@ -86,6 +86,11 @@ impl Engine {
                 TaskState::Idle,
                 "interrupted by a restart of Workroom",
             );
+            // The bell tells of it: nobody stopped this turn, and the item does not wait as one whose turn ended.
+            // A team chat's agent tells nothing of its own (its room does).
+            if author {
+                self.notice_interrupted(task_id, turn, read_only);
+            }
         }
         // Their rows of the meter: nothing was reported, and they say so.
         let _ = self.db(|c| crate::budgets::meter_recover(c, now()));

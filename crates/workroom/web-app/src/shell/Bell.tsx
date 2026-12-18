@@ -8,7 +8,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, CheckCheck, CheckCircle2, Gauge, Megaphone, MessageSquareWarning, ShieldQuestion, Sparkles, Trash2, Users, X } from "lucide-react";
+import { AlertTriangle, Bell, CheckCheck, CheckCircle2, CirclePause, Gauge, Megaphone, MessageSquareWarning, ShieldQuestion, Sparkles, Trash2, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -38,6 +38,7 @@ const KIND: Record<string, { icon: ComponentType<{ className?: string }>; tone: 
   asks: { icon: ShieldQuestion, tone: "text-wb-s-amber", words: "Asks you" },
   ready: { icon: CheckCircle2, tone: "text-wb-s-green", words: "Ready for you" },
   failed: { icon: AlertTriangle, tone: "text-destructive", words: "Failed" },
+  interrupted: { icon: CirclePause, tone: "text-wb-s-amber", words: "Interrupted" },
   held: { icon: MessageSquareWarning, tone: "text-wb-s-amber", words: "Held for you" },
   budget: { icon: Gauge, tone: "text-wb-s-amber", words: "Budget" },
   made: { icon: Sparkles, tone: "text-primary", words: "New item" },
@@ -49,9 +50,9 @@ let listening = false;
 function listenOnce() {
   if (listening) return;
   listening = true;
-  // A notice comes, is marked, or what one tells of moves on (an ask answered, a message let go, an item merged,
-  // discarded or moved to another step).
-  listenReread([["notices"]], (e) => ["notice", "answer", "permission", "message", "state", "workflow"].includes(e.kind), { ms: 150, mode: "debounce" });
+  // A notice comes, is marked, or what one tells of moves on (an ask answered, a message let go or dropped, which says
+  // only message_state, an item merged, discarded or moved to another step).
+  listenReread([["notices"]], (e) => ["notice", "answer", "permission", "message", "message_state", "state", "workflow"].includes(e.kind), { ms: 150, mode: "debounce" });
 }
 function useNotices() {
   listenOnce();
