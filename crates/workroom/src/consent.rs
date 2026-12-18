@@ -1361,23 +1361,22 @@ pub fn accept_here(home: &Path, f: &Facts, version: &str, via: &str) -> Result<(
 pub fn main(args: &[String]) -> ExitCode {
     let mut words = Vec::new();
     let mut home = None;
-    let mut it = args.iter();
+    let mut it = crate::cmdline::Words::new(args);
     while let Some(w) = it.next() {
-        match w.as_str() {
-            "--home" => home = it.next().cloned(),
+        match w {
+            // Without its folder, the default one.
+            "--home" => home = it.value(w).ok(),
             other => words.push(other.to_string()),
         }
     }
     let usage = || {
-        eprintln!("usage: workroom consent show | accept VERSION | withdraw   [--home DIR]");
-        ExitCode::from(2)
+        crate::cmdline::usage(
+            "usage: workroom consent show | accept VERSION | withdraw   [--home DIR]",
+        )
     };
     let (home, facts) = match facts_here(home) {
         Ok(x) => x,
-        Err(why) => {
-            eprintln!("workroom consent: {why}");
-            return ExitCode::FAILURE;
-        }
+        Err(why) => return crate::cmdline::failed("consent", why),
     };
     let file = crate::paths::record_file(&home);
     let words: Vec<&str> = words.iter().map(String::as_str).collect();
@@ -1407,10 +1406,7 @@ pub fn main(args: &[String]) -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
-        Err(why) => {
-            eprintln!("workroom consent: {why}");
-            ExitCode::FAILURE
-        }
+        Err(why) => crate::cmdline::failed("consent", why),
     }
 }
 

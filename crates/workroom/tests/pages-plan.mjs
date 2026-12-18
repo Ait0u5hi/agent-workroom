@@ -19,7 +19,8 @@ try {
 
   await w.open("overview");
   const need = `#needs-list .need[data-task='${planned}']`;
-  await b.wait(need, 15000);
+  // The row comes first, and what is asked fills it in when the page has read it.
+  await b.until(`/wants to start on its plan/.test(document.querySelector(${JSON.stringify(need)})?.innerText ?? '')`, "the plan in Needs you", 15000).catch(() => {});
   const needText = await b.text(need);
   ok(/wants to start on its plan/.test(needText) && /Fix the parser/.test(needText) && !/\{\}/.test(needText),
     "Needs you says the agent wants to start on its plan, and shows its start", needText);
@@ -74,7 +75,7 @@ try {
   const second = await waitFor(async () => { const q = await asked(again); return q && q.id !== first.id ? q : null; }, "the second plan to ask too");
   ok(/Two/.test(second.input?.plan ?? ""), "the second plan is asked about again", JSON.stringify(second));
   await post(`/api/permissions/${second.id}/answer`, { decision: "deny" });
-  await sleep(300);
+  await waitFor(async () => (await asked(again))?.id !== second.id, "the denied plan to be answered", 10000);
 
   // A step that only reads (`access: read`): an item in plan mode does not plan first there, as there is nothing it
   // could carry out. A plan request its agent sends anyway says the agent can only read here, and letting it go on

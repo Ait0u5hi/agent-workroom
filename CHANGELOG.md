@@ -28,6 +28,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Contributors: `make hooks` says what to run (`make setup`, once per clone; its worktrees share it), and in a copy
   in no git repository, such as a sandbox's, it says NOT RUN instead of failing; the public-text check's tests make
   their own repositories there too, with `GIT_DIR` pointing nowhere (#264).
+- The page checks wait for what they need (an element, a text, the page settled) instead of fixed sleeps, so they run
+  faster and fail less on a busy machine (#229).
 - New task takes attachments as the reply box does (Attach files, a paste, a drop), and they go with the task's
   prompt. A file that is neither text nor a picture (a PDF, a spreadsheet) is no longer refused: it is saved in the
   agent's work copy as `.workroom/attachments/NAME`, kept out of commits, and the message tells the agent its path.

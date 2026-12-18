@@ -38,7 +38,7 @@ pub(super) fn usage() -> ExitCode {
     eprintln!(
         "organizations are folders of files beside the settings file (orgs/ID/org.md, orgs/ID/agents/): `workroom config orgs` reads and checks them"
     );
-    ExitCode::from(2)
+    ExitCode::from(crate::cmdline::CALLED_WRONGLY)
 }
 
 pub(super) fn shown(v: &str) -> String {
@@ -53,10 +53,7 @@ pub(super) fn shown(v: &str) -> String {
 pub fn main(args: &[String]) -> ExitCode {
     let mut settings = match Settings::load() {
         Ok(s) => s,
-        Err(why) => {
-            eprintln!("workroom config: {why}");
-            return ExitCode::FAILURE;
-        }
+        Err(why) => return crate::cmdline::failed("config", why),
     };
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     let known = |key: &str| env_of_key(key).is_some();
@@ -134,7 +131,7 @@ pub(super) fn project_main(settings: &mut Settings, dir: &str, words: &[&str]) -
         Ok(d) => d,
         Err(why) => {
             eprintln!("workroom config: {why}");
-            return ExitCode::from(2);
+            return ExitCode::from(crate::cmdline::CALLED_WRONGLY);
         }
     };
     let known = |key: &str| PROJECT_KEYS.contains(&key);

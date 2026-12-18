@@ -187,10 +187,7 @@ fn clear(settings: &Settings) -> Result<String, String> {
 pub fn main(args: &[String]) -> ExitCode {
     let settings = match Settings::load() {
         Ok(s) => s,
-        Err(why) => {
-            eprintln!("workroom password: {why}");
-            return ExitCode::FAILURE;
-        }
+        Err(why) => return crate::cmdline::failed("password", why),
     };
     let done = match args
         .iter()
@@ -209,20 +206,14 @@ pub fn main(args: &[String]) -> ExitCode {
                 }
             })
         }
-        _ => {
-            eprintln!("usage: workroom password set | clear | status");
-            return ExitCode::from(2);
-        }
+        _ => return crate::cmdline::usage("usage: workroom password set | clear | status"),
     };
     match done {
         Ok(text) => {
             println!("{text}");
             ExitCode::SUCCESS
         }
-        Err(why) => {
-            eprintln!("workroom password: {why}");
-            ExitCode::FAILURE
-        }
+        Err(why) => crate::cmdline::failed("password", why),
     }
 }
 

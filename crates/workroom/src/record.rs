@@ -81,23 +81,22 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         reversible: None,
         reverses: None,
     };
-    let mut it = args.iter();
-    while let Some(w) = it.next() {
-        let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
-        match w.as_str() {
-            "--ledger" => a.ledger = Some(value("--ledger")?),
-            "--home" => a.home = Some(value("--home")?),
-            "--in" => a.infile = Some(value("--in")?),
+    let mut words = crate::cmdline::Words::new(args);
+    while let Some(w) = words.next() {
+        match w {
+            "--ledger" => a.ledger = Some(words.value(w)?),
+            "--home" => a.home = Some(words.value(w)?),
+            "--in" => a.infile = Some(words.value(w)?),
             "--json" => a.json = true,
             "--entry" => a.entry = true,
-            "--actor" => a.actor = Some(value("--actor")?),
-            "--area" => a.area = Some(value("--area")?),
-            "--option" => a.options.push(value("--option")?),
-            "--choice" => a.choice = Some(value("--choice")?),
-            "--reason" => a.reason = Some(value("--reason")?),
-            "--tier" => a.tier = Some(value("--tier")?),
-            "--reversible" => a.reversible = Some(value("--reversible")?),
-            "--reverses" => a.reverses = Some(value("--reverses")?),
+            "--actor" => a.actor = Some(words.value(w)?),
+            "--area" => a.area = Some(words.value(w)?),
+            "--option" => a.options.push(words.value(w)?),
+            "--choice" => a.choice = Some(words.value(w)?),
+            "--reason" => a.reason = Some(words.value(w)?),
+            "--tier" => a.tier = Some(words.value(w)?),
+            "--reversible" => a.reversible = Some(words.value(w)?),
+            "--reverses" => a.reverses = Some(words.value(w)?),
             s if s.starts_with('-') => return Err(format!("unknown option {s}")),
             s if a.sub.is_none() => a.sub = Some(s.to_string()),
             s => return Err(format!("unexpected word {s}")),
@@ -380,5 +379,39 @@ fn decisions(a: &Args) -> Out {
         }
     } else {
         ok(decision::weekly_text(&rows))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn said(words: &[&str]) -> (u8, String) {
+        let args: Vec<String> = words.iter().map(|w| w.to_string()).collect();
+        let out = run(&args, &mut std::io::empty());
+        (out.code, out.stderr)
+    }
+
+    #[test]
+    fn a_wrong_call_says_what_is_wrong_and_ends_with_two() {
+        let wrong = |m: &str| (2, format!("workroom record: {m}\n"));
+        assert_eq!(said(&["--home"]), wrong("--home needs a value"));
+        assert_eq!(
+            said(&["verify", "--option"]),
+            wrong("--option needs a value")
+        );
+        assert_eq!(said(&["--bogus"]), wrong("unknown option --bogus"));
+        assert_eq!(said(&["verify", "extra"]), wrong("unexpected word extra"));
+        assert_eq!(said(&["nope"]), wrong("unknown command nope"));
+        // A value spelled like an option is still the value.
+        let args: Vec<String> = ["--reason", "--json", "decide"]
+            .iter()
+            .map(|w| w.to_string())
+            .collect();
+        let a = parse_args(&args).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            (a.reason.as_deref(), a.json, a.sub.as_deref()),
+            (Some("--json"), false, Some("decide"))
+        );
     }
 }

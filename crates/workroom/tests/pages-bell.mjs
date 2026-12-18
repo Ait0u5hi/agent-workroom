@@ -29,7 +29,6 @@ try {
   await b.wait(PANEL, 5000);
   ok(/Nothing new/.test(await b.text(PANEL)), "with nothing to tell, the list says what will show there", await b.text(PANEL));
   await b.key("Escape");
-  await sleep(300);
 
   // Three things happen while the page is on the Overview.
   const letter = (await post("/api/tasks", { project_id: pid, title: "Write the spring letter", prompt: "say The letter is drafted." })).id;
@@ -67,7 +66,8 @@ try {
   // What the person has open counts as read by itself.
   await post(`/api/tasks/${letter}/prompt`, { text: "say A second draft." });
   await waitFor(async () => (await notices()).notices.filter((n) => n.kind === "ready").length === 2, "the second ready notice");
-  await sleep(800);
+  // The page marks it read when it hears of it.
+  await waitFor(async () => (await notices()).notices.find((n) => n.kind === "ready")?.read, "the notice open in front of the person to be read", 10000).catch(() => {});
   const second = (await notices()).notices.find((n) => n.kind === "ready");
   ok(second.read === true && (await notices()).unread === 2, "a notification about the item open in front of you counts as read at once", JSON.stringify(second));
 
@@ -120,7 +120,6 @@ try {
   const heldRow = await b.text(`${PANEL} [data-kind=held]`);
   ok(/no longer held/.test(heldRow) && !/waits for you/.test(heldRow), "dropped elsewhere, the notification says it is no longer held, without a reload", heldRow);
   await b.key("Escape");
-  await sleep(300);
 
   // An item its workflow brings to Done by the person's choice, its work not merged: the notification that said it
   // was ready says what is left, Needs you offers Finish (asked first), and once merged the notification says so.
@@ -151,7 +150,6 @@ try {
     "its notification no longer says only that it is ready: it says Finish is left, into main", await b.evaluate(`${told}.innerText`));
   await w.shot?.("bell-finish-left.png");
   await b.key("Escape");
-  await sleep(300);
   await b.click(`${card} .need-finish`);
   await b.wait("[data-slot=alert-dialog-content]", 10000);
   ok(/Add this task's work to main\?/.test(await b.text("[data-slot=alert-dialog-content]")) && /1 file changed\. In git words: 1 commit,/.test(await b.text("[data-slot=alert-dialog-content]")),
@@ -165,7 +163,6 @@ try {
   ok(await b.evaluate(`!!${told}?.querySelector('[data-now=merged]') && ${told}.innerText.includes('Was ready for you')`),
     "a notification about an item that was merged since says so, not that it is ready", await b.evaluate(`${told}?.innerText`));
   await b.key("Escape");
-  await sleep(300);
 
   // Something to show in the pictures.
   const more = (await post("/api/tasks", { project_id: pid, title: "Plan the garden party for the whole street, with a rain plan", prompt: "say Here is the plan, with a tent if it rains." })).id;
@@ -179,7 +176,7 @@ try {
       await b.evaluate(`localStorage.setItem('workroom.theme', '${theme}')`);
       await b.goto(`${w.url}#overview`);
       await b.reload();
-      await sleep(800);
+      await b.settle();
       if (size === "phone") {
         await b.wait("#bell-top", 15000);
         ok(await b.evaluate(`!!document.querySelector('#bell-top [data-unread]')`), `phone ${theme}: the top bar's bell shows the count`);
@@ -189,7 +186,7 @@ try {
         await b.click("#bell");
       }
       await b.wait(`${PANEL} [data-notice]`, 10000);
-      await sleep(500);
+      await b.settle();
       ok(await b.evaluate("document.documentElement.classList.contains('dark')") === (theme === "dark"), `${size} ${theme}: the page is in the ${theme} look`);
       const ratio = await b.evaluate(CONTRAST(PANEL));
       ok(ratio >= 7, `${size} ${theme}: the list's title reads against it (contrast ${ratio}:1)`, String(ratio));
@@ -201,7 +198,6 @@ try {
       if (size === "phone") ok(box[3] >= box[5] - 2, "phone: the list rises from the bottom", JSON.stringify(box));
       await w.shot?.(`bell-${size}-${theme}.png`);
       await b.key("Escape");
-      await sleep(300);
     }
   }
   await b.viewport();

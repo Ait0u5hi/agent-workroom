@@ -102,19 +102,14 @@ fn new_work_reach(settings: &Settings, data: &Path) -> Option<String> {
     ))
 }
 
-fn run(args: &[String]) -> Result<bool, String> {
+/// The words of `workroom setup`: the version of "Before you start" to accept, and the data folder.
+fn parse(args: &[String]) -> Result<(Option<String>, Option<String>), String> {
     let (mut accept, mut home) = (None, None);
-    let mut it = args.iter();
-    while let Some(w) = it.next() {
-        match w.as_str() {
-            "--accept" => {
-                accept = Some(
-                    it.next()
-                        .cloned()
-                        .ok_or("--accept needs the text's version")?,
-                )
-            }
-            "--home" => home = Some(it.next().cloned().ok_or("--home needs a folder")?),
+    let mut words = crate::cmdline::Words::new(args);
+    while let Some(w) = words.next() {
+        match w {
+            "--accept" => accept = Some(words.value_or("--accept needs the text's version")?),
+            "--home" => home = Some(words.value_or("--home needs a folder")?),
             other => {
                 return Err(format!(
                     "unknown word {other}; usage: workroom setup [--accept VERSION] [--home DIR]"
@@ -122,6 +117,11 @@ fn run(args: &[String]) -> Result<bool, String> {
             }
         }
     }
+    Ok((accept, home))
+}
+
+fn run(args: &[String]) -> Result<bool, String> {
+    let (accept, home) = parse(args)?;
     let talk = std::io::stdin().is_terminal();
     let mut settings = Settings::load()?;
 
@@ -254,16 +254,32 @@ pub fn main(args: &[String]) -> ExitCode {
     match run(args) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
-        Err(why) => {
-            eprintln!("workroom setup: {why}");
-            ExitCode::FAILURE
-        }
+        Err(why) => crate::cmdline::failed("setup", why),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_reads_its_options_and_says_what_is_wrong_with_them() {
+        let read = |words: &[&str]| parse(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            read(&["--home", "d", "--accept", "3"]),
+            Ok((Some("3".into()), Some("d".into())))
+        );
+        assert_eq!(read(&[]), Ok((None, None)));
+        assert_eq!(read(&["--home"]), Err("--home needs a folder".into()));
+        assert_eq!(
+            read(&["--accept"]),
+            Err("--accept needs the text's version".into())
+        );
+        assert_eq!(
+            read(&["x"]),
+            Err("unknown word x; usage: workroom setup [--accept VERSION] [--home DIR]".into())
+        );
+    }
 
     #[test]
     fn says_what_new_work_runs_as_and_the_accounts_to_pick_from() {

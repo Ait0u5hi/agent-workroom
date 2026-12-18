@@ -86,7 +86,7 @@ try {
     "picking one that was not offered offers it and makes new work run as it", JSON.stringify(spare));
 
   // On a phone, nothing runs off the side.
-  await b.viewport(390, 844); await sleep(800);
+  await b.viewport(390, 844);
   ok(await fits(), "on a phone, the account step is no wider than the screen");
   await w.shot("setup-accounts-phone.png");
   await b.viewport();
@@ -124,11 +124,11 @@ try {
     "the picture's words for a screen reader say the same", await b.evaluate("document.querySelector('#su-consent .cs-picture').getAttribute('aria-label')"));
   await b.evaluate("document.querySelector('#su-consent .cs-picture').scrollIntoView()");
   await w.shot("setup-consent-picture.png");
-  await b.viewport(390, 844); await sleep(800);
+  await b.viewport(390, 844);
   ok(await fits(), "on a phone, the picture is no wider than the screen");
   await b.evaluate("document.querySelector('#su-consent .cs-picture').scrollIntoView()");
   await w.shot("setup-consent-picture-phone.png");
-  await b.viewport(); await sleep(300);
+  await b.viewport();
   await b.click("#su-agree"); await b.click("#su-next");
   await b.wait("#setup [data-step=project]:not([hidden])", 10000);
   await b.click("#su-next"); await b.wait("#su-prompt", 5000);
@@ -169,7 +169,7 @@ try {
   await b.point(foot.x, foot.y);
   await b.click("#act-update");
   await b.until("!document.querySelector('#toast').hidden", "the note to come in", 10000);
-  await sleep(300);
+  await b.settle();
   ok(await b.evaluate(`document.elementFromPoint(${foot.x}, ${foot.y})?.closest('#toast') !== null`) && /Update from main done/.test(await b.text("#toast")),
     "the update's note says it is done, and came in under the resting pointer", await b.text("#toast"));
   await b.until("document.querySelector('#toast').hidden", "a note under a pointer at rest to go after its time", 9000);

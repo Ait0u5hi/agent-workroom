@@ -13,7 +13,7 @@ const { b, ok, get, post, answer, choose, dialogText, noDialog, press } = w;
 const ALLOW_ITEM = "[...document.querySelectorAll('[role=menuitem]')].find((e) => e.innerText.trim() === 'Allow more turns')";
 // The row menu of a budget, opened as a finger opens it.
 const budgetMenu = async (id) => {
-  await b.evaluate(`document.querySelector('#budget-list li[data-budget=${id}]').scrollIntoView({ block: 'center' })`); await sleep(300);
+  await b.evaluate(`document.querySelector('#budget-list li[data-budget=${id}]').scrollIntoView({ block: 'center' })`); await b.settle();
   await b.tap(`#budget-list li[data-budget=${id}] button[aria-label^='More for']`);
   await b.wait(`#budget-edit-${id}`, 5000);
 };
@@ -25,7 +25,7 @@ try {
   await b.wait("#budget-list li[data-budget=each-item]", 20000);
   await budgetMenu("each-item");
   ok(!(await b.evaluate(`!!${ALLOW_ITEM}`)), "a budget of each item with no item counted yet offers no Allow more turns", await b.text("[role=menu]"));
-  await b.key("Escape"); await sleep(300);
+  await b.key("Escape");
 
   // ---------------------------------------------------------------------------------------------- accounts
   await w.open("accounts");
@@ -129,7 +129,7 @@ try {
     "an ACP profile added through the page keeps its own start words, network list and sign-in file", JSON.stringify(acc));
   // Its edit form shows them back, and a change of its words is saved as typed.
   await b.wait("#account-list li[data-account=fast-local-agent]");
-  await b.evaluate("document.querySelector('#account-list li[data-account=fast-local-agent]').scrollIntoView({ block: 'center' })"); await sleep(300);
+  await b.evaluate("document.querySelector('#account-list li[data-account=fast-local-agent]').scrollIntoView({ block: 'center' })"); await b.settle();
   await b.tap("#account-list li[data-account=fast-local-agent] button[aria-label^='More for']");
   await b.click("#account-edit-fast-local-agent");
   await b.wait("#account-form input[name=args]");
@@ -307,7 +307,7 @@ try {
   ok(/Choose the item to let past it/.test(await dialogText()) && (await left()) === 0, "Allow on a budget of each item asks which item first, and allows nothing", await dialogText());
   await b.click("#allow-form button[aria-label=Item]");
   await b.until(`[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.includes('Item #${cut.id}'))`, "the item in the menu");
-  await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.includes('Item #${cut.id}')).click()`); await sleep(200);
+  await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.includes('Item #${cut.id}')).click()`); await b.settle();
   await b.click("#allow-form-save"); await noDialog();
   ok((await left()) === 3, "with the item chosen, its turns are allowed", String(await left()));
 
@@ -343,7 +343,7 @@ try {
   await b.reload(); await w.open("tools");
   await b.wait("#tool-list li[data-tool=padded]", 10000);
   const editPadded = async () => {
-    await b.evaluate("document.querySelector('#tool-list li[data-tool=padded]').scrollIntoView({ block: 'center' })"); await sleep(300);
+    await b.evaluate("document.querySelector('#tool-list li[data-tool=padded]').scrollIntoView({ block: 'center' })"); await b.settle();
     await b.tap("#tool-list li[data-tool=padded] button[aria-label^='More for']");
     await b.click("#tool-edit-padded"); await b.wait("#tool-form");
   };
@@ -367,7 +367,7 @@ try {
   // ---------------------------------------------------------------------------------------------- a phone
   await b.viewport(390, 844);
   for (const view of ["accounts", "usage", "tools"]) {
-    await w.open(view); await sleep(800);
+    await w.open(view);
     const over = await b.evaluate(`Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector('#view-${view}').scrollWidth - document.querySelector('#view-${view}').clientWidth)`);
     ok(over <= 0, `on a phone, the ${view} page is not wider than the screen`, `${over}px too wide`);
     await w.shot(`${view}-phone.png`);

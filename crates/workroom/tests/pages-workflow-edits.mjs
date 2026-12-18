@@ -12,17 +12,33 @@ const hash = () => b.evaluate("location.hash");
 const toast = () => b.evaluate("document.querySelector('#toast')?.hidden ? '' : document.querySelector('#toast')?.innerText ?? ''");
 // A menu item, a dialog's button or any element by its words, clicked.
 // A field that is kept when it is left: typed, then Enter.
-const fill = async (css, text) => { await b.type(css, text); await b.key("Enter"); await sleep(150); };
+const fill = async (css, text) => { await b.type(css, text); await b.key("Enter"); };
 const saved = () => b.until(`document.querySelector('#wf-save')?.innerText.includes('Saved')`, "the save");
-// The page's requests whose body or address matches, answered `ms` later than the program answers them, `times` times.
+// The page's requests whose body or address matches, answered `ms` later than the program answers them, `times` times:
+// a slow program, played by time. window.__held counts the answers held back (asked) and given (back); window.__checks
+// counts the page's checks of a text answered, held or not.
 const slow = (match, ms, times = 1) => b.evaluate(`(() => {
   const f = window.__fetch ?? window.fetch; window.__fetch = f; let left = ${times};
+  window.__held = { asked: 0, back: 0 }; window.__checks = window.__checks ?? 0;
   window.fetch = async (u, o) => {
     const r = await f(u, o);
-    if (left > 0 && (${match})(String(u), o?.method ?? "GET", String(o?.body ?? ""))) { left--; await new Promise((ok) => setTimeout(ok, ${ms})); }
+    if (left > 0 && (${match})(String(u), o?.method ?? "GET", String(o?.body ?? ""))) {
+      left--; window.__held.asked++; await new Promise((ok) => setTimeout(ok, ${ms})); window.__held.back++;
+    }
+    if (String(o?.body ?? "").includes('"check":true')) window.__checks++;
     return r;
   };
 })()`);
+// Does `act`, then waits for the page's next check of its text to be answered: it asks 350 ms after the last change.
+const checkedAfter = async (act) => {
+  await slow("() => false", 0, 0);
+  const before = await b.evaluate("window.__checks");
+  await act();
+  await b.until(`window.__checks > ${before}`, "the check of the text", 10000);
+  await b.settle();
+};
+// The answers held back by `slow`, all given, and the page settled after them.
+const heldBack = async () => { await b.until("window.__held.back >= window.__held.asked", "the held answers", 10000); await b.settle(); };
 const head = (id, name) => `schema: 1\nid: ${id}\nname: ${name}\nstart: draft\n\nsteps:\n`;
 const STEPS = `  - id: draft
     name: Draft
@@ -47,7 +63,7 @@ const fresh = async (id, text = head(id, id) + STEPS) => {
   await post("/api/orgs/default/workflows", { text });
   await b.goto(`${w.url}#workflows/default/${id}`);
   await b.wait(node("draft"), 20000);
-  await sleep(300);
+  await b.settle();
 };
 let org2 = "letters-desk";
 // Each part on its own: one that breaks is counted, and the next still runs.
@@ -60,10 +76,12 @@ try {
     await slow(`(u, m, body) => body.includes('"check":true')`, 2500);
     await b.click("#wf-add-step");
     await b.wait(node("new-step"));
-    await sleep(700); // the check of this text is asked, and its answer held back
+    await b.until("window.__held.asked >= 1", "the check of this text to be asked, and its answer held back", 10000);
     await b.click("#wf-add-step");
     await b.wait(node("new-step-2"));
-    await sleep(3200); // the held answer comes back, after the answer about the newer text
+    // The held answer comes back, after the answer about the newer text.
+    await b.until("window.__held.back >= 1 && window.__checks >= 2", "the held answer to come back", 10000);
+    await b.settle();
     ok(await b.visible(node("new-step-2")), "a reading of an older text that comes back late does not take away a step added since");
     await b.click("#wf-add-step");
     await b.wait(node("new-step-3"), 5000).catch(() => {});
@@ -80,11 +98,9 @@ try {
     await b.wait("#wf-word-next");
     await b.evaluate("document.querySelector('#toast').hidden = true");
     await fill("#wf-word-next", "go_on");
-    await sleep(300);
     ok(!(await b.evaluate("!!document.querySelector('[data-outcome=go_on]')")) && /dashes/.test(await toast()),
       "an outcome word with an underscore is refused on the page, in the program's words", await toast());
     await fill("#wf-word-next", "a".repeat(41));
-    await sleep(300);
     ok(!(await b.evaluate(`!!document.querySelector('[data-outcome=${"a".repeat(41)}]')`)) && (await b.evaluate("!!document.querySelector('[data-outcome=next]')")),
       "an outcome word longer than 40 is refused");
     await fill("#wf-word-next", "go-on");
@@ -96,14 +112,13 @@ try {
     await fresh("value-comment");
     await b.tap("#wf-tab-text");
     await b.wait("#wf-text");
-    await b.type("#wf-text", (await view("value-comment")).text.replace("    name: Check\n", "    name:   # named later\n"));
-    await sleep(600);
+    const commented = (await view("value-comment")).text.replace("    name: Check\n", "    name:   # named later\n");
+    await checkedAfter(() => b.type("#wf-text", commented));
     await b.tap("#wf-tab-graph");
     await b.wait(node("check"));
     await b.evaluate(`document.querySelector(${JSON.stringify(node("check"))}).click()`);
     await b.wait("#wf-step-name");
     await fill("#wf-step-name", "Checking");
-    await sleep(300);
     await b.click("#wf-save");
     await saved().catch(() => {});
     const vc = await view("value-comment");
@@ -139,7 +154,7 @@ try {
       await fill("#wf-step-name", name);
       const id = name.toLowerCase();
       await b.wait(node(id));
-      if (agent) { await b.click("#wf-panel [aria-label='Agent']"); await choose(agent); await sleep(200); }
+      if (agent) { await b.click("#wf-panel [aria-label='Agent']"); await choose(agent); await b.settle(); }
       return id;
     };
     await w.open("workflows");
@@ -186,7 +201,6 @@ try {
     await b.wait("#wf-idle-save", 5000);
     ok(/Planning: nothing starts its agent/.test(await b.text("#wf-idle-save")), "Save names the step whose agent would not start", await b.text("#wf-idle-save"));
     await press("Go back", "[role=alertdialog] button");
-    await sleep(300);
     ok((await view("plan-and-build")).text === made.text && (await b.text("#wf-save")).includes("Save"), "Go back saves nothing");
     await b.click("#wf-save");
     await press("Save anyway", "[role=alertdialog] button");
@@ -218,8 +232,7 @@ try {
     await b.tap("#wf-tab-text");
     await b.wait("#wf-text");
     const t = (await view("text-edits")).text;
-    await b.type("#wf-text", t.replace("    outcomes:\n      next: check\n", "").replace("  - id: check\n    name: Check\n    category: active\n", ""));
-    await sleep(900);
+    await checkedAfter(() => b.type("#wf-text", t.replace("    outcomes:\n      next: check\n", "").replace("  - id: check\n    name: Check\n    category: active\n", "")));
     await b.tap("#wf-tab-graph");
     await b.gone(node("check"));
     await b.until("!location.hash.includes('step=')", "the address to let the step go", 5000).catch(() => {});
@@ -229,11 +242,10 @@ try {
     ids.forEach((id, i) => { long += `  - id: ${id}\n    name: ${id}\n    category: ${i + 1 < ids.length ? "active" : "done"}\n` + (i + 1 < ids.length ? `    outcomes:\n      next: ${ids[i + 1]}\n` : ""); });
     await b.tap("#wf-tab-text");
     await b.wait("#wf-text");
-    await b.type("#wf-text", long);
-    await sleep(900);
+    await checkedAfter(() => b.type("#wf-text", long));
     await b.tap("#wf-tab-graph");
     await b.wait(node("shipped"), 5000);
-    await sleep(800);
+    await b.settle();
     const seen = await b.evaluate(`(() => { const g = document.querySelector('#wf-graph').getBoundingClientRect(); const r = document.querySelector(${JSON.stringify(node("draft"))}).getBoundingClientRect();
       return r.top >= g.top && r.bottom <= g.bottom && r.left >= g.left && r.right <= g.right ? "" : JSON.stringify([g.top, g.bottom, r.top, r.bottom]); })()`);
     ok(seen === "", "after a long workflow is written in the Text tab, its start is in sight in the graph", seen);
@@ -265,9 +277,9 @@ try {
     const theirs = await view("save-over");
     await post("/api/orgs/default/workflows/save-over", { text: theirs.text.replace("name: save-over", "name: Theirs"), base_sha: theirs.sha });
     await b.until("window.__reads > 0", "the page to read their version");
-    await sleep(300);
+    await b.settle();
     await b.click("#wf-save");
-    await sleep(1000);
+    await b.settle(5000);
     const after = await view("save-over");
     ok(after.name === "Theirs" && after.workflow.steps.find((s) => s.id === "draft").name === "Draft",
       "a change made from an older version is refused, not written over a save made meanwhile", after.text);
@@ -308,15 +320,17 @@ try {
     // The organizations are read after the page is drawn, so the one shown changes from the removed one to the built-in.
     await b.goto(w.url);
     const stop = await b.onLoad(`(() => { const f = window.fetch; window.fetch = async (u, o) => {
-      const r = await f(u, o); if (String(u) === "/api/orgs" && (o?.method ?? "GET") === "GET") await new Promise((ok) => setTimeout(ok, 1500)); return r; }; })()`);
+      const r = await f(u, o); if (String(u) === "/api/orgs" && (o?.method ?? "GET") === "GET") { await new Promise((ok) => setTimeout(ok, 1500)); window.__orgsBack = true; } return r; }; })()`);
     await b.evaluate(`location.hash = "workflows/${org2}/letters"`);
     // Set after the page went there, which takes that organization as this browser's choice.
-    await sleep(500);
+    await b.until(`localStorage.getItem('workroom.org') === ${JSON.stringify(org2)}`, "the organization to be this browser's choice", 10000);
     await b.evaluate("localStorage.setItem('workroom.org', 'removed-since')");
     await b.reload();
     await stop();
     await b.wait(node("draft"), 20000).catch(() => {});
-    await sleep(2000);
+    // The organizations, read late (a slow program, played by time above), have come.
+    await b.until("window.__orgsBack", "the organizations' late answer", 10000).catch(() => {});
+    await b.settle();
     ok((await hash()) === `#workflows/${org2}/letters` && await b.visible(node("draft")),
       "a link to another organization's workflow opens it, also when the organization chosen before is gone", await hash());
     // Another organization chosen in the left column takes the page back to its list.
@@ -334,7 +348,7 @@ try {
     await slow(`(u, m, body) => m === 'POST' && u.endsWith('/api/orgs/default/workflows') && !body.includes('"check":true')`, 1500);
     await b.click("#wf-new-make");
     await b.evaluate("location.hash = 'board'");
-    await sleep(2500);
+    await heldBack();
     ok((await hash()) === "#board" && (await get("/api/orgs/default/workflows")).workflows.some((x) => x.id === "made-meanwhile"),
       "a workflow made while the person went to another page is made, and the page stays where they went", await hash());
     await w.open("agents");
@@ -344,7 +358,7 @@ try {
     await slow(`(u, m) => m === 'POST' && u.endsWith('/api/orgs/default/agents')`, 1500);
     await b.click("#ag-save");
     await b.evaluate("location.hash = 'board'");
-    await sleep(2500);
+    await heldBack();
     ok((await hash()) === "#board" && (await get("/api/orgs/default/agents")).agents.some((a) => a.id === "saved-meanwhile"),
       "an agent saved while the person went to another page is saved, and the page stays where they went", await hash());
   });
