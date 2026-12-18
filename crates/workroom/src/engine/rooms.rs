@@ -28,7 +28,7 @@ const MAX_CATCH_UP: usize = 24_000;
 /// One room is moved on by one thread at a time: the person's message, a turn's end and a stop.
 static TURNING: Mutex<()> = Mutex::new(());
 
-/// An @word of a text: `@` then letters, digits, `-` and `_`, not after a letter or digit (so an address `a@b.c`
+/// An @word of a text: `@` then letters, digits, `-` and `_`, not after a letter or digit (so an address `a@b.c` <!-- leak-gate: allow an example address, names nobody -->
 /// names nobody), and not in `code` (between backticks, a fenced block too). `path` says the word goes on as a path
 /// or a dotted name does (`@types/node`, `@example.org`).
 struct Mention {
@@ -955,7 +955,7 @@ mod tests {
             (vec![], vec![])
         );
         assert_eq!(
-            addressed("use `@dataclass` here, and\n```\n@decorator\n```\n", &ids),
+            addressed("use `@dataclass` here, and\n```\n@decorator\n```\n", &ids), // leak-gate: allow a test string, an escaped newline before a decorator, no address
             (vec![], vec![])
         );
         assert_eq!(unknown("a bare @dataclass", &ids), vec!["dataclass"]);

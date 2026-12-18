@@ -2163,7 +2163,7 @@ mod tests {
             "4;a\rb\r\nwiki\r\n0\r\n\r\n",
             "4;a\0b\r\nwiki\r\n0\r\n\r\n",
             "4 ;a=b\r\nwiki\r\n0\r\n\r\n",
-            "4\r\nwiki\r\n0\r\nX-Api-Key: smuggled\r\n\r\n",
+            "4\r\nwiki\r\n0\r\nX-Api-Key: smuggled\r\n\r\n", // leak-gate: allow a smuggled-header test fixture, no key
             "4\r\nwiki\r\n0\r\nX-A: 1\r\n folded\r\n\r\n",
         ] {
             let mut conn = BufReader::new(UnixStream::connect(&sock).unwrap());
