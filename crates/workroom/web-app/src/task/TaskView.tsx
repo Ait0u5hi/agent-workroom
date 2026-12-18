@@ -15,7 +15,7 @@ import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
 import { AskCard } from "./Asks";
-import { chatView, reportOf, steersIn } from "./chatView";
+import { chatView, pastTasks, reportOf, steersIn } from "./chatView";
 import { BlockView } from "./Conversation";
 import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversation";
 import { Details } from "./Details";
@@ -115,6 +115,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   const bridge = useMemo<Bridge>(() => ({
     send: (t, a) => latest.current!.send(t, a), stop: () => latest.current!.stop(), queue: (q, a, b) => latest.current!.queue(q, a, b),
     config: (b, w) => latest.current!.config(b, w), files: (q) => latest.current!.files(q), ours: (n) => latest.current!.ours(n),
+    tasks: (q) => latest.current!.tasks(q), summary: (n) => latest.current!.summary(n),
     usable: (n) => latest.current!.usable(n), toast: (t, b) => latest.current!.toast(t, b),
   }), []);
   // Discarding asks first, in the page's own dialog: the safe choice first, the one that removes in red.
@@ -240,6 +241,9 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       else if (before) queryClient.setQueryData(["task", id], (old: any) => (old ? { ...old, task: { ...old.task, ...Object.fromEntries(Object.keys(body).map((k) => [k, before.task[k]])) } } : old));
     },
     files: (q) => api("GET", `/api/tasks/${id}/files?q=${encodeURIComponent(q)}`).catch(() => null),
+    tasks: (q) => pastTasks(st, id, q),
+    // Built by the server from the task; a refusal says why in a toast.
+    summary: (n) => api("GET", `/api/tasks/${n}/summary`).catch((e: Error) => { toast(e.message, true); return null; }),
     ours: (name) => { ours(name); },
     usable: (name) => !!SLASH[name] && show[SLASH[name]],
     toast: (text, bad) => toast(text, bad),
@@ -388,7 +392,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
       </div>
       <div id="asks" ref={asks}>{perms.map((p) => <AskCard key={p.id} p={p} v={v} projectName={projectName} speaker={task.speaker} />)}</div>
       <div className="composer" id="composer"><ChatBox key={task.id} view={view} bridge={bridge} /></div>
-      <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files</span>
+      <div className="cm-hint dim small"><span><kbd>Enter</kbd> send</span><span><kbd>Shift</kbd>+<kbd>Enter</kbd> new line</span><span><kbd>/</kbd> commands</span><span><kbd>@</kbd> files and tasks</span>
         <span id="cm-hint-run">{task.state === "working" ? <><kbd>Esc</kbd> stop</> : null}</span></div>
     </section>
   );

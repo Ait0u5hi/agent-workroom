@@ -2,7 +2,8 @@
 // models, thinking levels and commands), kept by the server with the task. A message written while the agent works
 // waits, and goes when that turn ends (Claude Code takes it in after its current step).
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import type { View } from "../chat/Composer";
+import type { PastTask, View } from "../chat/Composer";
+import { placeName } from "../lib/chats";
 import { agentName, capital, kTokens, ordinal, plural, turnFailed } from "../lib/words";
 
 const WORKROOM_COMMANDS: [string, string][] = [["finish", "Merge into the base branch"],
@@ -125,4 +126,17 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
     images: report?.images !== false, maxAttach: MAX_ATTACH,
     textBack,
   };
+}
+
+// The person's other tasks the reply box offers under @, newest first: of every project, and their quick chats, but not
+// this task, nor the chats a team chat's agents answer in (their words are the team chat's). Words after the @ find a
+// task whose title holds them; a word cannot hold a space, so "find-where" finds "Find where…" too.
+const MAX_PAST_TASKS = 12;
+const dashed = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-");
+export function pastTasks(st: any, self: number, q: string): PastTask[] {
+  const w = q.trim().toLowerCase();
+  return (st?.tasks ?? [])
+    .filter((t: any) => t.id !== self && !t.room && (!w || String(t.title ?? "").toLowerCase().includes(w) || dashed(String(t.title ?? "")).includes(w)))
+    .slice(0, MAX_PAST_TASKS)
+    .map((t: any) => ({ id: t.id, title: t.title || `Task ${t.id}`, project: placeName(st, t.project_id), task: t }));
 }

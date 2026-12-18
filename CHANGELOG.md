@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- @ a past task: typing `@` in a task's reply box lists your other tasks, of every project, under Tasks, after the
+  files. One picked goes with the message as its summary (`task-N-its-title.md`), which Workroom builds from the task
+  (`GET /api/tasks/N/summary`): title, project, state, first prompt, the agent's last reply and the files it changed.
+  Agents still never reach another project; the record says you referred to the task (`task.referred`).
 - Security: words of your own that start an ACP agent (`agent.args`), which can turn off the program's own sandbox or
   questions, are named in "Before you start", and a change to them asks again.
 - Security: "always allow" given for a program alone (`make`, `git`) no longer covers an option before what it
