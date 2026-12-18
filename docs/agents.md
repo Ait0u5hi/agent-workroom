@@ -824,10 +824,11 @@ Each turn is one run of the program behind the session's fence, as with Claude C
    rest are other tools. The rules answer, or the person does in the page, and Workroom picks the agent's option that
    allows or refuses once. "Always allow" in the page is remembered for that kind of call in the task, or in every
    task of the project; on `execute` it can hold only for commands that start with the same words, and never for
-   words that would let any code through (`bash -lc`, `python3 -c`, `sudo bash`), so an agent that sends each
-   command as `bash -lc '...'` is asked about each one, or allowed every command. An `execute`
-   call that gives its command as a list of words is one program run with those words, and is judged so: a `;` or
-   `|` among them is a word the program gets, never the start of another command.
+   words that would let any code through (`bash -lc`, `python3 -c`, `sudo bash`). An `execute` call that gives its
+   command as a list of words is one program run with those words, and is judged so: a `;` or `|` among them is a
+   word the program gets, never the start of another command. The one exception is a list of exactly a shell (`bash`,
+   `sh`, `zsh`, `dash`), `-c` or `-lc`, and a line, which is how most ACP agents send every command: that shell runs
+   the line, so the line is judged as Claude Code's commands are, part by part.
 7. When the prompt ends, Workroom closes the program's input, brings the work back and commits it.
 
 Workroom's note says where the agent runs and how its work comes back. It does not ask an agent to report its
