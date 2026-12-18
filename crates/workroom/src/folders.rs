@@ -1,5 +1,6 @@
 //! Finding a folder to make a project: the folders in one folder, the git repositories under one, and what a folder git
-//! does not track holds. All of it reads names and sizes and changes nothing. Links are never followed.
+//! does not track holds. All of it reads names and sizes and changes nothing. A listing follows a link to a folder, as
+//! opening it would, so a linked folder can be browsed to; a scan and a count of contents never follow a link.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -22,6 +23,12 @@ pub struct Listing {
 
 fn is_repo(dir: &Path) -> bool {
     dir.join(".git").is_dir()
+}
+
+/// `dir` holds a `.git` folder of its own, not a link to one elsewhere: what a scan counts as a repository, so it
+/// never reads the files of a folder outside what it walks.
+fn is_plain_repo(dir: &Path) -> bool {
+    std::fs::symlink_metadata(dir.join(".git")).is_ok_and(|m| m.is_dir())
 }
 
 pub fn list(dir: &Path, hidden: bool, max: usize) -> Result<Listing, String> {
@@ -112,7 +119,7 @@ pub fn scan(root: &Path, budget: &Budget) -> Scan {
             break;
         }
         looked += 1;
-        if is_repo(&dir) {
+        if is_plain_repo(&dir) {
             found.push(found_at(&dir));
             continue;
         }
@@ -323,6 +330,30 @@ mod tests {
             ..budget
         };
         assert!(scan(t.path(), &small).cut);
+    }
+
+    #[test]
+    fn a_scan_follows_no_link_and_a_listing_shows_a_linked_folder() {
+        let t = temp("links");
+        repo_at(&t.join("elsewhere/app"), None);
+        let walked = t.join("walked");
+        std::fs::create_dir_all(walked.join("posing")).unwrap();
+        std::os::unix::fs::symlink(t.join("elsewhere/app/.git"), walked.join("posing/.git"))
+            .unwrap();
+        std::os::unix::fs::symlink(t.join("elsewhere/app"), walked.join("linked")).unwrap();
+        let budget = Budget {
+            depth: 4,
+            folders: 100,
+            found: 100,
+            time: Duration::from_secs(5),
+        };
+        let s = scan(&walked, &budget);
+        let names: Vec<&str> = s.found.iter().map(|f| f.name.as_str()).collect();
+        assert!(names.is_empty(), "{names:?}");
+        let l = list(&walked, false, 100).unwrap();
+        let listed: Vec<(&str, bool)> =
+            l.entries.iter().map(|e| (e.name.as_str(), e.git)).collect();
+        assert_eq!(listed, [("linked", true), ("posing", true)]);
     }
 
     #[test]
