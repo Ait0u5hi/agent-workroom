@@ -426,6 +426,21 @@ impl Engine {
         if before.account_text(&id).is_some() {
             return Err(no(409, format!("there is an account {id} already")));
         }
+        // An id that was removed while items or named agents still used it: a new account under it would be another
+        // program that resumes the old one's conversations, the change `change_account` refuses. Refused while
+        // anything uses the id, whatever the new account's kind.
+        let users = self.account_users(&id);
+        if !users.is_empty() {
+            return Err(no(
+                409,
+                format!(
+                    "the id {id} is still used by {}, from an account of that id that was removed: a new account \
+                     under it could resume the old program's conversations. Give the new account another id, or \
+                     merge or discard those items and take the id out of those named agents first",
+                    users.join(", ")
+                ),
+            ));
+        }
         let mut after = before.clone();
         after.put_account(&id, Some(&text));
         // Offered for new tasks in the same write, as an account is in most tools once it is added: `agent.kinds`

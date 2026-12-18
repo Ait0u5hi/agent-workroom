@@ -205,6 +205,12 @@ def accounts(base, others):
               "a task whose account was removed does not run: it is not started with another login", str(outcomes)[:500])
         status, said = h.call("POST", "/api/tasks", {"project_id": project, "title": "Gone", "prompt": "argv", "kind": "b"})
         check(status == 400, "and no new task can choose it", str(said))
+        # Removed and added again under the same id as another program, it would resume the old one's conversations:
+        # refused while an item still uses the id, as a change of kind is.
+        kept = cfg.read_text()
+        status, said = h.call("POST", "/api/accounts", {"id": "b", "kind": "copilot"})
+        check(status == 409 and f"item {tb['id']}" in said.get("error", "") and cfg.read_text() == kept,
+              "an id still used by an item is not taken by a new account, and the file is left as it was", str(said))
         t2 = h.new_task(project, "signinwait 1 sign-in", title="Still", start=True)
         check("sign-in read: default sign-in" in says(h.wait(t2, idle)), "the default login still runs")
         h.kill(signal.SIGTERM)
