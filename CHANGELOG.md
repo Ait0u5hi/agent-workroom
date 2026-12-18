@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Adding an account while new work runs as one that cannot run a turn (no key yet, a server that does not answer, no
+  sign-in for agents) starts with "Use it for new work" on, and says why in the words of the account's row, as setup
+  does; a key or server account no longer counts as ready just because it has no sign-in.
 - Accounts: a login that a project's own settings run is labelled so, and its "Offered for new tasks" switch shows
   whether `agent.kinds` names it, so switching it no longer answers "is not offered" and flips back; an ACP agent's
   login has no switch. `GET /api/accounts` adds `in_agent_kinds` and `offer_switch`.

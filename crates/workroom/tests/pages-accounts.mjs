@@ -145,6 +145,26 @@ try {
     "turned off again, agent.kinds no longer names it, the switch stays off, and nothing is refused", await b.text("#toast"));
   await post(`/api/projects/${w.project.id}/settings`, { key: "agent.kind", unset: true });
 
+  // What new work runs as cannot run a turn (a model server that does not answer): the Add form starts with "Use it
+  // for new work" on, and says why, in the words the account's row uses. A server has no sign-in, so "not signed in"
+  // is not the test of it.
+  const defaultBefore = (await get("/api/settings")).settings.find((x) => x.key === "agent.default")?.file_value ?? null;
+  await post("/api/accounts", { id: "dead-server", kind: "claude", label: "Dead server", base_url: "http://127.0.0.1:9", model: "m", offer: true, default: true });
+  await w.open("accounts");
+  await b.reload();
+  await b.wait("#account-list li[data-account=dead-server] [data-new-work=yes]", 20000);
+  await b.click("#account-add"); await b.wait("#account-form");
+  await b.wait("#account-default", 5000);
+  const useItOn = await b.evaluate("(() => { const s = document.querySelector('label[for=account-default] [role=switch]'); return s?.getAttribute('aria-checked') === 'true'; })()");
+  const useItWords = await b.text("label[for=account-default]");
+  ok(useItOn && /in place of Dead server, which cannot run a turn yet \((no connection|not answering)\)/.test(useItWords),
+    "with new work on an account that cannot run a turn, Add starts with Use it for new work on, and says why", `${useItOn} ${useItWords}`);
+  await b.key("Escape"); await noDialog();
+  await post("/api/settings", defaultBefore ? { key: "agent.default", value: defaultBefore } : { key: "agent.default", unset: true });
+  await post("/api/accounts/dead-server/remove");
+  await b.reload();
+  await b.wait("#account-list li[data-account=claude]", 20000);
+
   // A model the server does not list: said when the account is added, with the models the server offers, and on
   // its row. The account is kept as typed.
   const models = http.createServer((req, res) => {
