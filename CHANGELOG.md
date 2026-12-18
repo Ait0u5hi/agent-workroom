@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn whose thread could not be started no longer uses up a turn you allowed past a budget, and no longer leaves
+  on the item the agent its workflow's step put there for it.
 - An agent that takes a workflow item over is told what it takes over for the message that is sent, as the person
   last changed it while it waited, not as it was when it was picked to go.
 - A message written while an item's account rests after its usage limit goes by itself after the reset as promised,

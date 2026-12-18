@@ -351,7 +351,6 @@ impl Engine {
         if let Some(m) = &moved {
             self.fallback_said(task_id, sid, m, other_kind);
         }
-        self.budget_passed(&budget);
         self.meter_begin(turn_id, &task, &agent, by);
         // Messages from other agents: those a wake took for this turn, and those that wait for the item, told before
         // what started the turn. They are the turn's, with their chain, before it can run; that they were given is
@@ -504,8 +503,19 @@ impl Engine {
                 }
             }
             self.abandon_turn(&live2, &ctx2, "the turn's thread could not be started");
+            // A turn that never ran uses no turn a person allowed past a budget, and the agent it put on the item,
+            // with the conversation it cleared, is given back: the next turn finds the switch still to make.
+            if let Err(why) = self.db(|c| super::budgets::untake_allowed(c, &ctx2.allowed)) {
+                eprintln!(
+                    "workroom: the turns allowed past a budget that a turn never started took could not be given back: {}",
+                    why.text
+                );
+            }
+            give_back(no(500, ""));
             return Err(no(500, format!("the turn could not be started: {e}")));
         }
+        // What the budgets let through is used and said now that the turn runs.
+        self.budget_passed(&budget);
         self.messages_told(task_id, turn_id, &handed);
         Ok(turn_id)
     }
@@ -899,7 +909,29 @@ mod tests {
             .is_none());
     }
 
-    /// A database with one session's turns, each `(state, outcome)`, oldest first.
+    #[test]
+    fn an_allowed_turn_a_turn_that_never_ran_took_is_given_back() {
+        let c = one_task_waiting();
+        c.execute_batch(
+            "INSERT INTO budget_allowed (id, budget, period_start, item, turns, used, ts) VALUES (3, 'b', 0, 0, 1, 0, 1);",
+        )
+        .unwrap();
+        let take = |c: &rusqlite::Connection| {
+            c.execute("UPDATE budget_allowed SET used = used + 1 WHERE id = 3", [])
+                .map(|_| vec![3])
+                .map_err(|e| e.to_string())
+        };
+        let begun = begin_in_db(&c, &waiting_row(None), take).unwrap().unwrap();
+        assert_eq!(begun.allowed, vec![3]);
+        assert_eq!(count(&c, "SELECT used FROM budget_allowed WHERE id = 3"), 1);
+        // Its thread could not be started: the turn it allowed is there to use again.
+        crate::engine::budgets::untake_allowed(&c, &begun.allowed).unwrap();
+        assert_eq!(count(&c, "SELECT used FROM budget_allowed WHERE id = 3"), 0);
+        // Never below none.
+        crate::engine::budgets::untake_allowed(&c, &begun.allowed).unwrap();
+        assert_eq!(count(&c, "SELECT used FROM budget_allowed WHERE id = 3"), 0);
+    }
+
     #[test]
     fn what_the_agent_is_told_first_is_in_its_order() {
         use super::preface_of;
@@ -924,6 +956,7 @@ mod tests {
         );
     }
 
+    /// A database with one session's turns, each `(state, outcome)`, oldest first.
     fn turns_of(turns: &[(&str, &str)]) -> rusqlite::Connection {
         let c = rusqlite::Connection::open_in_memory().unwrap();
         c.execute_batch(crate::db::SCHEMA).unwrap();

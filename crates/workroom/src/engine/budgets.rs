@@ -92,6 +92,20 @@ pub(super) struct BudgetPass {
     unmeasured: Vec<(Budget, budgets::Status, String)>,
 }
 
+/// Give back, without a word, the turns allowed past a budget that [`BudgetPass::take_allowed`] used for a turn that
+/// was written but never ran (its thread could not be started): nothing was said of them yet
+/// ([`Engine::budget_passed`] comes after).
+pub(super) fn untake_allowed(c: &Connection, rows: &[i64]) -> Result<(), String> {
+    for id in rows {
+        db::exec(
+            c,
+            "UPDATE budget_allowed SET used = used - 1 WHERE id = ?1 AND used > 0",
+            params![id],
+        )?;
+    }
+    Ok(())
+}
+
 impl BudgetPass {
     /// A budget's line in the record.
     fn detail(&self, b: &Budget, s: &budgets::Status) -> Value {
