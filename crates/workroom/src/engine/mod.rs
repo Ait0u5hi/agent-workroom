@@ -1495,6 +1495,7 @@ impl Engine {
         }
         let chat = project["kind"] == chats::CHATS;
         task["chat"] = json!(chat);
+        let agent = self.task_agent(task_id).ok();
         // Where the task stands in its workflow: its step, whether it waits for the person and why, the words
         // offered, and what the workflow last did.
         let workflow = self.flow_view(&task);
@@ -1519,7 +1520,10 @@ impl Engine {
             "check": self.last_check(task_id),
             // The places the task's agent reaches, as its sandbox is made (`AgentEntry::reaches`): its account's own,
             // not those of what new work runs as. None when the settings no longer offer what it runs as.
-            "network": self.task_agent(task_id).ok().map(|a| a.reaches()),
+            "network": agent.as_ref().map(|a| a.reaches()),
+            // What a command the agent runs reaches: Claude Code's own command sandbox, switched on by the wall,
+            // takes the network from its commands (`wall::settings`); another program's commands reach what it does.
+            "commands_network": agent.as_ref().map(|a| if a.protocol() == Protocol::ClaudeStream { Vec::new() } else { a.reaches() }),
             "workflow": workflow,
             "queued": queued,
             "events_cut": events.len() >= MAX_VIEW_EVENTS,

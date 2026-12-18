@@ -119,14 +119,16 @@ try {
   const asks = await b.evaluate(`document.querySelector('#room-asks')?.innerText ?? ''`);
   ok(/Planner waits for you/.test(asks) && /wants to run a command/.test(asks) && /touch asked-and-allowed.txt/.test(asks),
     "the request is in the room, with what would run", asks);
-  // Where it runs and what it reaches are the asking agent's own: its chat's scratch folder (a team chat has no
-  // project), and its account's places (the local server), not those of Claude Code's own login.
+  // Where it runs and what it reaches are the asking agent's own: its scratch folder in the team chat (a team chat has
+  // no project), and, as Claude Code's command sandbox takes the network from its commands, no network for the
+  // command, beside its account's places (the local server), not those of Claude Code's own login.
   const planner = (await room(id)).agents.find((a) => a.id === "planner").task;
-  const reach = (await get(`/api/tasks/${planner}`)).network;
-  ok(JSON.stringify(reach) === JSON.stringify(["127.0.0.1:8019"]), "the planner's chat runs as the local server, and reaches it alone", JSON.stringify(reach));
-  ok(/in this chat's own scratch folder, not in a project/.test(asks) && /can reach only 127\.0\.0\.1:8019/.test(asks)
-    && !/copy of the project/.test(asks) && !/api\.anthropic\.com/.test(asks) && !/no network/.test(asks),
-    "the request says the agent runs in its chat's scratch folder and reaches only its own account's server", asks);
+  const pv = await get(`/api/tasks/${planner}`);
+  ok(JSON.stringify(pv.network) === JSON.stringify(["127.0.0.1:8019"]) && JSON.stringify(pv.commands_network) === "[]",
+    "the planner's chat runs as the local server and reaches it alone; its commands reach nothing", JSON.stringify([pv.network, pv.commands_network]));
+  ok(/in its own scratch folder in this team chat, not in a project/.test(asks) && /with no network \(only the agent itself reaches 127\.0\.0\.1:8019\)/.test(asks)
+    && !/copy of the project/.test(asks) && !/api\.anthropic\.com/.test(asks) && !/this chat's own/.test(asks),
+    "the request says the command runs in the agent's scratch folder in the team chat with no network, and what the agent itself reaches", asks);
   ok(await b.evaluate(`(() => { const a = document.querySelector('#room-asks [data-asks=planner] .perm-allow')?.getBoundingClientRect(), l = document.querySelector('#room-lines').getBoundingClientRect(); return !!a && a.top >= l.top && a.bottom <= l.bottom + 1; })()`),
     "the room scrolls the request into view");
   await w.shot?.("team-asks.png");

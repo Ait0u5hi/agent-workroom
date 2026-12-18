@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A request to run a command says what the command reaches: under Claude Code no network at all (its command sandbox
+  takes the network from commands), beside what the agent itself reaches, such as a model server of your own. In a
+  team chat it says the agent works in its own scratch folder in that team chat.
 - Giving a project another schedule word in its settings asks first, as the Schedules page does, since the word it
   carries now is taken away.
 - A board card's panel says an item is done in its workflow in the same words as the item's page and the Overview.
