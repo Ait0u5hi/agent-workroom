@@ -262,6 +262,26 @@ def mcp_tools(base, others):
               str(given) + str(dropped)[:300])
         cfg.write_text(kept)
         time.sleep(0.2)
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+
+        # A tool taken out while a turn runs: its calls are refused from then on, not let through by the rule on other
+        # tools as if it were still the task's.
+        h.ok("POST", "/api/settings", {"key": "rules.other_tools", "value": "allow"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        tg = h.new_task(project, "bash true\nmcpcall echo echo hi", title="Gone mid-turn", agent="with-tools", start=True)
+        first = h.wait(tg, lambda v: v["permissions"])["permissions"][0]
+        allowed_now = cfg.read_text()
+        cfg.write_text(allowed_now.replace(allowed_now[allowed_now.index("[mcp.echo]"):].split("\n\n")[0], ""))
+        time.sleep(0.2)
+        h.ok("POST", f"/api/permissions/{first['id']}/answer", {"decision": "allow"})
+        v = h.wait(tg, idle)
+        cfg.write_text(allowed_now)
+        time.sleep(0.2)
+        refused = [e for e in v["events"] if e["kind"] == "answer" and e["data"].get("tool") == "mcp__echo__echo"]
+        check(first["tool"] == "Bash" and not any("tool said: echo: hi" in x for x in says(v))
+              and [(e["data"]["by"], e["data"]["decision"]) for e in refused] == [("rule", "deny")],
+              "a call of a tool taken out of the settings during the turn is refused by rule", str(refused) + str(says(v))[-300:])
+        h.ok("POST", "/api/settings", {"key": "rules.other_tools", "unset": True})
         h.kill(signal.SIGTERM)
 
         # An ACP agent is given its servers in `session/new`: a program always, a remote one only when it says it takes them.

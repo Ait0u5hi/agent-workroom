@@ -742,13 +742,16 @@ impl Engine {
         if names_sign_in(call) {
             return auto(false, "This request names the agent's sign-in file. Tools do not read, copy or change it.");
         }
-        let agent = match self.agent_of_task(task_id) {
+        // With its tools as the settings have them now: a tool taken out since the turn started is not decided as
+        // one of the task's (by the rule on other tools) for the rest of the turn; every request is refused instead.
+        let agent = match self.task_agent(task_id) {
             Ok(agent) => agent,
             Err(e) => {
                 return auto(
                     false,
                     &format!(
-                        "The project's settings could not be read ({}), so nothing is allowed.",
+                        "The task's agent and tools could not be read from the settings as they are now ({}), so \
+                         nothing is allowed.",
                         e.text
                     ),
                 )
