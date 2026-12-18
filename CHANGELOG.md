@@ -4,6 +4,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A picture pasted into the reply box (Ctrl+V of a screenshot) is attached to the message, as the + menu says it can be.
 - Attaching from the reply box's + menu works: a file picked in the file chooser was dropped, both because every
   file was refused before Workroom saw it (its list of accepted files matched none) and because the chooser's field
   went away with the menu. The field now stays in the box, and a refused file says why.

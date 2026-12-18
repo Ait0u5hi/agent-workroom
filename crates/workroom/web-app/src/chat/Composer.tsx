@@ -2,7 +2,7 @@
 // @ files and / commands into chips, and the page's one menu (shadcn/ui's DropdownMenu, on Base UI) for the model,
 // its thinking, the mode, + and context. The task view stays the
 // source of truth: it hands this box a view of the task and the actions it may take, and draws the conversation.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import {
   AssistantRuntimeProvider, AttachmentPrimitive, ComposerPrimitive, useAui, useAuiState, useExternalStoreRuntime,
   type AppendMessage, type AttachmentAdapter, type CompleteAttachment, type ExternalThreadQueueAdapter,
@@ -279,12 +279,21 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
       </>
     );
   };
-  // Files to attach, from the file chooser, go through the composer's adapter, which refuses what the agent
+  // Files to attach, from the file chooser or a paste, go through the composer's adapter, which refuses what the agent
   // cannot take (and says why in a toast). The chooser's field stays in the box, not in the + menu: a file chooser
   // takes the window's focus, the menu closes behind it, and a field inside the menu would go with it, and its files
   // with it.
   const picker = useRef<HTMLInputElement>(null);
   const take = (files: File[]) => { for (const f of files) aui.composer().addAttachment(f).catch(() => { /* refused: the toast said why */ }); };
+  // A paste that holds files (a screenshot, a copied picture) attaches them; one of words alone is left to the input.
+  const pasted = (e: ClipboardEvent) => {
+    if (v.plusDisabled) return;
+    const cd = e.clipboardData;
+    const files = cd?.files?.length ? [...cd.files] : [...(cd?.items ?? [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter((f): f is File => !!f);
+    if (!files.length) return;
+    e.preventDefault(); e.stopPropagation();
+    take(files);
+  };
   const typed = !empty;
   const ctx = v.ctx;
   // The default first, then the starred models, then the rest, each in the order the agent gave.
@@ -292,7 +301,7 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
   const [dflt, ...rest] = v.modelMenu.items;
   const models = dflt ? [dflt, ...rest.filter((c) => favs.includes(c.value)), ...rest.filter((c) => !favs.includes(c.value))] : [];
   return (
-    <ComposerPrimitive.Root className="cm-root">
+    <ComposerPrimitive.Root className="cm-root" onPasteCapture={pasted}>
       <input ref={picker} id="cm-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or images to attach"
         onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; take(files); }} />
       <ComposerPrimitive.AttachmentDropzone className="cm-drop">

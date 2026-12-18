@@ -502,6 +502,19 @@ try {
   await b.until("/not a text file/.test(document.querySelector('#toast')?.innerText ?? '')", "the refusal", 5000).catch(() => {});
   ok(/not-words\.bin is not a text file/.test(await b.text("#toast")) && !(await b.evaluate(chip("not-words.bin"))), "a picked file that is neither words nor a picture is refused, and the toast says why", await b.text("#toast"));
   await b.send("Page.setInterceptFileChooserDialog", { enabled: false });
+  // A picture pasted into the box (Ctrl+V of a screenshot) is attached too, and the box gets no words from it.
+  const wordsBefore = await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).textContent`);
+  await b.evaluate(`(async () => {
+    const c = document.createElement('canvas'); c.width = 4; c.height = 4; c.getContext('2d').fillRect(0, 0, 4, 4);
+    const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const dt = new DataTransfer(); dt.items.add(new File([png], 'pasted-picture.png', { type: 'image/png' }));
+    const ed = document.querySelector(${JSON.stringify(ED)}); ed.focus();
+    ed.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+  })()`);
+  await b.until(chip("pasted-picture.png"), "the pasted picture's chip", 5000).catch(() => {});
+  ok(await b.evaluate("[...document.querySelectorAll('#cm-chips .cm-chip')].some((e) => e.innerText.includes('pasted-picture.png') && !!e.querySelector('img'))")
+    && await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).textContent`) === wordsBefore,
+    "a picture pasted into the box is attached to the message, shown as the picture, and adds no words", `${await b.text("#cm-chips")} | ${wordsBefore}`);
   // Taken off again with their ×: the messages below go without them.
   for (let i = 0; i < 4 && await b.evaluate("!!document.querySelector('#cm-chips .cm-chip button')"); i++) { await b.evaluate("document.querySelector('#cm-chips .cm-chip button').click()"); await sleep(200); }
   ok(await b.evaluate("!document.querySelector('#cm-chips .cm-chip') && document.querySelector('#cm-chips').hidden"), "an attachment is taken off the message with its ×", await b.text("#cm-chips"));
