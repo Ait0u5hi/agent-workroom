@@ -148,6 +148,13 @@ impl Engine {
         if title.is_empty() || prompt.is_empty() {
             return Err(no(400, "a task needs a title and what the agent should do"));
         }
+        // Files and images the person attached to the prompt, checked as a message's are. They are kept with the
+        // task and go with its prompt (`task_attached`). Work made by a schedule, a hook or another item has none.
+        let attached = if made.is_none() {
+            composer::attachments_of(body)?
+        } else {
+            composer::Extra::default()
+        };
         // A task is made in its project's organization; a quick chat in the built-in one, unless it names another.
         // The organization must be usable as its files are now: a task is not made with half of what they say.
         let org_id = match body["org"].as_str().map(str::trim) {
@@ -317,7 +324,24 @@ impl Engine {
                     made.as_ref().map_or("", |m| m.source), agent_tools, agent_messages],
             )
         })?;
+        if attached.attached() {
+            let stored = attached.stored().to_string();
+            if let Err(e) = self.db(|c| {
+                db::exec(
+                    c,
+                    "INSERT INTO task_attachments (task_id, extra) VALUES (?1, ?2)",
+                    params![id, stored],
+                )
+            }) {
+                let _ = self.db(|c| db::exec(c, "DELETE FROM tasks WHERE id = ?1", params![id]));
+                return Err(e);
+            }
+        }
         let mut detail = json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word(), "account": agent.id});
+        if attached.attached() {
+            // Their names and sizes; never their contents.
+            detail["attachments"] = attached.shown();
+        }
         if named.is_some() {
             // The instructions in full: what the agent is told is in the record, as the file said it then.
             detail["named_agent"] =
@@ -359,7 +383,14 @@ impl Engine {
         }
         if let Err(e) = self.rec(actor, "task.create", &subject(id), detail) {
             // A task that is not in the record is not made.
-            let _ = self.db(|c| db::exec(c, "DELETE FROM tasks WHERE id = ?1", params![id]));
+            let _ = self.db(|c| {
+                db::exec(c, "DELETE FROM tasks WHERE id = ?1", params![id])?;
+                db::exec(
+                    c,
+                    "DELETE FROM task_attachments WHERE task_id = ?1",
+                    params![id],
+                )
+            });
             return Err(no(500, e));
         }
         self.emit(id, 0, "state", json!({"state": TaskState::New.as_str()}));
@@ -406,7 +437,8 @@ impl Engine {
             ));
         }
         let sid = self.worktree_and_session(task_id, "person")?;
-        if let Err(e) = self.begin_turn(sid, task["prompt"].as_str().unwrap_or(""), "person") {
+        let prompt = task["prompt"].as_str().unwrap_or("");
+        if let Err(e) = self.begin_turn_with(sid, prompt, "person", self.task_attached(task_id)) {
             self.note(
                 task_id,
                 "workroom",
@@ -424,6 +456,22 @@ impl Engine {
             return Err(e);
         }
         self.task_view(task_id)
+    }
+
+    /// The files and images attached to the task's own prompt when it was made: they go with that prompt, at the
+    /// start and whenever an agent is told the task's text in a new conversation.
+    pub(super) fn task_attached(&self, task_id: i64) -> composer::Extra {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT extra FROM task_attachments WHERE task_id = ?1",
+                params![task_id],
+            )
+        })
+        .ok()
+        .flatten()
+        .map(|row| composer::Extra::stored_in(&row))
+        .unwrap_or_default()
     }
 
     /// The task's worktree, branch and author session: made on the first start, by whoever started it (`actor`: the

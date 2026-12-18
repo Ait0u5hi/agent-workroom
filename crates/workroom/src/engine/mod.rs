@@ -1642,6 +1642,8 @@ impl Engine {
             .ok()
             .and_then(|r| r.first().map(|r| r["at"].clone()))
             .unwrap_or(Value::Null);
+        // What the person attached to the task's own prompt, by name and size.
+        task["prompt_attachments"] = self.task_attached(task_id).shown();
         task["last_turn"] = self
             .last_author_turns()?
             .remove(&task_id)
