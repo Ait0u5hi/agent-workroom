@@ -45,6 +45,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `/v1/models`) is kept a short while and asked again in the background, where every visit waited some 2 seconds for
   the programs. "Check again" on Accounts and Agents asks every program again now.
 
+- Removed the unused `shell/ErrorBoundary.tsx` (superseded by `@/components/workbench/error-boundary`), applied
+  `composer::pin_models` in `probe.rs`'s legacy `agent_report` backfill, and split `engine/composer.rs` into
+  `engine/composer/{mod,attachments,offers,queue}.rs` with no behaviour changes.
 - Clarified the "Update from main" vs. "Update main" notes and tooltip: when a task already matches the project's local
   base branch while that base is behind its remote, the note now says so instead of claiming the update brought in an
   older copy or telling the person to update the task again after pressing `Update main`.

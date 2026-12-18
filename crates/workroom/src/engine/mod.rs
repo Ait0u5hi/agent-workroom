@@ -642,6 +642,18 @@ struct TurnEnd {
     limit: Option<rest::Limit>,
 }
 
+/// Shared state and locks for the running Workroom server.
+///
+/// Lock ordering (audited: no cycles; never acquire an outer lock while holding an inner one):
+/// - `starting` is the outermost lifecycle gate (turn start, merge, update, reopen, discard,
+///   restart). It may acquire any lock below; none below may acquire `starting`.
+/// - `hub`, `offers`, and `awaiting` may call `self.db(...)` while held (`emit`, `keep_offer`,
+///   `steer_messages`). `db` is a leaf and calls no other `Engine` lock.
+/// - `verified` may acquire `record_checked` (both under `ledger::record::read_lock`).
+/// - `seeding`, `firing`, `flowing`, and `checking` are independent operation gates.
+/// - `db`, `record`, `live`, `retried`, `consent_word`, `agents`, `commands`, `intake`,
+///   `backup_next`, and `tidied` are leaf locks.
+/// - Outside `Engine`, `SAVING_ORG_FILES` is always acquired before `SAVING_SETTINGS`.
 pub struct Engine {
     pub home: PathBuf,
     pub cfg: Config,

@@ -395,6 +395,7 @@ impl Engine {
                 .and_then(|r| serde_json::from_str::<Value>(r["agent_report"].as_str()?).ok());
             if let Some(old) = old {
                 let mut next = merged_offer(None, &old);
+                composer::pin_models(&mut next, agent);
                 next["agent"] = json!(agent.id);
                 self.keep_offer(&mut offers, offer_key(agent), next);
             }
