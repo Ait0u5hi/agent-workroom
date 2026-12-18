@@ -2,6 +2,7 @@
 // API, see a refusal in the server's own words, keep a key that no page then shows, add a budget, add and remove a
 // tool, and a phone's width with nothing pushed out sideways.
 //   node pages-accounts.mjs WORKROOM [PICTURE-FOLDER]
+import fs from "node:fs";
 import http from "node:http";
 import { startWorkroom, sleep } from "./kitpage.mjs";
 
@@ -116,6 +117,33 @@ try {
   await answer("Remove account");
   await b.until("!document.querySelector('#account-list li[data-account=work-plan]')", "the removed account to go");
   ok(!(await get("/api/accounts")).accounts.some((a) => a.id === "work-plan"), "an account removed through the page is gone from the API");
+
+  // A login a project's own agent runs (its agent.kind) is offered there without agent.kinds naming it: its switch
+  // says what agent.kinds says, which is what it changes, and the row says the project runs it.
+  // A copilot program on the PATH, for a project to run: one that says its version, and nothing more.
+  fs.mkdirSync(`${w.base}/bin`, { recursive: true });
+  fs.writeFileSync(`${w.base}/bin/copilot`, "#!/bin/sh\necho 0.0.1\n", { mode: 0o755 });
+  w.env.PATH = `${w.base}/bin:${w.env.PATH}`;
+  await w.restart();
+  await post(`/api/projects/${w.project.id}/settings`, { key: "agent.kind", value: "copilot" });
+  await w.open("accounts");
+  await b.reload();
+  await b.wait("#account-list li[data-account=copilot]", 20000);
+  const cop = (await get("/api/accounts")).accounts.find((a) => a.id === "copilot");
+  ok(cop?.offered === true && cop.in_agent_kinds === false && cop.offer_switch === true, "the API says the login is offered, but not by agent.kinds", JSON.stringify(cop && { offered: cop.offered, in: cop.in_agent_kinds, sw: cop.offer_switch }));
+  const copRow = () => b.text("#account-list li[data-account=copilot]");
+  ok(/A project’s own settings run it/.test(await copRow()) && await b.evaluate("document.querySelector('#account-list li[data-account=copilot] [data-offered=no] #account-offer-copilot') !== null"),
+    "its row says a project's own settings run it, and its switch is off, as agent.kinds does not name it", await copRow());
+  const kindsNamed = async () => ((await get("/api/settings")).settings.find((x) => x.key === "agent.kinds")?.value ?? "").split(",").map((x) => x.trim());
+  await b.click("#account-offer-copilot");
+  await b.until("!!document.querySelector('#account-list li[data-account=copilot] [data-offered=yes]')", "the switch to turn on", 10000).catch(() => {});
+  ok((await kindsNamed()).includes("copilot") && await b.evaluate("!!document.querySelector('#account-list li[data-account=copilot] [data-offered=yes]')"),
+    "turned on, agent.kinds names it and the switch stays on", JSON.stringify(await kindsNamed()));
+  await b.click("#account-offer-copilot");
+  await b.until("!!document.querySelector('#account-list li[data-account=copilot] [data-offered=no]')", "the switch to turn off", 10000).catch(() => {});
+  ok(!(await kindsNamed()).includes("copilot") && await b.evaluate("!!document.querySelector('#account-list li[data-account=copilot] [data-offered=no]')") && !/is not offered/.test(await b.text("#toast")),
+    "turned off again, agent.kinds no longer names it, the switch stays off, and nothing is refused", await b.text("#toast"));
+  await post(`/api/projects/${w.project.id}/settings`, { key: "agent.kind", unset: true });
 
   // A model the server does not list: said when the account is added, with the models the server offers, and on
   // its row. The account is kept as typed.

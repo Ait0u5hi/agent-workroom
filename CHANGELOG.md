@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Accounts: a login that a project's own settings run is labelled so, and its "Offered for new tasks" switch shows
+  whether `agent.kinds` names it, so switching it no longer answers "is not offered" and flips back; an ACP agent's
+  login has no switch. `GET /api/accounts` adds `in_agent_kinds` and `offer_switch`.
 - New workflow from an example: Make it pressed while your accounts are still being read waits for them, so the agents
   it adds run as the login the dialog picks instead of Claude Code's own; accounts that cannot be read are said, with
   Try again, instead of "No account is offered", and nothing is made until they are.

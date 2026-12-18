@@ -154,11 +154,20 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
 }
 
 /** Whether a new task can choose it: a switch that puts it in agent.kinds or takes it out. The agent every project runs is
- *  offered always. A task already made keeps its account either way. */
+ *  offered always. One a project's own settings run is offered there whatever the switch says, and is labelled so; an
+ *  ACP agent's login has no switch. A task already made keeps its account either way. */
 function Offered({ a }: { a: Account }) {
   const [busy, setBusy] = useState(false);
   if (a.always_offered) return <div className="grid gap-1"><span className="text-xs text-muted-foreground" data-offered="always">Every project runs it</span><NewWork a={a} /></div>;
+  // A project's own agent (its agent.kind) or its own agent.kinds runs it: agent.kinds does not name it.
+  const byProject = a.offered && a.in_agent_kinds === false;
+  const projectWords = <span className="text-xs text-muted-foreground" data-offered="project">A project’s own settings run it: offered there</span>;
+  if (a.offer_switch === false) {
+    return <div className="grid gap-1">{a.in_agent_kinds ? <span className="text-xs text-muted-foreground" data-offered="kinds">Offered for new tasks (agent.kinds names it)</span>
+      : a.offered && projectWords}<NewWork a={a} /></div>;
+  }
   const id = `account-offer-${a.id}`;
+  const on = a.in_agent_kinds ?? a.offered;
   const flip = async (on: boolean) => {
     setBusy(true);
     await send(`/api/accounts/${encodeURIComponent(a.id)}/offer`, { offer: on }, KEYS);
@@ -166,11 +175,12 @@ function Offered({ a }: { a: Account }) {
   };
   return (
     <div className="grid gap-1">
-    <label htmlFor={id} className="flex items-center gap-2 text-xs text-muted-foreground" data-offered={a.offered ? "yes" : "no"}
-      title="Whether New task offers it. Offering one asks you again in “Before you start” before an agent starts.">
-      <Switch id={id} checked={a.offered} disabled={busy} onCheckedChange={(v: boolean) => void flip(v)} />
+    <label htmlFor={id} className="flex items-center gap-2 text-xs text-muted-foreground" data-offered={on ? "yes" : "no"}
+      title="Whether New task offers it in every project. Offering one asks you again in “Before you start” before an agent starts.">
+      <Switch id={id} checked={on} disabled={busy} onCheckedChange={(v: boolean) => void flip(v)} />
       Offered for new tasks
     </label>
+    {byProject && projectWords}
     <NewWork a={a} />
     </div>
   );

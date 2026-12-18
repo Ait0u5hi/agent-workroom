@@ -332,7 +332,10 @@ is added. `POST /api/accounts/ID/offer` with `{"offer": true}` or `{"offer": fal
 takes it out, as the page's "Offered for new tasks" switch: a kind's own login by the kind's word, an account by its
 id. It is a change of the setting (`settings.set` in the record), and "Before you start" asks again when it widens
 what runs. The agent every project runs is always offered, and is refused here (409). A task already made keeps its
-account either way. The list of accounts says `always_offered` for that one.
+account either way. The list of accounts says `always_offered` for that one. Its `offered` is true too where a
+project's own settings run the login (its `agent.kind`, or its own `agent.kinds`); `in_agent_kinds` says whether
+`agent.kinds` names it, which is what the switch shows and changes, and `offer_switch` whether there is a switch at all
+(not for the agent every project runs, nor for an ACP agent's login, which the switch cannot name).
 
 `usage` is what the account says of its own use, asked when the list is asked for and not stored. It always has
 `known`; when that is false, `why` says so in words, and nothing is guessed.
