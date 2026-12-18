@@ -108,6 +108,23 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   carry out there, so it reads and reports, and the task keeps plan mode for the next step that writes. A plan request
   that comes in such a step all the same says the agent can only read here ("Go on, reading only"), not that it will
   make changes, and letting it go on switches no mode.
+- An item whose step names an agent of an account that reached its usage limit stays on the account `agent.fallback`
+  moved it to, in its conversation: its follow-ups no longer each start a new conversation with no memory.
+- A turn cut by its account's usage limit starts again after a restart even when another agent asked the item something
+  meanwhile; the question no longer takes its place at the start, losing the cut request.
+- At a start, a message you queued for an item goes before another agent's waiting question wakes it, as after a turn,
+  and a queued message left from before the stop goes by itself.
+- An item that waits for you (its workflow stopped, as after a restart mid-run, or a step asked you) no longer runs
+  its `children_done` list by itself when its made items end; it runs once you go on.
+- Another agent's question that arrives while an item's workflow acts on it (a command, a list of actions) starts the
+  item's agent when that run ends, instead of waiting for its next turn.
+- An item whose made items all ended during its turn runs its `children_done` list when that turn fails on a fault of
+  Workroom's own or its second try is refused, instead of waiting for good.
+- Writing to an item its workflow stopped or asked you about, in a step with no `comment` list, ends the wait for you:
+  a message you queue during that turn is sent when it ends, instead of staying in the line for good.
+- A message that woke an item whose turn then could not start is not given twice when another turn took it meanwhile.
+- A message sent to an item that ends just as it is sent is closed at once, and its sender told, instead of waiting
+  until the next restart.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
   whether there is work to finish.
 - `cargo test` leaves no folders behind in the temp folder.

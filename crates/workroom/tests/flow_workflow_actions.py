@@ -315,6 +315,26 @@ def workflow_actions(base, others):
         s, _ = pick(sl, "ok")
         check(s == 200 and row(sl)["step"] == "end", "the person goes on from there by hand")
 
+        # Writing to an item its workflow stopped, in a step with no `comment` list, is the person going on: the item
+        # waits for them no more, so a message they queue while that turn runs goes when it ends.
+        add(workflow_yaml("flagme", "todo",
+            step_yaml("todo", "To do", "backlog"),
+            step_yaml("work", "Working", "active", on={"enter": ["use_outcome"]}, outcomes={"done": "fin"}),
+            step_yaml("fin", "Finished", "done")))
+        fl = new("Flagged", "flagme", "say first")
+        h.ok("POST", f"/api/tasks/{fl}/start")
+        h.wait(fl, idle)
+        move(fl, "work")
+        h.wait(fl, lambda v: rested(v) and v["workflow"]["needs_person"])
+        h.ok("POST", f"/api/tasks/{fl}/prompt", {"text": "sleep 3"})
+        h.wait(fl, lambda v: v["task"]["state"] == "working")
+        q = h.ok("POST", f"/api/tasks/{fl}/prompt", {"text": "say queued-after-flag"})
+        v = h.wait(fl, lambda v: idle(v) and not v["queued"] and "queued-after-flag" in says(v), secs=30)
+        check(q.get("queued_now") and len(v["turns"]) == 3 and not v["workflow"]["waiting"] and not v["workflow"]["needs_person"]
+              and v["task"]["step"] == "work" and any(e["kind"] == "note" and e["data"].get("workflow") == {"waiting": ""} for e in v["events"]),
+              "a person's message to an item its workflow stopped, in a step that does not take messages, ends the wait: the one they queued during that turn goes after it",
+              f"{v['queued']} {json.dumps(v['workflow'])[:300]} {len(v['turns'])}")
+
         # The built-in workflow is as it was: no action, no word to pick, nothing by itself.
         plain = h.new_task(pa, "say hi\noutcome done", title="Plain", start=True)
         h.wait(plain, idle)

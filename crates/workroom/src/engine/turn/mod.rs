@@ -59,6 +59,8 @@ pub(super) struct TurnRow<'a> {
     pub read_only: bool,
     /// The waiting message the turn sends, which leaves the line as the turn is written.
     pub queued: Option<i64>,
+    /// The person starts it (their message): an item whose workflow waits for them waits no more.
+    pub by_person: bool,
 }
 
 /// A turn that was written: its id, its number in its session, the turns allowed past a budget that it used, and
@@ -68,6 +70,8 @@ pub(super) struct Begun {
     pub turn_no: i64,
     pub allowed: Vec<i64>,
     pub taken: Option<Value>,
+    /// The item waited for the person (its workflow asked them, or stopped), and the person's turn ended that.
+    pub answered: bool,
 }
 
 /// Write a turn's start: the waiting message it sends taken out of the line, the turns it uses of those allowed past
@@ -107,6 +111,7 @@ pub(super) fn begin_in_db(
         params![row.sid],
     )?;
     super::task_state(&tx, row.task_id, TaskState::Working, "")?;
+    let answered = row.by_person && answer_wait(&tx, row.task_id)?;
     let n = db::one(
         &tx,
         "SELECT COUNT(*) AS n FROM turns WHERE session_id = ?1",
@@ -118,7 +123,36 @@ pub(super) fn begin_in_db(
         turn_no: n.map_or(1, |n| n["n"].as_i64().unwrap_or(1)),
         allowed,
         taken,
+        answered,
     }))
+}
+
+/// The person wrote to an item whose workflow waits for them (a step asked them, or the workflow stopped): their
+/// message is their answer, and the item goes on from it, as "write to it to go on" says. It waits for them no more,
+/// so what waits behind it (a message they queued during this turn, another agent's question) goes on too. An item
+/// held until the person lets it in stays held: only Let it in does that. Says whether it waited.
+fn answer_wait(c: &Connection, task_id: i64) -> Result<bool, String> {
+    let Some(task) = db::one(c, "SELECT flow FROM tasks WHERE id = ?1", params![task_id])? else {
+        return Ok(false);
+    };
+    let mut flow = match task["flow"]
+        .as_str()
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+    {
+        Some(f) if f.is_object() => f,
+        _ => return Ok(false),
+    };
+    if !matches!(flow["waiting"].as_str(), Some("asked" | "flagged")) {
+        return Ok(false);
+    }
+    flow["waiting"] = json!("");
+    flow["why"] = json!("");
+    db::exec(
+        c,
+        "UPDATE tasks SET flow = ?1 WHERE id = ?2",
+        params![flow.to_string(), task_id],
+    )?;
+    Ok(true)
 }
 
 impl Engine {
@@ -269,6 +303,7 @@ impl Engine {
             head: &head,
             read_only,
             queued: extra.queued,
+            by_person: by == "person",
         };
         let begun = self
             .db(|c| begin_in_db(c, &row, |c| budget.take_allowed(c)))
@@ -278,12 +313,21 @@ impl Engine {
             turn_no,
             allowed,
             taken,
+            answered,
         }) = begun
         else {
             return Err(give_back(no(404, "that message is not waiting any more")));
         };
         // The turn is there. It takes over from one its account's limit cut, which then does not start again.
         self.drop_resume(task_id);
+        if answered {
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": "You wrote to the item: its workflow goes on from your message.", "workflow": {"waiting": ""}}),
+            );
+        }
         // And the agent that takes it over from another is said, on the item and in the record.
         if let Some(sw) = &switch {
             self.agent_switch_said(task_id, sid, sw);
@@ -398,6 +442,8 @@ impl Engine {
                         if let Err(e) = me.begin_turn_with(ctx.sid, &again, "workroom", extra) {
                             me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
                             me.set_task(ctx.task_id, TaskState::Idle, &e.text);
+                            // No turn runs now, and none ends to look: the items it made may have ended meanwhile.
+                            me.children_soon(ctx.task_id);
                         }
                     } else if me.waits_for_reset(ctx.sid) {
                         // Cut by the account's usage limit: the turn starts again once the limit resets, and what
@@ -484,6 +530,9 @@ impl Engine {
                 "usage": reported.json()}),
         );
         self.set_task(ctx.task_id, TaskState::Idle, why);
+        // What waited for this turn to end (`children_done`, which does not run over a turn) looks again: no turn's end
+        // (`flow_turn_end`) will.
+        self.children_soon(ctx.task_id);
     }
 }
 
@@ -761,7 +810,67 @@ mod tests {
             head: "",
             read_only: false,
             queued,
+            by_person: false,
         }
+    }
+
+    /// The person's own message on an item its workflow stopped, or whose step asked them: the item waits for them no
+    /// more, so a message they queue during that turn goes when it ends. A turn the workflow or a message starts
+    /// leaves the wait as it is, and so does any turn on an item held until it is let in.
+    #[test]
+    fn a_persons_turn_ends_the_wait_for_them() {
+        let c = one_task_waiting();
+        let flow = |c: &rusqlite::Connection| -> serde_json::Value {
+            let text: String = c
+                .query_row("SELECT flow FROM tasks WHERE id = 1", [], |r| r.get(0))
+                .unwrap();
+            serde_json::from_str(&text).unwrap()
+        };
+        let set = |c: &rusqlite::Connection, waiting: &str| {
+            c.execute_batch(&format!(
+                "UPDATE tasks SET state = 'idle', flow = '{{\"waiting\": \"{waiting}\", \"why\": \"the check failed\", \"moves\": 2}}' WHERE id = 1;
+                 UPDATE sessions SET state = 'idle';"
+            ))
+            .unwrap();
+        };
+        let person = TurnRow {
+            by_person: true,
+            ..waiting_row(None)
+        };
+        for waiting in ["flagged", "asked"] {
+            set(&c, waiting);
+            let begun = begin_in_db(&c, &waiting_row(None), |_| Ok(Vec::new()))
+                .unwrap()
+                .unwrap();
+            assert!(!begun.answered);
+            assert_eq!(flow(&c)["waiting"], waiting, "not the person's turn");
+            set(&c, waiting);
+            let begun = begin_in_db(&c, &person, |_| Ok(Vec::new()))
+                .unwrap()
+                .unwrap();
+            assert!(begun.answered);
+            let f = flow(&c);
+            assert_eq!(
+                (f["waiting"].as_str(), f["why"].as_str()),
+                (Some(""), Some(""))
+            );
+            assert_eq!(f["moves"], 2, "the rest of where it stands is kept");
+        }
+        set(&c, "held");
+        let begun = begin_in_db(&c, &person, |_| Ok(Vec::new()))
+            .unwrap()
+            .unwrap();
+        assert!(!begun.answered);
+        assert_eq!(flow(&c)["waiting"], "held");
+        // An item that waits for no one is not said to have.
+        c.execute_batch("UPDATE tasks SET flow = '{}' WHERE id = 1;")
+            .unwrap();
+        assert!(
+            !begin_in_db(&c, &person, |_| Ok(Vec::new()))
+                .unwrap()
+                .unwrap()
+                .answered
+        );
     }
 
     #[test]
