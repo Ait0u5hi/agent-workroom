@@ -17,8 +17,11 @@ def account_fallback(base, others):
         h.start(); others.append(h)
         project = h.ok("POST", "/api/projects", {"path": str(repo)})["id"]
         h.ok("POST", "/api/accounts", {"id": "b", "kind": "claude", "label": "Second plan", "login_dir": "~/logins/b", "offer": True})
+        # One name at a time, as the page's list adds them: one alone is kept, and said to move nothing yet.
         status, said = h.call("POST", "/api/settings", {"key": "agent.fallback", "value": "claude"})
-        check(status == 400 and "two accounts or more" in said.get("error", ""), "a fallback list of one account is refused", str(said))
+        check(status == 200 and "One account alone moves nothing yet" in said.get("said", ""), "a fallback list of one account is kept, and said to move nothing yet", str(said)[:300])
+        status, said = h.call("POST", "/api/settings", {"key": "agent.fallback", "value": "claude,claude"})
+        check(status == 400 and "named twice" in said.get("error", ""), "an account named twice is refused", str(said)[:300])
         h.ok("POST", "/api/settings", {"key": "agent.fallback", "value": "claude,b"})
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
 

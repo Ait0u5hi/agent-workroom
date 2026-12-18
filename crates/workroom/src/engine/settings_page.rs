@@ -291,6 +291,12 @@ impl Engine {
         if row["by"].as_str() == Some("file") || row["by"].as_str() == Some("default") {
             said.push(used_from(key).into());
         }
+        if key == settings::FALLBACK && after.fallback_alone() {
+            said.push(
+                "One account alone moves nothing yet: name a second for an item to go on with."
+                    .into(),
+            );
+        }
         if !at_start(key) && view["consent_needed"] == true {
             said.push("Agents may now do more than \"Before you start\" said when you accepted it, so it asks you again before the next agent starts.".into());
         }

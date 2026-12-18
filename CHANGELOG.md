@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Settings: "Accounts to go on with at a usage limit" (`agent.fallback`) can be set on the page. Its default no longer
+  shows as an item of the list that every Add saved with it (and the server refused), and a list of one account is
+  kept, so the list can be written one name at a time; one alone moves nothing until a second is named.
 - Adding an account while new work runs as one that cannot run a turn (no key yet, a server that does not answer, no
   sign-in for agents) starts with "Use it for new work" on, and says why in the words of the account's row, as setup
   does; a key or server account no longer counts as ready just because it has no sign-in.

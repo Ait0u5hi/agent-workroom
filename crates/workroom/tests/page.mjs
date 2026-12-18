@@ -73,6 +73,16 @@ try {
   ok(fs.readFileSync(`${base}/settings.toml`, "utf8").includes(`${base}/tools`) && /used from the next turn/.test(await b.text('[data-key="agent.tools"] .setting-label'))
     && await b.evaluate("document.querySelector('#settings-restart').hidden") && /Before you start/.test(await b.text("#settings-consent")) && await b.evaluate("document.querySelector('#toast').hidden"),
     "a saved setting is in the file, says on its row that it is used from the next turn, waits for no restart, and one bar says Before you start asks again first; no toast", await b.text("#settings-consent"));
+  // The accounts to go on with at a usage limit: a list with nothing in it at first (its default is a word, none), added
+  // to one name at a time.
+  const fallbackItems = () => b.evaluate(`[...document.querySelectorAll('[data-key="agent.fallback"] .chip')].map((e) => e.dataset.item).join(',')`);
+  ok((await fallbackItems()) === "" && /None\./.test(await b.text('[data-key="agent.fallback"] .chips')), "the fallback list starts empty: its default's words are no item of it", await fallbackItems());
+  for (const name of ["claude", "b"]) {
+    await b.type('[data-key="agent.fallback"] input', name); await b.click('[data-key="agent.fallback"] .setting-list button[data-fid$=":addbtn"]');
+    await b.until(`[...document.querySelectorAll('[data-key="agent.fallback"] .chip')].some((e) => e.dataset.item === ${JSON.stringify(name)})`, `${name} in the fallback list`, 10000).catch(() => {});
+  }
+  ok(/fallback = "claude,b"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && (await fallbackItems()) === "claude,b" && !(await b.evaluate(`!!document.querySelector('[data-key="agent.fallback"] .setting-error')`)),
+    "two accounts added one at a time are saved as agent.fallback = claude,b, with nothing refused", `${await fallbackItems()} ${await b.text('[data-key="agent.fallback"]')}`);
   await b.click('#settings-nav [data-section="rules"]');
   await b.click('[data-key="rules.commands"] button[data-value="deny"]');
   await b.until(`document.querySelector('[data-key="rules.commands"] button[data-value="deny"]').getAttribute('aria-pressed') === 'true'`, "the rule to be saved");

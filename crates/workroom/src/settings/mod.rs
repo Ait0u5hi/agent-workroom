@@ -549,12 +549,12 @@ pub const SETTINGS: [Setting; 22] = [
         FALLBACK,
         "WORKROOM_AGENT_FALLBACK",
         Shape::Accounts,
-        "accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas (default none: an item waits for the reset)",
+        "accounts in the order an item moves along when its account reaches its usage limit: an item on one of them goes on with the next that does not rest, in a new conversation in the same work; claude, antigravity, copilot or an account's id, split at commas. With none, or one alone, an item waits for the reset (default none)",
     )
     .page(
         "agent",
         "Accounts to go on with at a usage limit",
-        "In order. An item whose account reached its usage limit goes on with the next one that is free, in a new conversation in the same work. None: it waits for the reset.",
+        "In order. An item whose account reached its usage limit goes on with the next one that is free, in a new conversation in the same work. None, or one alone: it waits for the reset.",
     ),
     // Long enough by default for a build or a test run that prints nothing; a day at most.
     Setting::new(
@@ -857,13 +857,12 @@ fn fallback_words(v: &str) -> Vec<String> {
         .collect()
 }
 
-/// A list of [`FALLBACK`] is two or more names of accounts, none twice. Whether each is an account of the file is
-/// looked at when an item moves: one that is not, or that `agent.kinds` does not offer, is passed over.
+/// A list of [`FALLBACK`] is names of accounts, none twice. One name alone is kept, so a list can be written one
+/// name at a time (the page adds one with each Add), but moves nothing until a second is named: [`Settings::fallback`]
+/// reads it as none. Whether each is an account of the file is looked at when an item moves: one that is not, or that
+/// `agent.kinds` does not offer, is passed over.
 fn fallback_ok(v: &str) -> Result<(), String> {
     let words = fallback_words(v);
-    if words.len() < 2 {
-        return Err("name two accounts or more, in the order an item moves along them".into());
-    }
     for (i, w) in words.iter().enumerate() {
         let slug = w.len() <= 64
             && w.bytes()
@@ -1661,12 +1660,21 @@ impl Settings {
         self.word(INTAKE_SCHEDULES) == Some("on")
     }
 
-    /// The accounts of [`FALLBACK`], in order. A list the file check would refuse reads as none.
+    /// The accounts of [`FALLBACK`], in order. A list the file check would refuse reads as none, and so does one
+    /// name alone: there is no other account to go on with.
     pub fn fallback(&self) -> Vec<String> {
         match self.get(FALLBACK).map(|(v, _)| v) {
-            Some(v) if fallback_ok(&v).is_ok() => fallback_words(&v),
+            Some(v) if fallback_ok(&v).is_ok() && fallback_words(&v).len() >= 2 => {
+                fallback_words(&v)
+            }
             _ => Vec::new(),
         }
+    }
+
+    /// Whether [`FALLBACK`] names one account alone: kept, but it moves nothing until a second is named.
+    pub fn fallback_alone(&self) -> bool {
+        self.get(FALLBACK)
+            .is_some_and(|(v, _)| fallback_ok(&v).is_ok() && fallback_words(&v).len() == 1)
     }
 
     /// How many seconds a turn may go without a line from its agent program before it is ended, 0 for never

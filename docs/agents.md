@@ -156,7 +156,8 @@ does not rest and that `agent.kinds` offers for its project, going round from it
 once, not at the reset. The move is in the record (`task.account_fallback`, from and to) and on the item, and the
 item stays on the new account afterwards. A conversation is kept by the account it was had with, so the other
 account starts a new one, in the same work copy and branch, and its agent is told it was moved and should look at
-what is there first. With no list, or no account free, the item waits for its own account's reset, as above.
+what is there first. With no list, or no account free, the item waits for its own account's reset, as above. A list
+of one account is kept (the page's list is written one name at a time) but moves nothing until a second is named.
 
 ### Local models
 
