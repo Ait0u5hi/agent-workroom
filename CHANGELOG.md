@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Another agent's question that arrives while an item's workflow acts on it (a command, a list of actions) starts the
+  item's agent when that run ends, instead of waiting for its next turn.
 - An item whose made items all ended during its turn runs its `children_done` list when that turn fails on a fault of
   Workroom's own or its second try is refused, instead of waiting for good.
 - Writing to an item its workflow stopped or asked you about, in a step with no `comment` list, ends the wait for you:

@@ -501,13 +501,15 @@ impl Engine {
         }
     }
 
-    /// A run has ended: let the task go, and see whether the items it made have all ended meanwhile, and whether
-    /// a message the person wrote while it ran can go now.
+    /// A run has ended: let the task go, and see whether the items it made have all ended meanwhile, whether a
+    /// message the person wrote while it ran can go now, and then whether another agent's message that asks
+    /// something can wake it: a wake is refused while the workflow acts on the item, and nothing else looks again.
     fn flow_done(self: &Arc<Self>, claim: Claim) {
         let task_id = claim.task_id;
         drop(claim);
         self.children_check(task_id);
         self.send_queued(task_id);
+        self.messages_after_turn(task_id);
     }
 
     // ------------------------------------------------------------------ the task's row
