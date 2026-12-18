@@ -41,6 +41,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   limit SECONDS [TEXT]     the first time in a conversation: end as the real program does when its account's usage
                            limit refused the turn, saying it resets in SECONDS; with TEXT, only where the sign-in
                            it was shown holds TEXT
+  limitalways SECONDS      the same, every time: an account whose limit never lets a turn through
   ratelimit STATUS [OVERAGE] send a `rate_limit_event` whose status is STATUS (rejected, allowed, ...), resetting in a
                            minute, on paid overage when OVERAGE is `overage`; nothing else
   signinwait SECONDS TEXT  read the sign-in through the settings folder's link, as the real program does, until it
@@ -559,7 +560,7 @@ for raw in prompt.split("\n"):
             out({"type": "result", "subtype": "success", "is_error": True, "result": text, "session_id": sid, "total_cost_usd": 0.0,
                  "num_turns": 1, "duration_ms": 1})
             sys.exit(1)
-    elif verb == "limit":
+    elif verb in ("limit", "limitalways"):
         # The first time in a conversation: as the real program ends a turn its account's usage limit refused, with
         # the event that says until when (SECONDS from now) and its words at the end. Then as usual. With TEXT, only
         # where the sign-in it was shown holds TEXT (one account of several).
@@ -569,7 +570,7 @@ for raw in prompt.split("\n"):
             signin = open(os.path.join(os.environ.get("CLAUDE_CONFIG_DIR", ""), ".credentials.json")).read()
         except OSError:
             signin = ""
-        if not os.path.exists(marker) and only in signin:
+        if (verb == "limitalways" or not os.path.exists(marker)) and only in signin:
             open(marker, "w").write("x")
             out({"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": int(time.time()) + int(secs or "10"),
                  "rateLimitType": "five_hour", "overageStatus": "rejected", "isUsingOverage": False}, "session_id": sid})

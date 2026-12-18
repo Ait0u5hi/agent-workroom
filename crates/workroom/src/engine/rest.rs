@@ -9,9 +9,12 @@
 //!   turn is sent only to be turned away; a person's message to an item on it waits in the item's line instead, and
 //!   goes by itself once the limit has reset;
 //! - starts the cut turn again by itself once the limit has reset (`resume_after_limit`, looked at with the
-//!   schedules), on the same account and in the same conversation, once. Until then nothing that follows a turn
-//!   runs for the cut one: no check, no workflow outcome, no queued or waiting message. A person who starts a turn
-//!   on the item meanwhile (on another account), or finishes it, takes that over.
+//!   schedules), on the same account and in the same conversation, once: with the request as it first was, for
+//!   whoever started it, and on the chain of messages between agents it was on. A turn that was such a start
+//!   already, and is cut again, is not started a third time. Until then nothing that follows a turn runs for the
+//!   cut one: no check, no workflow outcome, no queued or waiting message. A person who starts a turn on the item
+//!   meanwhile (on another account), or finishes it, takes that over. When the start is refused at the reset (the
+//!   account was limited again meanwhile, a budget is used up), it is tried again later rather than dropped.
 //!
 //! When the program gives no time, the account rests for an hour.
 //!
@@ -28,6 +31,28 @@ pub const UNKNOWN_REST_SECS: i64 = 3600;
 pub const MOST_REST_SECS: i64 = 8 * 24 * 3600;
 /// How long after the reset the cut turn is started again, so the first request is not early by a clock's skew.
 pub const AFTER_RESET_SECS: i64 = 15;
+/// How long after a refused start at the reset the cut turn is tried again, and how often, before it is left to
+/// the person.
+const RETRY_SECS: i64 = 600;
+const MOST_TRIES: i64 = 6;
+
+/// A turn that Workroom starts again by itself after its account's usage limit cut it: the chain of messages
+/// between agents the cut turn was on (0 when none), so that a message the new turn sends goes one hop further
+/// along it.
+#[derive(Clone, Debug, Default)]
+pub struct AfterLimit {
+    pub chain: i64,
+    pub hop: i64,
+}
+
+/// What the agent is told when the turn its account's usage limit cut starts again.
+pub fn again_prompt(request: &str, moved: bool) -> String {
+    if moved {
+        format!("Your last turn was cut off because the account reached its usage limit. Nothing of the work is lost: go on from where it is. The request was:\n\n{request}")
+    } else {
+        format!("Your last turn was cut off because the account reached its usage limit. It has reset now. Nothing is lost: go on from where you were. The request was:\n\n{request}")
+    }
+}
 
 /// Words with which Claude Code ends a turn that its account's usage limit refused, when no event said so. Only these:
 /// a bare "limit reached" is also how other programs and model servers say a request's rate or a conversation's
@@ -193,18 +218,6 @@ impl Engine {
         )))
     }
 
-    /// Whether a session's last turn was cut by its account's usage limit and waits to start again.
-    pub(super) fn waits_for_reset(&self, sid: i64) -> bool {
-        self.db(|c| {
-            db::rows(
-                c,
-                "SELECT 1 FROM resume_after_limit WHERE session_id = ?1",
-                params![sid],
-            )
-        })
-        .is_ok_and(|r| !r.is_empty())
-    }
-
     /// A turn starts on the item: no cut turn of it starts again later.
     pub(super) fn drop_resume(&self, task_id: i64) {
         let _ = self.db(|c| {
@@ -241,47 +254,106 @@ impl Engine {
     }
 
     /// A turn failed on its account's limit: the account rests, and the turn is started again once the limit has
-    /// reset. Returns what the item is told.
-    pub(super) fn rest_after(
-        &self,
-        task_id: i64,
-        sid: i64,
-        account: &str,
-        limit: &Limit,
-        prompt: &str,
-    ) -> String {
+    /// reset, unless it was such a start already (`ctx.extra.after_limit`). Returns what the item is told, and
+    /// whether the turn is to start again.
+    pub(super) fn rest_after(&self, ctx: &TurnCtx, account: &str, limit: &Limit) -> (String, bool) {
+        let (task_id, sid) = (ctx.task_id, ctx.sid);
         let now = now();
         let said = rest_until(limit, now);
-        let again = format!(
-            "Your last turn was cut off because the account reached its usage limit. It has reset now. Nothing is lost: go on from where you were. The request was:\n\n{prompt}"
-        );
         // A rest that lasts longer already is kept: the turn starts again when the account is free.
         let (until, kind) = self
             .db(|c| keep_rest(c, account, said, &limit.kind, now))
             .unwrap_or((said, limit.kind.clone()));
-        let _ = self.db(|c| {
-            db::exec(
-                c,
-                "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt) VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![sid, task_id, until + AFTER_RESET_SECS, now, again],
-            )
-        });
+        // Started again once already: not again, and the request is what was asked first, never the words that
+        // started it again around it.
+        let again = ctx.extra.after_limit.is_none();
+        if again {
+            let request = &ctx.prompt;
+            let (chain, hop) = self.chain_of(ctx.turn_id);
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt, request, by, principal, chain, hop, tries) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0)",
+                    params![sid, task_id, until + AFTER_RESET_SECS, now, again_prompt(request, false), request, ctx.by,
+                        ctx.principal.clone().unwrap_or_default(), chain, hop],
+                )
+            });
+        }
         self.note(
             task_id,
             "workroom",
             "account.rest",
-            json!({"account": account, "kind": kind, "until": until, "said_until": limit.until, "session": sid}),
+            json!({"account": account, "kind": kind, "until": until, "said_until": limit.until, "session": sid,
+                "starts_again": again}),
         );
-        format!(
-            "The account {} reached its usage limit{}. It rests until {}, and Workroom starts this turn again by itself then. Send a message to take it over sooner.",
-            self.account_name(account),
-            if kind.is_empty() { String::new() } else { format!(" ({kind})") },
-            when(until)
-        )
+        let window = if kind.is_empty() {
+            String::new()
+        } else {
+            format!(" ({kind})")
+        };
+        let told = if again {
+            format!(
+                "The account {} reached its usage limit{window}. It rests until {}, and Workroom starts this turn again by itself then. A message you send meanwhile waits for the reset and goes after it; to go on sooner, give the item another account.",
+                self.account_name(account),
+                when(until)
+            )
+        } else {
+            format!(
+                "The account {} reached its usage limit{window} again, in the turn Workroom started again after it. It rests until {}, and Workroom does not start this turn a third time: send a message to go on (it waits for the reset and goes after it), or give the item another account.",
+                self.account_name(account),
+                when(until)
+            )
+        };
+        (told, again)
+    }
+
+    /// The chain of messages between agents a turn is on, and how far along: (0, 0) when none.
+    fn chain_of(&self, turn_id: i64) -> (i64, i64) {
+        self.db(|c| {
+            db::one(
+                c,
+                "SELECT chain, hop FROM message_turns WHERE turn_id = ?1",
+                params![turn_id],
+            )
+        })
+        .ok()
+        .flatten()
+        .map_or((0, 0), |r| {
+            (
+                r["chain"].as_i64().unwrap_or(0),
+                r["hop"].as_i64().unwrap_or(0),
+            )
+        })
+    }
+
+    /// What goes with the start again of a turn its account's usage limit cut, made at once on another account.
+    pub(super) fn after_limit_of(&self, ctx: &TurnCtx) -> composer::Extra {
+        let (chain, hop) = self.chain_of(ctx.turn_id);
+        composer::Extra {
+            after_limit: Some(AfterLimit { chain, hop }),
+            ..Default::default()
+        }
+    }
+
+    /// A start again of a cut turn is on the cut turn's chain of messages, as a turn given a message is.
+    pub(super) fn resume_chain(&self, turn_id: i64, chain: i64, hop: i64) {
+        let _ = self.db(|c| {
+            db::exec(
+                c,
+                "INSERT INTO message_turns (turn_id, chain, hop) VALUES (?1, ?2, ?3) \
+                 ON CONFLICT (turn_id) DO UPDATE SET chain = excluded.chain, hop = excluded.hop \
+                 WHERE excluded.hop >= message_turns.hop",
+                params![turn_id, chain, hop],
+            )
+        });
     }
 
     /// Start again each turn that its account's limit cut, once the limit has reset. A session a person has gone on
-    /// with meanwhile (a turn started since, or one running), or whose item is finished, is left as it is.
+    /// with meanwhile (a turn started since, or one running), or whose item is finished, is left as it is, and its
+    /// row goes. One whose account rests again (another turn's limit moved the reset later) waits for that reset;
+    /// one whose start is refused otherwise (a budget, the consent) is tried again later, a few times. The row goes
+    /// when the turn has begun (`begin_turn_with`).
     pub(super) fn resume_tick(self: &Arc<Self>, now: i64) {
         let _ = self.db(|c| {
             db::exec(
@@ -293,7 +365,8 @@ impl Engine {
         let Ok(due) = self.db(|c| {
             db::rows(
                 c,
-                "SELECT r.session_id, r.task_id, r.prompt, t.state AS task_state,
+                "SELECT r.session_id, r.task_id, r.prompt, r.request, r.by, r.principal, r.chain, r.hop, r.tries,
+                   t.state AS task_state,
                    (SELECT COUNT(*) FROM turns u JOIN sessions s ON s.id = u.session_id
                      WHERE s.task_id = r.task_id AND u.started_ts >= r.since) AS since
                  FROM resume_after_limit r JOIN tasks t ON t.id = r.task_id WHERE r.at <= ?1",
@@ -305,13 +378,15 @@ impl Engine {
         for r in due {
             let sid = r["session_id"].as_i64().unwrap_or(0);
             let task_id = r["task_id"].as_i64().unwrap_or(0);
-            let _ = self.db(|c| {
-                db::exec(
-                    c,
-                    "DELETE FROM resume_after_limit WHERE session_id = ?1",
-                    params![sid],
-                )
-            });
+            let drop_row = || {
+                let _ = self.db(|c| {
+                    db::exec(
+                        c,
+                        "DELETE FROM resume_after_limit WHERE session_id = ?1",
+                        params![sid],
+                    )
+                });
+            };
             let state = r["task_state"].as_str().unwrap_or("");
             let gone_on = r["since"].as_i64().unwrap_or(0) > 0;
             if state != TaskState::Idle
@@ -320,22 +395,87 @@ impl Engine {
                     .get(&sid)
                     .is_some_and(|l| lock(&l.turn).is_some())
             {
+                drop_row();
                 continue;
             }
-            let _ = match self.begin_turn(sid, r["prompt"].as_str().unwrap_or(""), "workroom") {
-                Ok(_) => self.emit(
-                    task_id,
-                    sid,
-                    "note",
-                    json!({"text": "The account's usage limit has reset: Workroom started the cut turn again."}),
-                ),
-                Err(e) => self.emit(
-                    task_id,
-                    sid,
-                    "note",
-                    json!({"text": format!("The account's usage limit has reset, but the cut turn could not start again: {}", e.text), "error": true}),
-                ),
+            // The account rests again, until later: the turn waits for that reset, unless `agent.fallback` moves it.
+            if let Some((until, _)) = self.resting(&self.agent_id(task_id)) {
+                if self.fallback_to(task_id).is_none() {
+                    let _ = self.db(|c| {
+                        db::exec(
+                            c,
+                            "UPDATE resume_after_limit SET at = ?1 WHERE session_id = ?2",
+                            params![until + AFTER_RESET_SECS, sid],
+                        )
+                    });
+                    continue;
+                }
+            }
+            let text = |k: &str| r[k].as_str().unwrap_or("").to_string();
+            // A row from before the request was kept has only the prompt to send.
+            let request = text("request");
+            let prompt = if request.is_empty() {
+                text("prompt")
+            } else {
+                again_prompt(&request, false)
             };
+            let by = match text("by") {
+                by if by.is_empty() => "workroom".to_string(),
+                by => by,
+            };
+            let extra = composer::Extra {
+                after_limit: Some(AfterLimit {
+                    chain: r["chain"].as_i64().unwrap_or(0),
+                    hop: r["hop"].as_i64().unwrap_or(0),
+                }),
+                ..Default::default()
+            };
+            let start = || self.begin_turn_with(sid, &prompt, &by, extra);
+            let principal = text("principal");
+            let started = if principal.is_empty() {
+                start()
+            } else {
+                actions::with_principal(&principal, start)
+            };
+            match started {
+                Ok(_) => {
+                    self.emit(
+                        task_id,
+                        sid,
+                        "note",
+                        json!({"text": "The account's usage limit has reset: Workroom started the cut turn again."}),
+                    );
+                }
+                Err(e) => {
+                    let tries = r["tries"].as_i64().unwrap_or(0) + 1;
+                    if tries >= MOST_TRIES {
+                        drop_row();
+                        self.emit(
+                            task_id,
+                            sid,
+                            "note",
+                            json!({"text": format!("The account's usage limit has reset, but the cut turn could not start again: {}. Workroom has stopped trying: send a message to go on.", e.text), "error": true}),
+                        );
+                    } else {
+                        let _ = self.db(|c| {
+                            db::exec(
+                                c,
+                                "UPDATE resume_after_limit SET at = ?1, tries = ?2 WHERE session_id = ?3",
+                                params![now + RETRY_SECS, tries, sid],
+                            )
+                        });
+                        // Said once: the tries after it say nothing more until the last.
+                        if tries == 1 {
+                            self.emit(
+                                task_id,
+                                sid,
+                                "note",
+                                json!({"text": format!("The account's usage limit has reset, but the cut turn could not start again: {}. Workroom tries again every {} minutes, {} times more, or send a message to go on.", e.text, RETRY_SECS / 60, MOST_TRIES - tries), "error": true}),
+                            );
+                        }
+                    }
+                }
+            }
         }
         // Messages that waited for a reset: each item's first goes now, as after a turn.
         let waiting = self

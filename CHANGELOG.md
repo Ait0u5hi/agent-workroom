@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn its account's usage limit cut starts again once, as promised: a start again that is cut too is not started a
+  third time (nor bounced between the accounts of `agent.fallback`), and asks the request as it was first asked, not
+  wrapped twice. It is in the record as asked by whoever asked the cut turn, and goes on along its chain of messages
+  between agents. When another item's limit moved the account's reset later, or the start is refused at the reset
+  (a budget), it waits or is tried again instead of being dropped. The note on a cut item says that a message you
+  send waits for the reset, and that giving the item another account goes on sooner.
 - An account resting for days (a seven-day limit) keeps that rest when a later turn on it is cut with no time given,
   instead of being taken as free again after an hour.
 - A usage limit that Claude Code says was lifted again later in the turn (allowed again, or on paid overage) no longer

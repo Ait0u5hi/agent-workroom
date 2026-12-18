@@ -3,14 +3,13 @@
 use super::*;
 
 impl Engine {
-    /// The turn's program has ended: bring the work back, commit it, and say how it went.
-    /// The turn's program has ended. Returns a prompt when the turn is to be started again by Workroom itself.
+    /// The turn's program has ended: bring the work back, commit it, and say how it went. Returns what follows.
     pub(in crate::engine) fn finish(
         &self,
         live: &Arc<Live>,
         ctx: &TurnCtx,
         end: TurnEnd,
-    ) -> Option<String> {
+    ) -> TurnAfter {
         *lock(&live.steerable) = None;
         let unit = lock(&live.turn).as_ref().and_then(|h| h.unit.clone());
         let again = self.finish_turn(live, ctx, end);
@@ -20,13 +19,15 @@ impl Engine {
         again
     }
 
-    /// Returns a prompt when the turn is to be started again by Workroom itself (the sign-in was lost in it).
+    /// Returns what follows the turn: Workroom starts it again itself (the sign-in was lost in it, or its account's
+    /// usage limit cut it and another account of `agent.fallback` takes it), it waits for its account's reset, or
+    /// what follows any turn.
     pub(in crate::engine) fn finish_turn(
         &self,
         live: &Arc<Live>,
         ctx: &TurnCtx,
         end: TurnEnd,
-    ) -> Option<String> {
+    ) -> TurnAfter {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         self.say_remote_settings(task_id, sid);
         lock(&live.turn).take();
@@ -457,24 +458,36 @@ impl Engine {
         );
         if retry {
             self.emit(task_id, sid, "note", json!({"text": "The agent lost its sign-in in this turn: another Claude session renewed it meanwhile, and an agent in a sandbox cannot renew. Workroom starts the turn again, once."}));
-            return Some(format!(
-                "Your last turn was cut off when the sign-in was renewed. Nothing is lost: go on from where you were. The request was:\n\n{}",
-                ctx.prompt
-            ));
+            return TurnAfter::Again {
+                prompt: format!(
+                    "Your last turn was cut off when the sign-in was renewed. Nothing is lost: go on from where you were. The request was:\n\n{}",
+                    ctx.prompt
+                ),
+                by: "workroom".into(),
+                extra: Box::default(),
+            };
         }
         if let Some(limit) = &limit {
-            let said = self.rest_after(task_id, sid, &self.agent_id(task_id), limit, &ctx.prompt);
+            let (said, again) = self.rest_after(ctx, &self.agent_id(task_id), limit);
             // Another account of `agent.fallback` is free: the cut turn starts again now, on it, not at the reset.
-            if self.fallback_to(task_id).is_some() {
-                self.drop_resume(task_id);
-                return Some(format!(
-                    "Your last turn was cut off because the account reached its usage limit. Nothing of the work is lost: go on from where it is. The request was:\n\n{}",
-                    ctx.prompt
-                ));
+            // Its start again at the reset stays until this one has begun (`begin_turn_with`): when the other
+            // account refuses it after all, the turn still starts again at the reset.
+            if again {
+                if self.fallback_to(task_id).is_some() {
+                    return TurnAfter::Again {
+                        prompt: super::rest::again_prompt(&ctx.prompt, true),
+                        by: ctx.by.clone(),
+                        extra: Box::new(self.after_limit_of(ctx)),
+                    };
+                }
+                self.emit(task_id, sid, "note", json!({"text": said, "error": true}));
+                self.set_task(task_id, TaskState::Idle, &clip_ends(&said, 300));
+                return TurnAfter::WaitsForReset;
             }
+            // Started again once already, and cut again: a failed turn, which the person goes on from.
             self.emit(task_id, sid, "note", json!({"text": said, "error": true}));
             self.set_task(task_id, TaskState::Idle, &clip_ends(&said, 300));
-            return None;
+            return TurnAfter::Done;
         }
         if sign_in_lost {
             self.emit(task_id, sid, "note", json!({"text": "The agent could not sign in, twice. Run `claude` yourself once in a terminal to renew the sign-in, then send a follow-up.", "error": true}));
@@ -490,10 +503,10 @@ impl Engine {
             self.set_task(task_id, TaskState::Merged, "merged");
             self.drop_live(sid, true);
             self.drop_task_copies(task_id);
-            return None;
+            return TurnAfter::Done;
         }
         self.set_task(task_id, TaskState::Idle, &clip_ends(&outcome, 300));
-        None
+        TurnAfter::Done
     }
 
     /// Whether a task that was merged and reopened holds nothing beyond what was merged: no commit since it started again

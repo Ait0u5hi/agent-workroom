@@ -50,6 +50,21 @@ const CONTEXT_REQUEST: &str = "workroom-context";
 /// answer at all).
 const CONTEXT_WAIT_MS: u64 = 3000;
 
+/// What follows a turn, as its end decided it.
+pub(super) enum TurnAfter {
+    /// What follows any turn: the check, the workflow, the team chat.
+    Done,
+    /// Workroom starts the turn again at once, with this prompt, by whom and with what.
+    Again {
+        prompt: String,
+        by: String,
+        extra: Box<composer::Extra>,
+    },
+    /// Its account's usage limit cut the turn, which starts again once the limit resets (`rest.rs`): what follows a
+    /// turn follows that one.
+    WaitsForReset,
+}
+
 /// What a turn's start writes to the database.
 pub(super) struct TurnRow<'a> {
     pub sid: i64,
@@ -305,6 +320,11 @@ impl Engine {
         // what started the turn. They are the turn's, with their chain, before it can run; that they were given is
         // recorded once it has started, and they wait again if it does not.
         let handed = self.messages_for_turn(task_id, turn_id, &mut extra);
+        // A start again after its account's usage limit goes on along the cut turn's chain of messages, so the hop
+        // count of what it sends holds.
+        if let Some(a) = extra.after_limit.as_ref().filter(|a| a.chain > 0) {
+            self.resume_chain(turn_id, a.chain, a.hop);
+        }
         extra.mentions =
             composer::mentions_in(text, Path::new(task["worktree"].as_str().unwrap_or("")));
         let ctx = TurnCtx {
@@ -344,6 +364,8 @@ impl Engine {
             extra,
             allowed,
             switch_told: switch.map(|sw| sw.told).unwrap_or_default(),
+            by: by.to_string(),
+            principal: actions::acting_for(),
         };
         let attached = ctx.extra.shown();
         self.emit(
@@ -359,7 +381,8 @@ impl Engine {
             by,
             "prompt.send",
             json!({"session": sid, "turn": turn_id, "role": role, "resumes": ctx.resume, "text": clip(text, 2000), "head": head,
-                "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode}),
+                "attachments": attached, "mentions": ctx.extra.mentions, "model": ctx.model, "effort": ctx.effort, "mode": ctx.mode,
+                "after_limit": ctx.extra.after_limit.is_some()}),
         );
         // The task was set working with the turn, above; pages hear it here, after the prompt.
         self.emit(
@@ -382,31 +405,43 @@ impl Engine {
                         .and_then(|r| r["result"].as_str())
                         .unwrap_or(&end.said)
                         .to_string();
-                    if let Some(again) = me.finish(&live, &ctx, end) {
-                        // An agent that took this turn over from another, and never got as far as a conversation
-                        // to go on in, is told again what it takes over: the retry starts a new one.
-                        let mut extra = composer::Extra::default();
-                        let new_conversation = me
-                            .row("sessions", ctx.sid)
-                            .is_ok_and(|s| s["agent_session"].as_str().unwrap_or("").is_empty());
-                        if new_conversation {
-                            extra.preface = ctx.switch_told.clone();
+                    // As this turn's end decided it, not as the database says a moment later: a person's
+                    // message in between must not make the cut turn's end read as a finished one's.
+                    match me.finish(&live, &ctx, end) {
+                        TurnAfter::Again {
+                            prompt,
+                            by,
+                            mut extra,
+                        } => {
+                            // An agent that took this turn over from another, and never got as far as a
+                            // conversation to go on in, is told again what it takes over: the retry starts a new one.
+                            let new_conversation = me
+                                .row("sessions", ctx.sid)
+                                .is_ok_and(|s| s["agent_session"].as_str().unwrap_or("").is_empty());
+                            if new_conversation && extra.preface.is_empty() {
+                                extra.preface = ctx.switch_told.clone();
+                            }
+                            let start = || me.begin_turn_with(ctx.sid, &prompt, &by, *extra);
+                            let started = match &ctx.principal {
+                                Some(p) => actions::with_principal(p, start),
+                                None => start(),
+                            };
+                            if let Err(e) = started {
+                                me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
+                                me.set_task(ctx.task_id, TaskState::Idle, &e.text);
+                            }
                         }
-                        if let Err(e) = me.begin_turn_with(ctx.sid, &again, "workroom", extra) {
-                            me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
-                            me.set_task(ctx.task_id, TaskState::Idle, &e.text);
-                        }
-                    } else if me.waits_for_reset(ctx.sid) {
                         // Cut by the account's usage limit: the turn starts again once the limit resets, and what
                         // follows a turn (the check, the workflow, waiting messages) follows that one.
-                        return;
-                    } else {
-                        // The project's check, on what this turn committed.
-                        me.check_after_turn(ctx.task_id);
-                        // The task's workflow, when its step says what follows a turn.
-                        me.flow_turn_end(ctx.task_id, ctx.turn_id, &said);
-                        // A team chat's agent: its answer goes into the room, and the next one speaks.
-                        me.room_turn_end(ctx.task_id, ctx.turn_id, &said);
+                        TurnAfter::WaitsForReset => return,
+                        TurnAfter::Done => {
+                            // The project's check, on what this turn committed.
+                            me.check_after_turn(ctx.task_id);
+                            // The task's workflow, when its step says what follows a turn.
+                            me.flow_turn_end(ctx.task_id, ctx.turn_id, &said);
+                            // A team chat's agent: its answer goes into the room, and the next one speaks.
+                            me.room_turn_end(ctx.task_id, ctx.turn_id, &said);
+                        }
                     }
                     // A message the person wrote while this turn ran goes now.
                     me.send_queued(ctx.task_id);

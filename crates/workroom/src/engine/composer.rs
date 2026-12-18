@@ -48,6 +48,9 @@ pub(super) struct Extra {
     /// the turn and makes the task working, so that no one reading the task sees the message in neither place, or a
     /// turn running in a task that says it is idle.
     pub queued: Option<i64>,
+    /// The turn is the start again of one its account's usage limit cut (`rest.rs`): it is not started again a
+    /// second time, and it goes on along the cut turn's chain of messages.
+    pub after_limit: Option<super::rest::AfterLimit>,
 }
 
 impl Extra {
@@ -88,6 +91,7 @@ impl Extra {
             messages: String::new(),
             woken: Vec::new(),
             queued: None,
+            after_limit: None,
         }
     }
 
