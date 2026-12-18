@@ -7,6 +7,7 @@
 //! - `asks`: an agent asks a permission or a question (one per request)
 //! - `ready`: an item's turn ended and nothing more runs on it, so it waits for the person
 //! - `failed`: an item's turn failed
+//! - `interrupted`: an item's turn was cut by a restart of Workroom (`recover.rs`)
 //! - `held`: a message between agents is held for the person
 //! - `budget`: a budget passed its warning mark (once per budget and period)
 //! - `made`: a schedule or a webhook made an item
@@ -141,6 +142,30 @@ impl Engine {
             }
             _ => {}
         }
+    }
+
+    /// A turn was running when Workroom last ended, and was cut there: the item waits for a follow-up, not as one
+    /// whose turn ended. A team chat's agent tells of nothing of its own.
+    pub(super) fn notice_interrupted(&self, task_id: i64, turn_id: i64, read_only: bool) {
+        let Ok(task) = self.row("tasks", task_id) else {
+            return;
+        };
+        if task["room"].as_str().is_some_and(|r| !r.is_empty()) {
+            return;
+        }
+        let title = task["title"].as_str().unwrap_or("An item").to_string();
+        self.notice(Notice {
+            key: format!("interrupted-{turn_id}"),
+            kind: "interrupted",
+            task_id,
+            room_id: 0,
+            title: format!("{title}: the turn was interrupted by a restart"),
+            body: if read_only {
+                "It only read the work. Send a follow-up to go on.".to_string()
+            } else {
+                "Its work so far is kept. Send a follow-up to go on.".to_string()
+            },
+        });
     }
 
     /// When an item's own workflow has ended in a final step of the `done` kind, its work neither merged nor

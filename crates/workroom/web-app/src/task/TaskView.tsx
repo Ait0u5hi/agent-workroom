@@ -10,7 +10,7 @@ import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
 import { later, reread } from "../lib/soon";
 import { hm, spentWords, timeSpent, useNow } from "../lib/time";
-import { agentName, failWords, finishLeft, finishWords, isResting, short, seconds, stageOf, turnFailed } from "../lib/words";
+import { agentName, CUT_FINISH, cutWords, failWords, finishLeft, finishWords, isResting, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -145,6 +145,8 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
   // Nothing to finish while the branch holds no change. Until the diff is read, the buttons stay as they were.
   const unchanged = !!diff.data && (diff.data.files?.length ?? 0) === 0;
   const failed = turnFailed(task);
+  // The last turn was cut by a restart or a Stop: a follow-up goes on, and Finish, still offered, is not the first thing.
+  const cut = turnCut(task);
   const check = v.check;
   // A quick chat: no project of the person's, so nothing to check, update or finish; it can become a task.
   const chat = !!v.chat;
@@ -194,14 +196,14 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     <button id={`act-${key}`} className={cls || undefined} type="button" hidden={!show[key]} title={title} onClick={() => void actions[key]()}>{label}</button>;
   const phoneButtons = (["start", "retry", "stop", "merge", "carry"] as const).filter((k) => show[k]);
   const phoneWords: Record<string, string> = { start: "Start the agent", retry: "Retry the turn", stop: "Stop", merge: words.merge, carry: words.carry };
-  const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: "primary", carry: "" };
+  const phoneCls: Record<string, string> = { start: "primary", retry: "primary", stop: "", merge: cut ? "" : "primary", carry: "" };
 
   // Its own workflow ended in a final step with the work not merged: Finish is what is left, and the page says so.
   const ended = { ...task, chat };
   const toFinish = finishLeft(ended) && !failed;
   const usd = sessions.reduce((n: number, s: any) => n + (s.cost_usd || 0), 0);
   const note = isResting(task) ? `Its account reached its usage limit. Workroom starts the cut turn again by itself at ${hm(task.resumes_at)}; a message takes it over sooner.`
-    : turnFailed(task) ? failWords(task.last_turn) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
+    : turnFailed(task) ? failWords(task.last_turn) : cut ? cutWords(task) : toFinish ? finishWords(ended, project.base_branch) : task.note && !["finished", "merged"].includes(task.note) ? task.note : "";
   const projectName = chat ? CHAT_WORDS : st?.projects?.find((p: any) => p.id === task.project_id)?.name ?? project.name;
 
   // The reply box: the page's own commands are the task's buttons.
@@ -275,14 +277,14 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         <SessionPane hidden={tab !== "session"} v={v} st={st} events={events} blocks={blocks} doing={doing} projectName={projectName}
           view={chatView(st, v, textBack)} bridge={bridge} onStop={() => void actions.stop()} now={now} />
         {tab === "changes" ? <ReviewPane id={id} v={v} diff={diff.data} diffError={diff.error as Error | null} files={files} setLooked={setLooked}
-          show={show} words={words} actions={actions} looked={looked} /> : <section id="pane-changes" className="review-screen" hidden />}
+          show={show} words={words} actions={actions} looked={looked} cut={!!cut} /> : <section id="pane-changes" className="review-screen" hidden />}
         {tab === "record" ? <RecordPane id={id} /> : <section id="pane-record" hidden />}
         {tab === "messages" && !chat ? <MessagesPane id={id} /> : <section id="pane-messages" hidden />}
       </div>
       <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}>
         {button("start", "primary", "Start the agent")}
         {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
-        {button("merge", "primary", words.merge)}
+        {button("merge", cut ? "" : "primary", words.merge, cut ? CUT_FINISH : undefined)}
         {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
         {button("stop", "", "Stop")}
         {button("check", "", "Run the check", "Run the project's check command on this task's work now, in a sandbox of its own")}

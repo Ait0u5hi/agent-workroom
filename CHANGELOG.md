@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn cut by a restart of Workroom or by a Stop no longer reads "ready for you": the item's head, its note and its
+  Needs you card say "interrupted by a restart" or "stopped", and that a follow-up goes on. Finish is still offered,
+  but not as the main button, with a line that the last turn did not finish. The bell tells of a turn a restart cut
+  ("Interrupted"); a turn you stopped yourself still tells it nothing.
 - A request to run a command says what the command reaches: under Claude Code no network at all (its command sandbox
   takes the network from commands), beside what the agent itself reaches, such as a model server of your own. In a
   team chat it says the agent works in its own scratch folder in that team chat.

@@ -14,6 +14,7 @@ one changes nothing else.
 | Ready for you | An item's turn ended and nothing more runs on it now. A step that waits for you says why; otherwise the notification shows the first line of what the agent said last. A quick chat says that the agent answered. An item its workflow brought to a final `done` step says it is done in its workflow, and that Finish is left. Later, the notification says where the item stands when that changed: merged, discarded, or done in its workflow with Finish left to do. | The item |
 | Asks you | An agent asks a permission or a question. The notification says whether it still waits. | The item |
 | Failed | An item's turn failed, with why. | The item |
+| Interrupted | Workroom was stopped (or killed) while an item's turn ran, and its next start cut the turn there. Its work so far is kept; a follow-up goes on. | The item |
 | Held for you | A message between agents is held for you ([messages.md](messages.md)). The notification says whether it is still held. | The item it was sent to |
 | Budget | A budget passed its warning mark (once per budget and period, [budgets.md](budgets.md)). | The item whose turn passed it |
 | New item | A schedule or a webhook made an item ([intake.md](intake.md)). | The item |
