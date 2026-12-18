@@ -20,13 +20,12 @@ def restart_sweeps(base, others):
                                    step_yaml("all-done", "All done", "done"))):
             h.ok("POST", "/api/orgs/default/workflows", {"text": text})
         at = lambda step: (lambda v: v["task"]["step"] == step and rested(v))
-        p = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Fans out", "prompt": "say hi", "workflow": "fan"})["id"]
+        p = h.new_task(pa, "say hi", title="Fans out", workflow="fan")
         kids = [k["id"] for k in h.wait(p, at("gather"))["workflow"]["children"]]
         h.ok("POST", f"/api/tasks/{kids[0]}/move", {"step": "closed"})
 
         def started(title):
-            tid = h.ok("POST", "/api/tasks", {"project_id": pa, "title": title, "prompt": "say ready"})["id"]
-            h.ok("POST", f"/api/tasks/{tid}/start")
+            tid = h.new_task(pa, "say ready", title=title, start=True)
             return tid
         asker, asked, noted = started("Asks"), started("Is asked"), started("Is told")
         for t in (asker, asked, noted):
@@ -47,9 +46,26 @@ def restart_sweeps(base, others):
         stale = con.execute("INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, state, why, created_ts) "
                             "VALUES (?, ?, 'agent', 'Asker', ?, 'say held for an ended item', 1, 'held', 'held: a long chain', ?)",
                             (asker, last_turn, kids[1], int(time.time()))).lastrowid
+        # And "always allow" answers an earlier version took, whose words let any code through, beside ones that do not.
+        for owner, words in ((asker, "python3"), (asker, "bash -lc"), (asker, "sudo bash"), (asker, "cargo test")):
+            con.execute("INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?, 'Bash', ?, 0)", (owner, words))
+        for words in ("perl", "env python3", "ls"):
+            con.execute("INSERT INTO project_rules (project_id, tool, prefix, created_ts) VALUES (?, 'acp:execute', ?, 0)", (pa, words))
         con.commit(); con.close()
 
         h.start()
+        con = sqlite3.connect(h.home / "workroom.db")
+        kept = sorted(r[0] for r in con.execute("SELECT prefix FROM rules WHERE prefix != '' UNION ALL SELECT prefix FROM project_rules"))
+        con.close()
+        dropped = sorted((e["detail"].get("scope"), e["detail"].get("prefix")) for e in h.entries("permission.rule_dropped"))
+        check(kept == ["cargo test", "ls"]
+              and dropped == [("project", "env python3"), ("project", "perl"), ("task", "bash -lc"), ("task", "python3"), ("task", "sudo bash")],
+              "an \"always allow\" saved before, whose words let any code through, is taken out at the start, each in the record",
+              str(kept) + str(dropped))
+        told = [e["data"]["text"] for e in h.task(asker)["events"] if e["kind"] == "note" and "always allow" in e["data"].get("text", "")]
+        check(len(told) == 3 and all("any code" in x for x in told)
+              and 'commands that start with "ls"' in [a["words"] for a in next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == pa)["allowed"]],
+              "the task it was given in says so, and the project still lists what it kept", str(told)[:400])
         v = h.wait(p, at("all-done"))
         check(v["task"]["step"] == "all-done", "a task whose items all ended while Workroom was stopped gets its children_done at the next start", v["task"]["step"])
         st = h.ok("GET", "/api/state")

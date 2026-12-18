@@ -132,6 +132,10 @@ pub const ACTIONS: &[Action] = &[
     a("settings.mcp.add", "added the tool {id}"),
     a("settings.mcp.change", "changed the tool {id}"),
     a("settings.mcp.remove", "removed the tool {id}"),
+    a(
+        "settings.mcp.grants_dropped",
+        "took out the \"always allow\" answers of the tool {id}, changed in the settings file",
+    ),
     a("account.key.set", "kept a key for the account {account}"),
     a(
         "account.key.remove",
@@ -188,6 +192,10 @@ pub const ACTIONS: &[Action] = &[
         "started {agent} over the Agent Client Protocol",
     ),
     a(
+        "agent.mode_refused",
+        "stopped the turn: the agent changed its own mode to {mode}",
+    ),
+    a(
         "agent.reply_error",
         "the agent's reply was an error: {text}",
     ),
@@ -211,6 +219,10 @@ pub const ACTIONS: &[Action] = &[
     a("permission.ask", "asks to use {tool}"),
     a("permission.answer", "answered a request to use {tool}"),
     a("permission.rule", "answered by a rule: {what}"),
+    a(
+        "permission.rule_dropped",
+        "took out an \"always allow\" of commands that start with {prefix}: it let any code through",
+    ),
     a("work.commit", "committed {commit}"),
     a("work.takeback", "brought back {written} files"),
     a("work.left_out", "left build output out of the commit"),

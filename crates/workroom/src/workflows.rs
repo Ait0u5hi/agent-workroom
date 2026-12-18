@@ -29,7 +29,7 @@
 //!
 //! What it does not do: run anything. This file reads, checks and writes workflows, and holds the rules that
 //! need no engine: how an outcome word is read (`outcome_of_message`, `follow`), and the limits on what runs by
-//! itself. `engine/workflows.rs` puts tasks on them and moves them by a person's hand; `engine/actions.rs`
+//! itself. `engine/workflows.rs` puts tasks on them and moves them by a person's hand; `engine/actions/`
 //! carries out their triggers and actions.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -2092,11 +2092,8 @@ steps:
     category: stopped
 ";
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("workroom-wf-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> testdir::TestDir {
+        testdir::TestDir::new("workroom-wf", name)
     }
 
     fn refusal(stem: &str, text: &str) -> String {

@@ -36,6 +36,12 @@ def adding(h, base, home, repo):
     check(p["base_branch"] == "main" and tracked == ["notes.md"], "with start_tracking it is tracked, its build output left out, and added", tracked)
     seen = h.ok("POST", "/api/projects/check", {"path": str(home)})
     check(not seen["ok"] and not seen["track"], "Workroom's own data folder is never offered tracking", seen)
+    # A typed path is read as the folder pickers read one: from the home folder too.
+    seen = h.ok("POST", "/api/projects/check", {"path": "~"})
+    check(seen["path"] == str(pathlib.Path.home().resolve()) and not seen["track"],
+          "a project's folder can be typed from the home folder (~), as the folder list takes it; the home folder itself is not offered tracking", seen)
+    status, d = h.call("POST", "/api/projects/check", {"path": "relative/folder"})
+    check(status == 400, "a relative path is not a project's folder", d)
     status, d = h.call("POST", "/api/projects", {"path": str(home), "start_tracking": True})
     check(status == 400 and "own data" in d.get("error", "") and not (home / ".git").exists(), "nor tracked when asked", d)
     status, d = h.call("POST", "/api/projects", {"path": str(base), "start_tracking": True})

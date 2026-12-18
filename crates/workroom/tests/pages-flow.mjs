@@ -174,6 +174,25 @@ steps:
     && !/No command tested this work/.test(testedText),
     "Review & finish says the command the workflow ran on the work, its result and the end of its output", testedText);
 
+  // An item seen while its agent worked, then left for another view: its workflow stops for the person while its page
+  // is not open. Opened again by a link within the page (no reload), it says why it waits and offers the choices,
+  // not what it was doing when last seen.
+  const away = (await post("/api/tasks", { project_id: pid, title: "Stops while away", prompt: "sleep 4", workflow: "make-and-look" })).id;
+  await waitFor(async () => (await flowOf(away)).busy, "the item's agent to work");
+  await b.goto(`${w.url}#task-${away}`);
+  await b.until("/its agent is working/.test(document.querySelector('#t-flow-why')?.innerText ?? '')", "the page to show the agent working", 20000);
+  await b.evaluate("location.hash = '#overview'");
+  await b.until("!document.querySelector('#t-flow')", "the item's page to close", 10000);
+  await waitFor(async () => (await flowOf(away)).needs_person, "the workflow to stop while the page is elsewhere", 60000);
+  await sleep(500);
+  await b.evaluate(`location.hash = '#task-${away}'`);
+  await b.until(`document.querySelector('#t-key')?.dataset.id === '${away}'`, "the item's page again", 10000);
+  await b.until("!!document.querySelector('#t-flow [data-outcome=done]') && !!document.querySelector('#t-flow-again')", "the choices without a reload", 10000).catch(() => {});
+  const back = await b.text("#t-flow");
+  ok(!/its agent is working/.test(back) && (await b.evaluate("!!document.querySelector('#t-flow [data-outcome=done]') && !!document.querySelector('#t-flow-again')"))
+    && (await b.text("#t-flow-why")) === (await flowOf(away)).why,
+    "opened again in the same page after its workflow stopped, the item says why it waits and offers its choices", back);
+
   // A task on the built-in workflow has no bar.
   const plain = (await post("/api/tasks", { project_id: pid, title: "Plain one", prompt: "say hi", workflow: "simple" })).id;
   await b.goto(`${w.url}#task-${plain}`);

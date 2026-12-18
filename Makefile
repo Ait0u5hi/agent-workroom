@@ -59,11 +59,12 @@ WEB_BUDGET_KB = 700
 web:
 	cd $(WEB) && npm ci --no-audit --no-fund && npx tsc -p . && npm run build
 
-# The committed files are what the source builds, and within the budget. Needs Node.js 22 and npm; without npm it says
-# so and passes, but not in CI.
+# The committed files are what the source builds, and within the budget, and the page's helpers that need no browser
+# hold (tests/web-lib.mjs). Needs Node.js 22 and npm; without npm it says so and passes, but not in CI.
 test-web:
 	@if ! command -v npm >/dev/null; then echo "test-web: NOT RUN, there is no npm on this machine"; [ -z "$${CI:-}" ]; exit 0; fi
 	$(MAKE) web
+	node crates/workroom/tests/web-lib.mjs
 	@git diff --exit-code --stat -- $(WEB_OUT) \
 	  || { echo "test-web: the page's program is not what $(WEB) builds: run make web and commit what it wrote" >&2; exit 1; }
 	@kb=$$(( $$(cat crates/workroom/web/ui.js crates/workroom/web/ui.css | gzip -9 | wc -c) / 1024 )); \

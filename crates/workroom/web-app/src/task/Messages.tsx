@@ -14,8 +14,7 @@ import { act, api } from "../lib/api";
 import { useAppState } from "../lib/appState";
 import { queryClient } from "../lib/query";
 import { later, reread, useLiveReread, type Later } from "../lib/soon";
-import { ago } from "../lib/words";
-import { clockTime } from "../lib/time";
+import { ago, clockTime } from "../lib/time";
 
 export type Message = {
   id: number; from_task: number; from_name: string; to_task: number; text: string; needs_reply: boolean; reply_to: number;

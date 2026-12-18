@@ -103,7 +103,7 @@ def local_models(base, others):
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
 
         # An account whose server is this page: the page answers an agent's requests, so its task does not start.
-        tp = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On the page", "prompt": "model hello", "kind": "page"})["id"]
+        tp = h.new_task(project, "model hello", title="On the page", kind="page")
         status, said = h.call("POST", f"/api/tasks/{tp}/start")
         check(status == 409 and "Workroom's own page" in said.get("error", "") and not h.ok("GET", f"/api/tasks/{tp}")["turns"],
               "a task whose account's base_url is this page's own port does not start", f"{status} {said}"[:400])
@@ -111,7 +111,7 @@ def local_models(base, others):
         # A network list that names this page: the same, for the list the person wrote.
         h.ok("POST", f"/api/projects/{project}/settings", {"key": "agent.egress", "value": f"localhost:{page_port}"})
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
-        tq = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Out to the page", "prompt": "hello"})["id"]
+        tq = h.new_task(project, "hello", title="Out to the page")
         status, said = h.call("POST", f"/api/tasks/{tq}/start")
         check(status == 409 and "Workroom's own page" in said.get("error", "") and not h.ok("GET", f"/api/tasks/{tq}")["turns"],
               "a task whose network list names this page's own port does not start", f"{status} {said}"[:400])
@@ -128,7 +128,7 @@ def local_models(base, others):
         # A model of the task's own (a menu's, or a named agent's) is not sent over the server's one model.
         tl = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On the local model", "prompt": prompt + "\nargv", "kind": "local",
                                          "model": "claude-sonnet-4-5"})["id"]
-        td = h.ok("POST", "/api/tasks", {"project_id": project, "title": "On the default", "prompt": prompt})["id"]
+        td = h.new_task(project, prompt, title="On the default")
         for t in (tl, td):
             h.ok("POST", f"/api/tasks/{t}/start")
         vl, vd = h.wait(tl, idle), h.wait(td, idle)
@@ -206,8 +206,7 @@ def local_models(base, others):
 
         # A model server's error comes last in what the program says, after a long start: the item's note keeps
         # both ends, and the address the program names is said to be the sandbox's bridge, with the real server.
-        te = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Server error", "prompt": "apierror Jinja Exception: unknown part tool_reference", "kind": "local"})["id"]
-        h.ok("POST", f"/api/tasks/{te}/start")
+        te = h.new_task(project, "apierror Jinja Exception: unknown part tool_reference", title="Server error", kind="local", start=True)
         ve = h.wait(te, lambda v: idle(v) and v["turns"] and v["turns"][-1]["state"] == "failed")
         note, failed = ve["task"]["note"], [e["data"]["text"] for e in ve["events"] if e["kind"] == "note" and e["data"].get("error")]
         check("API Error: 500" in note and "bytes not shown" in note and note.endswith(f"the server is {url}, and its log says more")
@@ -224,7 +223,7 @@ def local_models(base, others):
             step_yaml("todo", "To do", "backlog"),
             step_yaml("build", "Building", "active", agent="onlocal", on={"enter": ["start_agent"]}),
             step_yaml("finished", "Finished", "done"))})
-        tw = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Steps on the local model", "prompt": "say built here", "workflow": "local-flow"})["id"]
+        tw = h.new_task(project, "say built here", title="Steps on the local model", workflow="local-flow")
         made = record_of(h, tw, "task.create")[-1]
         h.ok("POST", f"/api/tasks/{tw}/move", {"step": "build"})
         vw = h.wait(tw, lambda v: rested(v) and len(v["turns"]) == 1 and v["turns"][0]["state"] == "done", secs=60)
@@ -252,8 +251,7 @@ def local_models(base, others):
               and h.ok("GET", "/api/consent")["accepted"] is True,
               "a local-model account's context size is a number in its table and in the list of accounts, and does not ask \"Before you start\" again",
               str(sized)[:300] + cfg.read_text()[:400])
-        tc = h.ok("POST", "/api/tasks", {"project_id": project, "title": "With a context size", "prompt": "env CLAUDE_CODE_MAX_CONTEXT_TOKENS", "kind": "local"})["id"]
-        h.ok("POST", f"/api/tasks/{tc}/start")
+        tc = h.new_task(project, "env CLAUDE_CODE_MAX_CONTEXT_TOKENS", title="With a context size", kind="local", start=True)
         vc = h.wait(tc, idle)
         boxc = record_of(h, tc, "session.sandbox")[-1]
         check("CLAUDE_CODE_MAX_CONTEXT_TOKENS is not set" in first and "CLAUDE_CODE_MAX_CONTEXT_TOKENS=131072" in says(vc)
@@ -306,7 +304,7 @@ def local_models(base, others):
         h.ok("POST", "/api/settings", {"key": "agent.default", "unset": True})
         # "Before you start" asks again (a new account is offered): a move into a step that starts its agent is refused
         # before the item moves, in the words that open the dialog, and the state says it waits to be read.
-        tm = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Moved before reading", "prompt": "say x", "workflow": "local-flow"})["id"]
+        tm = h.new_task(project, "say x", title="Moved before reading", workflow="local-flow")
         s_mv, said_mv = h.call("POST", f"/api/tasks/{tm}/move", {"step": "build"})
         vm = h.ok("GET", f"/api/tasks/{tm}")
         check(s_mv == 409 and "Before you start" in said_mv.get("error", "") and vm["task"]["step"] == "todo" and h.ok("GET", "/api/state")["consent_needed"] is True,

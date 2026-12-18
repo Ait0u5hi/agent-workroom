@@ -140,6 +140,15 @@ def intake(base, others):
               and (n["taken"], n["refused"]) == (0, 9) and counts["unknown_since_start"]["refused"] == 2 and n["last_refusal"] == "too large",
               "a request over 256 KB is refused though its signature is right; every refusal is counted and none is in the record or makes anything",
               f"{s_big} {said_big} {s_get} {json.dumps(counts)[:400]} record {len(h.entries()) - before}")
+        # Only a hook that is there takes a hook's 256 KB: a path that names none takes what a request that has not
+        # signed in may send, so made-up ids hold no more of the server than any stranger's request.
+        mid = b"{\"pad\": \"" + b"x" * (20 * 1024) + b"\"}"
+        s_none, said_none = post("/hooks/nobody", mid, signed(secret, mid, "msg_mid"))
+        s_there, _ = post("/hooks/inbox", mid, signed(new_key(), mid, "msg_mid2"))
+        unknown = h.ok("GET", "/api/hooks")["unknown_since_start"]
+        check(s_none == 413 and s_there == 401 and unknown["refused"] == 3,
+              "a body over 16 KB for a hook that is not there is refused before it is read, and counted; a hook that is there reads it",
+              f"{s_none} {said_none} {s_there} {unknown}")
 
         # Taken: one item, held.
         s, said = post("/hooks/inbox", body, signed(secret, body, "msg_1"))
@@ -177,6 +186,13 @@ def intake(base, others):
         con.close()
         check(kept is not None and kept[0] - time.time() > 2 * 24 * 3600,
               "a taken webhook-id is remembered for days, past the sender's last try again, not only for the 5 minutes a time is taken", str(kept))
+        # A new key starts the sender over: the ids taken under the old one are forgotten, so a sender that counts its
+        # ids from the start again with the new key is not told its first new request was taken already.
+        before = len(tasks())
+        secret = h.ok("POST", "/api/hooks/inbox/secret")["secret"]
+        fresh = post("/hooks/inbox", body, signed(secret, body, "msg_1"))
+        check(fresh[0] == 200 and not fresh[1].get("duplicate") and fresh[1].get("task") not in (None, t1) and len(tasks()) == before + 1,
+              "after a new key, a webhook-id taken under the old one makes an item again", str(fresh))
 
         # From elsewhere: the hook needs no page password, and everything else does.
         away = "workroom.example.test"
@@ -244,8 +260,7 @@ def intake(base, others):
               "the agent is told the step's own prompt first and the request's body inside its fence", told[0][:300] if told else "")
 
         # An agent's sandbox is not shown where the keys are kept.
-        peek = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Peek", "prompt": f"bash cat {kfile}; ls {kfile.parent}"})["id"]
-        h.ok("POST", f"/api/tasks/{peek}/start")
+        peek = h.new_task(pa, f"bash cat {kfile}; ls {kfile.parent}", title="Peek", start=True)
         answer_all(h, peek)
         seen = json.dumps(h.wait(peek, idle))
         check(secret not in seen and secret[6:] not in seen and "No such file or directory" in seen,

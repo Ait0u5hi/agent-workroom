@@ -211,15 +211,33 @@ const ping = () => { for (const fn of fns) fn(); };
 const useStore = () => useSyncExternalStore((fn) => { fns.add(fn); return () => fns.delete(fn); }, () => `${opened}:${checked?.path ?? ""}:${checked?.n ?? 0}`);
 let checks = 0;
 
+// What the program says of a folder as a project (POST /api/projects/check), for Add a project and setup alike.
+// Null when there is nothing to say: no path given or the check refused, both said in a toast, or a later check asked
+// meanwhile, whose answer is the one that counts (a slow answer for the folder clicked first is dropped).
+export async function checkFolder(path: string): Promise<any | null> {
+  if (!path) { toast("Give a folder's path, or pick one above.", true); return null; }
+  const n = ++checks;
+  try {
+    const v = await api("POST", "/api/projects/check", { path });
+    return n === checks ? { ...v, n } : null;
+  } catch (e) {
+    if (n === checks) toast((e as Error).message, true);
+    return null;
+  }
+}
+// Add a folder that was checked, starting to track it where the check offered that. The project added, or null.
+export const addChecked = (v: any) => act(() => api("POST", "/api/projects", { path: v.path, start_tracking: !!v.track }),
+  v.track ? "Tracking started, and the project added." : "Project added.");
+
 export function openProjectDialog() {
   opened++;
   ping();
   show("project-dialog");
 }
 async function checkProject(path: string) {
-  if (!path) { toast("Give a folder's path, or pick one above.", true); return; }
-  try { checked = { ...(await api("POST", "/api/projects/check", { path })), n: ++checks }; }
-  catch (e) { toast((e as Error).message, true); return; }
+  const v = await checkFolder(path);
+  if (!v) return;
+  checked = v;
   ping();
   show("project-check");
   setTimeout(() => { const add = byId("pc-add") as HTMLButtonElement | null; (add?.disabled ? byId("pc-back") : add)?.focus(); });
@@ -250,8 +268,7 @@ export function ProjectCheckDialog() {
   const v = checked;
   if (!v) return null;
   const add = async () => {
-    const track = !!v.track;
-    const p = await act(() => api("POST", "/api/projects", { path: v.path, start_tracking: track }), track ? "Tracking started, and the project added." : "Project added.");
+    const p = await addChecked(v);
     if (p) {
       const typed = byId("project-path") as HTMLInputElement | null;
       if (typed) typed.value = "";

@@ -54,6 +54,7 @@ prints it as it is. Another document that names an action names one of these.
 | `settings.mcp.add` | added the tool {id} | Workroom |
 | `settings.mcp.change` | changed the tool {id} | Workroom |
 | `settings.mcp.remove` | removed the tool {id} | Workroom |
+| `settings.mcp.grants_dropped` | took out the "always allow" answers of the tool {id}, changed in the settings file | Workroom |
 | `account.key.set` | kept a key for the account {account} | Workroom |
 | `account.key.remove` | removed the key of the account {account} | Workroom |
 | `account.rest` | the account {account} reached its usage limit and rests | Workroom |
@@ -86,6 +87,7 @@ prints it as it is. Another document that names an action names one of these.
 | `session.network_opened` | opened {places} for the agent's remote tools | Workroom |
 | `wall.unsure` | the wall may be weaker: the account's own settings outrank it | Workroom |
 | `agent.acp` | started {agent} over the Agent Client Protocol | Workroom |
+| `agent.mode_refused` | stopped the turn: the agent changed its own mode to {mode} | Workroom |
 | `agent.reply_error` | the agent's reply was an error: {text} | Workroom |
 | `agent.no_reply` | the agent ended its turn without a reply | Workroom |
 | `agent.sign_in_out` | took the agent's sign-in out of the sandbox before the prompt | Workroom |
@@ -95,6 +97,7 @@ prints it as it is. Another document that names an action names one of these.
 | `permission.ask` | asks to use {tool} | Workroom |
 | `permission.answer` | answered a request to use {tool} | Workroom |
 | `permission.rule` | answered by a rule: {what} | Workroom |
+| `permission.rule_dropped` | took out an "always allow" of commands that start with {prefix}: it let any code through | Workroom |
 | `work.commit` | committed {commit} | Workroom |
 | `work.takeback` | brought back {written} files | Workroom |
 | `work.left_out` | left build output out of the commit | Workroom |

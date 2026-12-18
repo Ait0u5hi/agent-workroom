@@ -12,7 +12,10 @@ do with each other's words is up to them and to you.
    you made the team chat. An @handle that nobody in the team chat has is refused, and nothing is said.
 2. The first agent in line answers. It is told who is in the team chat, everything said since it last spoke (by you
    and by its teammates; the newest 24,000 characters when that is more), and that it can ask a teammate by
-   @mentioning it. Its answer goes into the team chat.
+   @mentioning it. Its answer goes into the team chat. Each line it is told is between marker lines with a word drawn
+   for that telling, and it is told that only a line marked as yours is yours: a teammate that writes a line as
+   yours, or as another teammate's, never saw the word, so its words stay inside its own markers. That is a label,
+   not a wall: an agent that reads another agent's words can still be led by them.
 3. Each teammate its answer @mentions joins the end of the line, once. The next in line answers, and so on.
 4. The round ends when nobody else was asked ("Settled"), when you press **Stop** (the answer being written is
    stopped, and nobody else is asked), or after 12 answers to one message of yours. Write again to go on.

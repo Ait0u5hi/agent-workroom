@@ -26,8 +26,7 @@ def acp_flow(base, others):
     def one():
         """a task, a follow-up, a review step of a workflow"""
         prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nexists /run/workroom-login/credentials.json\nargv\nenv HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private"
-        t = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "ACP", "prompt": prompt})["id"]
-        h.ok("POST", f"/api/tasks/{t}/start")
+        t = h.new_task(project["id"], prompt, title="ACP", start=True)
         v = h.wait(t, lambda v: v["permissions"])
         p = v["permissions"][0]
         wt = pathlib.Path(v["task"]["worktree"])
@@ -91,7 +90,7 @@ def acp_flow(base, others):
             step_yaml("todo", "To do", "backlog"),
             step_yaml("review", "In review", "active", on={"enter": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"approve": "passed", "changes": "todo"}),
             step_yaml("passed", "Passed", "done"))})
-        r = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Read it", "prompt": "say Findings: none worth holding the change.\nsay OUTCOME: approve", "workflow": "acp-review"})["id"]
+        r = h.new_task(project["id"], "say Findings: none worth holding the change.\nsay OUTCOME: approve", title="Read it", workflow="acp-review")
         h.ok("POST", f"/api/tasks/{r}/move", {"step": "review"})
         v = h.wait(r, lambda v: v["task"]["step"] == "passed" and rested(v))
         moved = [(e["actor"], e["detail"]["to"], e["detail"].get("word", "")) for e in h.entries("task.move", task=r)]
@@ -121,8 +120,7 @@ def acp_flow(base, others):
         home2, repo2 = base / "h-acp2", new_repo(base / "repo-acp2")
         w = Workroom(home2, {**env, "WORKROOM_AGENT_LOGIN_FILE": "none"}).start(); others.append(w)
         pid = w.ok("POST", "/api/projects", {"path": str(repo2)})["id"]
-        t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "No sign-in", "prompt": "say hi"})["id"]
-        w.ok("POST", f"/api/tasks/{t}/start")
+        t = w.new_task(pid, "say hi", title="No sign-in", start=True)
         v = w.wait(t, idle)
         turn = record_of(w, t, "turn.end")[-1]
         check(turn["state"] == "failed" and "not signed in" in turn["outcome"] and "Authentication required" in turn["outcome"],
@@ -135,20 +133,17 @@ def acp_flow(base, others):
         w = Workroom(home5, {**env, "WORKROOM_AGENT_KIND": "copilot", "WORKROOM_AGENT_ARGS": "--acp"}).start(); others.append(w)
         pid = w.ok("POST", "/api/projects", {"path": str(repo5)})["id"]
         error = "Error: You have exceeded your monthly quota (Request ID: 0000-test)"
-        t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Quota", "prompt": f"only {error}"})["id"]
-        w.ok("POST", f"/api/tasks/{t}/start")
+        t = w.new_task(pid, f"only {error}", title="Quota", start=True)
         v = w.wait(t, idle)
         turn = record_of(w, t, "turn.end")[-1]
         result = [e["data"] for e in v["events"] if e["kind"] == "result"]
         check(turn["state"] == "failed" and "sent an error as its reply" in turn["outcome"] and "monthly quota" in turn["outcome"]
               and result and result[-1]["is_error"] is True and record_of(w, t, "agent.reply_error"),
               "Copilot's error sent as its reply (a used-up quota) fails the turn, with its words", str(turn)[:600])
-        t2 = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Fine", "prompt": "only Errors are now logged."})["id"]
-        w.ok("POST", f"/api/tasks/{t2}/start")
+        t2 = w.new_task(pid, "only Errors are now logged.", title="Fine", start=True)
         w.wait(t2, idle)
         check(record_of(w, t2, "turn.end")[-1]["state"] == "done", "an answer that only starts like one is still an answer")
-        t3 = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Silent", "prompt": "silent"})["id"]
-        w.ok("POST", f"/api/tasks/{t3}/start")
+        t3 = w.new_task(pid, "silent", title="Silent", start=True)
         w.wait(t3, idle)
         end3 = record_of(w, t3, "turn.end")[-1]
         check(end3["state"] == "failed" and "ended its turn without a reply" in end3["outcome"] and record_of(w, t3, "agent.no_reply"),
@@ -163,7 +158,7 @@ def acp_flow(base, others):
         home4, repo4 = base / "h-acp4", new_repo(base / "repo-acp4")
         w = Workroom(home4, {**env, "WORKROOM_AGENT_PROGRAM": str(launcher)}).start(); others.append(w)
         pid = w.ok("POST", "/api/projects", {"path": str(repo4)})["id"]
-        t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": "Script", "prompt": "say hi"})["id"]
+        t = w.new_task(pid, "say hi", title="Script")
         status, said = w.call("POST", f"/api/tasks/{t}/start")
         v = w.wait(t, idle) if status == 200 else w.task(t)
         told = json.dumps(said) + json.dumps(v["events"]) + json.dumps(record_of(w, t, "turn.end"))
@@ -184,8 +179,8 @@ def acp_flow(base, others):
         others.append(w)
         pm = w.ok("POST", "/api/projects", {"path": str(mine)})["id"]
         pr = w.ok("POST", "/api/projects", {"path": str(rest)})["id"]
-        tm = w.ok("POST", "/api/tasks", {"project_id": pm, "title": "Mine", "prompt": "argv\nwritenow m.txt m"})["id"]
-        tr = w.ok("POST", "/api/tasks", {"project_id": pr, "title": "Rest", "prompt": "argv\nwritenow r.txt r"})["id"]
+        tm = w.new_task(pm, "argv\nwritenow m.txt m", title="Mine")
+        tr = w.new_task(pr, "argv\nwritenow r.txt r", title="Rest")
         for t in (tm, tr):
             w.ok("POST", f"/api/tasks/{t}/start")
         vm, vr = w.wait(tm, idle), w.wait(tr, idle)
@@ -224,7 +219,7 @@ def acp_flow(base, others):
     def four():
         """the reply box with an ACP agent: its config options and commands are kept, the task's choices are set before the
         prompt, and an image and a file it points at go as parts of the prompt"""
-        t = h.ok("POST", "/api/tasks", {"project_id": project["id"], "title": "Box", "prompt": "blocks"})["id"]
+        t = h.new_task(project["id"], "blocks", title="Box")
         asked = [r for r in h.ok("GET", "/api/state")["agent_reports"].values() if r.get("probed") and r.get("protocol") == "acp"]
         check(asked and asked[0].get("images") is True and asked[0].get("why") == "Authentication required" and "models" not in asked[0],
               "an ACP agent that wants its sign-in to open a conversation was asked without it: what it said at initialize is kept",
@@ -249,6 +244,18 @@ def acp_flow(base, others):
         notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note"]
         check("mode default" in line and "never-ask" not in line and any("does not offer" in n for n in notes),
               "out of plan mode the agent goes back to its default mode, never to one that does not ask, and a model it does not offer is said", line)
+        # An agent that changes its own mode to one Workroom does not choose: the turn ends there, and the next turn is
+        # put back in the task's mode before its prompt.
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "selfmode never-ask\nwritenow late.txt x\nsay after the switch"})
+        v = h.wait(t, idle)
+        said = "\n".join(says(v))
+        check("after the switch" not in said and any(e["kind"] == "error" or "changed its own mode" in json.dumps(e["data"]) for e in v["events"][-12:])
+              and record_of(h, t, "agent.mode_refused"),
+              "an agent that changes its own mode to one that does not ask is stopped at once, and the record says so", str([(e["kind"], e["data"]) for e in v["events"][-6:]])[:900])
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "blocks"})
+        v = h.wait(t, idle)
+        line = [x for x in "\n".join(says(v)).splitlines() if x.startswith("parts:")][-1]
+        check("mode default" in line, "the next turn starts back in the task's own mode", line)
 
     def asked():
         """an ACP agent that opens a conversation without a sign-in: its models, thinking levels and commands are in the

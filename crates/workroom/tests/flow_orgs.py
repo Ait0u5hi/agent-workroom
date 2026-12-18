@@ -90,11 +90,11 @@ def orgs(base, others):
         check(len(args) == 1 and "org-note-one" in args[0] and "org-note-two" not in args[0] and "Newsroom" in args[0] and "editor-rule" in args[0]
               and args[0].index("org-note-one") < args[0].index("editor-rule"),
               "the author is told its organization's notes as they were when the task was made, before its named agent's own", str(args)[-400:])
-        plain = h.ok("POST", "/api/tasks", {"project_id": pb, "title": "Plain", "prompt": "argv"})["id"]
-        h.ok("POST", f"/api/tasks/{plain}/start"); v = h.wait(plain, idle)
+        plain = h.new_task(pb, "argv", title="Plain", start=True)
+        v = h.wait(plain, idle)
         check(any("org-note-two" in x for x in says(v)), "a task of the organization's project with no named agent is told the notes too", str(says(v))[-300:])
-        other = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Elsewhere", "prompt": "argv\nwrite a.txt hi", "agent": "writer"})["id"]
-        h.ok("POST", f"/api/tasks/{other}/start"); v = answer_all(h, other)
+        other = h.new_task(pa, "argv\nwrite a.txt hi", title="Elsewhere", agent="writer", start=True)
+        v = answer_all(h, other)
         check(not any("org-note" in x or "editor-rule" in x for x in says(v)) and any("default-agent-rule" in x for x in says(v)),
               "a task of another organization is told none of them", str(says(v))[-300:])
 

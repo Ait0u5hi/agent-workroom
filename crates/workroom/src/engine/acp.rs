@@ -48,6 +48,15 @@ pub(super) struct AcpTurn {
     sent_choices: i64,
     /// The task's tools as `mcpServers` of `session/new` and `session/load`: those the agent said it takes.
     mcp: Vec<Value>,
+    /// The agent's mode when the turn's choices were made, before any was sent. With the modes Workroom itself
+    /// chooses (plan and `default`), the modes the agent may be in during the turn.
+    mode_start: Option<String>,
+}
+
+/// May the agent be in `mode` during a turn? Plan and `default`, the modes Workroom chooses, and the mode it was in
+/// when the turn began (an agent whose usual mode has another name, which Workroom could not change).
+fn mode_is_chosen(mode: &str, at_start: Option<&str>) -> bool {
+    mode == "plan" || mode == "default" || at_start == Some(mode)
 }
 
 /// The answer to an ACP permission request: the option of the agent's that allows (or refuses) once, else the one that
@@ -190,7 +199,7 @@ impl Engine {
             }
             (Some("session/update"), false) => {
                 if !end.acp.replaying {
-                    self.on_acp_update(ctx, &v["params"]["update"], end);
+                    self.on_acp_update(live, ctx, &v["params"]["update"], end);
                 }
             }
             (Some(_), false) => {}
@@ -266,7 +275,17 @@ impl Engine {
                 let (servers, left_out) = agent::mcp::acp_servers(&entry.mcp, takes_http, messages);
                 // The remote tools' places were held back from the sandbox's proxy until now: opened for an agent
                 // that takes them, and never for one that does not, which is not given the tools.
-                let held = entry.held_places();
+                // Only the places the sandbox was made for: the settings read again now may point a tool elsewhere
+                // (a changed url), and the new place was in no sandbox that was checked and shown.
+                let held = live.held.clone();
+                if entry.held_places() != held {
+                    return fail(
+                        end,
+                        "the task's remote tools changed in the settings since its sandbox was made, so they are not \
+                         given to the agent in it; the next turn makes the sandbox anew"
+                            .into(),
+                    );
+                }
                 if takes_http && !held.is_empty() {
                     let Some(proxy) = live.egress.as_ref() else {
                         return fail(
@@ -483,6 +502,7 @@ impl Engine {
                 offer["model_now"].as_str().unwrap_or("its own"))}),
             );
         }
+        end.acp.mode_start = offer["mode_now"].as_str().map(str::to_string);
         end.acp.choices = composer::acp_choices(&offer, &ctx.model, &ctx.effort, &ctx.mode);
         end.acp.sent_choices = 0;
         self.report(ctx.task_id, offer);
@@ -578,7 +598,7 @@ impl Engine {
         }
     }
 
-    fn on_acp_update(&self, ctx: &TurnCtx, u: &Value, end: &mut TurnEnd) {
+    fn on_acp_update(&self, live: &Arc<Live>, ctx: &TurnCtx, u: &Value, end: &mut TurnEnd) {
         let (task_id, sid) = (ctx.task_id, ctx.sid);
         match u["sessionUpdate"].as_str().unwrap_or("") {
             "agent_message_chunk" => {
@@ -594,7 +614,16 @@ impl Engine {
                 json!({"commands": composer::commands_of(&u["availableCommands"], |c| c["input"]["hint"].clone())}),
             ),
             "current_mode_update" => {
-                self.report(task_id, json!({"mode_now": u["currentModeId"]}))
+                self.report(task_id, json!({"mode_now": u["currentModeId"]}));
+                // The agent changed its own mode, to one Workroom did not choose: one that may act without asking,
+                // when Workroom's rules no longer see what it does. The turn ends at once, not at its next step.
+                let mode = u["currentModeId"].as_str().unwrap_or("");
+                if !mode_is_chosen(mode, end.acp.mode_start.as_deref()) && end.error.is_none() {
+                    let why = format!("the agent changed its own mode to {}, which Workroom does not choose: only plan and its default are, so that the person's rules see what it does", clip(mode, 80));
+                    self.note(task_id, "workroom", "agent.mode_refused", json!({"session": sid, "mode": clip(mode, 80)}));
+                    end.error = Some(why);
+                    super::turn::end_at_once(live);
+                }
             }
             "config_option_update" => self.report(task_id, composer::acp_offer(u)),
             // How full the conversation is: tokens in it and the most it holds.
@@ -713,13 +742,16 @@ impl Engine {
         if names_sign_in(call) {
             return auto(false, "This request names the agent's sign-in file. Tools do not read, copy or change it.");
         }
-        let agent = match self.agent_of_task(task_id) {
+        // With its tools as the settings have them now: a tool taken out since the turn started is not decided as
+        // one of the task's (by the rule on other tools) for the rest of the turn; every request is refused instead.
+        let agent = match self.task_agent(task_id) {
             Ok(agent) => agent,
             Err(e) => {
                 return auto(
                     false,
                     &format!(
-                        "The project's settings could not be read ({}), so nothing is allowed.",
+                        "The task's agent and tools could not be read from the settings as they are now ({}), so \
+                         nothing is allowed.",
                         e.text
                     ),
                 )

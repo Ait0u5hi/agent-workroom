@@ -38,7 +38,8 @@ try {
   for (let i = 0; i < 100 && !(await get("/api/accounts")).accounts.some((a) => a.resting_until); i++) await sleep(200);
   await b.reload(); await w.open("accounts");
   await b.until("/Resting until/.test(document.querySelector('#account-list li[data-account=claude]')?.innerText ?? '')", "the account to show it rests");
-  ok(/Resting until \d/.test(await b.text("#account-list li[data-account=claude]")), "an account that reached its usage limit shows until when it rests");
+  // A time, with its day before it once the rest ends after midnight (restEnds): "1:20 AM" or "Fri, Dec 18 1:20 AM".
+  ok(/Resting until (\d|[A-Z][a-z]{2}, [A-Z][a-z]{2} \d+ \d)/.test(await b.text("#account-list li[data-account=claude]")), "an account that reached its usage limit shows until when it rests", await b.text("#account-list li[data-account=claude]"));
 
   // A model server on this machine, with a refusal first.
   await b.click("#account-add");
@@ -74,12 +75,18 @@ try {
   await b.until("!!document.querySelector('#account-list li[data-account=llama-on-this-machine] [data-new-work=yes]')", "the row to say new work runs as it");
   ok((await get("/api/accounts")).accounts.find((a) => a.id === "claude").signed_in === "no" && !/claude auth login/.test(await b.text("#account-list li[data-account=claude]")),
     "the login agents are given none of is not called signed in, and no sign-in command is offered for it");
+  // With new work on the server, the default login's row does not say every project runs it: it runs where a task or a
+  // project chooses it. The default login is not signed in, and is not called ready either.
+  const claudeRow = () => b.text("#account-list li[data-account=claude]");
+  ok(/Default login: runs only where a task or project chooses it/.test(await claudeRow()) && !/Every project runs it/.test(await claudeRow()),
+    "the default login's row says it runs only where a task or project chooses it, not that every project runs it", await claudeRow());
   const kindsNow = (await get("/api/state")).projects.find((p) => p.id === w.project.id).kinds;
   ok(kindsNow[0].word === "llama-on-this-machine" && kindsNow[0].default === true, "a new task lists it first", JSON.stringify(kindsNow));
   await b.click("#account-default-claude");
   await b.until("!!document.querySelector('#account-list li[data-account=claude] [data-new-work=yes]')", "Claude Code's own login to be what new work runs as");
   ok(!(await get("/api/settings")).settings?.some?.((x) => x.key === "agent.default" && x.file_value) && (await get("/api/accounts")).accounts.find((a) => a.id === "claude").new_work_default === true,
-    "Use for new work on the login every project runs takes the setting out again");
+    "Use for new work on the default login takes the setting out again");
+  ok(/Default login, offered always/.test(await claudeRow()) && /New work runs as it/.test(await claudeRow()), "the default login's row then says new work runs as it", await claudeRow());
 
   // A sign-in: the page shows the command and asks for no password.
   await b.click("#account-add"); await b.wait("#account-form");
@@ -90,6 +97,14 @@ try {
   await b.until("/Now sign it in/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the sign-in command");
   ok(/CLAUDE_CONFIG_DIR=.*claude-work claude auth login/.test(await dialogText()), "after adding a sign-in the page shows the command to run", await dialogText());
   await press("Done"); await noDialog();
+  // Offered, but not signed in: the row says so beside "Offered", so an offered account is not read as one that runs.
+  await b.until("/Offered for new tasks/.test(document.querySelector('#account-list li[data-account=work-plan]')?.innerText ?? '')", "the sign-in's row");
+  const plan = (await get("/api/accounts")).accounts.find((a) => a.id === "work-plan");
+  const planRow = await b.text("#account-list li[data-account=work-plan] [data-offered]");
+  ok(plan.offered && plan.signed_in !== "yes" && /Offered for new tasks, though (not signed in|sign-in not known)/.test(planRow),
+    "an offered account that is not signed in says so beside Offered", JSON.stringify([plan.offered, plan.signed_in, planRow]));
+  ok(/Offered for new tasks, though not answering/.test(await b.text("#account-list li[data-account=llama-on-this-machine] [data-offered]")),
+    "nor is an offered server that does not answer called ready", await b.text("#account-list li[data-account=llama-on-this-machine] [data-offered]"));
 
   // An API key: kept, and never shown back.
   // Made up as the test runs, so no key-shaped text sits in the repository.
@@ -107,6 +122,8 @@ try {
   await b.wait("#account-list li[data-account=claude-api]");
   ok(!(await b.evaluate("document.body.innerHTML")).includes(secret), "the key is nowhere on the page");
   ok(/Key set/.test(await b.text("#account-list li[data-account=claude-api]")), "the row says a key is set");
+  const keyOffered = await b.evaluate(`document.querySelector('#account-list li[data-account=claude-api] [data-offered]')?.innerText ?? ''`);
+  ok(acc.offered ? keyOffered === "Offered for new tasks" : !/though/.test(keyOffered), "an account that can run a turn adds nothing beside Offered", keyOffered);
 
   // Remove, with the kit's confirm.
   await b.tap("#account-list li[data-account=work-plan] button[aria-label^='More for']");

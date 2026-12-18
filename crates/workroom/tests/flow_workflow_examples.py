@@ -85,7 +85,7 @@ def workflow_examples(base, others):
         (root / "prompts" / "build.md").write_text("writenow work.txt built\nmd I built work.txt.\noutcome done\n")
         (root / "prompts" / "review.md").write_text("say the reviewer read the test output\noutcome approve\n")
         pa = h.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-we"))})["id"]
-        t = h.ok("POST", "/api/tasks", {"project_id": pa, "title": "Checked work", "prompt": "Add the file.", "workflow": "checked"})["id"]
+        t = h.new_task(pa, "Add the file.", title="Checked work", workflow="checked")
         h.ok("POST", f"/api/tasks/{t}/move", {"step": "build"})
         v = h.wait(t, lambda v: v["task"]["step"] == "approval" and rested(v), secs=120)
         prompts = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"]

@@ -1,4 +1,4 @@
-// Small helpers for the page's words: plurals, short times, task states, the check. Dates and times are in time.ts,
+// Small helpers for the page's words: plurals, task states, the check. Dates and times, short ones too, are in time.ts,
 // figures in figures.ts.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { getAppState } from "./appState";
@@ -8,15 +8,10 @@ export const capital = (x: unknown) => String(x ?? "").replace(/^./, (c) => c.to
 export const lower1 = (s: unknown) => String(s ?? "").replace(/^./, (c) => c.toLowerCase());
 export const quoted = (s: unknown) => `“${String(s ?? "").length > 60 ? `${String(s).slice(0, 60)}…` : (s ?? "")}”`;
 export const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-export const hm = (ts?: number | null) => (ts ? new Date(ts * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "");
 export const short = (sha?: string | null) => (sha ?? "").slice(0, 10);
 export const seconds = (ms?: number | null) => `${Math.round((ms ?? 0) / 100) / 10} s`;
 export const ordinal = (n: number) => ["first", "second", "third", "fourth", "fifth"][n - 1] ?? `${n}th`;
 export const kTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}K` : String(n));
-export const ago = (ts?: number | null) => {
-  const s = Math.max(0, Math.floor(Date.now() / 1000) - (ts || 0));
-  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`;
-};
 
 // A path inside a session's work copy is shown from the work copy's top: the long folder name in front of it is the
 // sandbox's and says nothing to a reader.
@@ -57,13 +52,10 @@ export function flowOf(t: any): { waiting?: string; why?: string } {
 export const isHeld = (t: any) => t.state === "new" && flowOf(t).waiting === "held";
 // An item whose own workflow ended in a final step of the done kind, its work neither merged nor discarded: what is left
 // is the person's Finish, which merges it (docs/workflows.md: no step merges). With no change on its branch there is
-// nothing to finish (`endedDone`). `ended_in` is what the state sends; an item's own view has it from `endedInOf`.
+// nothing to finish (`endedDone`). `ended_in` is what the program sends, in the state's tasks and in a task's own view.
 const endedDone = (t: any) => t?.state === "idle" && !t.chat && t.ended_in?.category === "done";
 export const finishLeft = (t: any) => endedDone(t) && t.ended_in.changed !== false;
 export const doneNothingLeft = (t: any) => endedDone(t) && t.ended_in.changed === false;
-export const endedInOf = (v: any) => (v?.workflow && !v.workflow.builtin && v.workflow.step?.final && !["merged", "discarded"].includes(v.task?.state)
-  ? { step: v.workflow.step.id, name: v.workflow.step.name, category: v.workflow.step.category,
-    changed: !!v.task?.head_sha && v.task.head_sha !== v.task.base_sha } : null);
 export const finishWords = (t: any, base?: string) =>
   `Done in its workflow${t?.ended_in?.name ? ` (${t.ended_in.name})` : ""}: finish it to merge its work into ${base || "the base branch"}.`;
 export function stageOf(t: any) {

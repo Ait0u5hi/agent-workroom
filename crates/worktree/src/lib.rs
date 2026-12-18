@@ -193,46 +193,40 @@ pub fn inspect(path: &Path) -> Result<Repo, String> {
 /// How many paths in the folder differ from its last commit: changed, staged, or not tracked (and not ignored). A
 /// task starts from the last commit, so none of these are in its copy.
 pub fn uncommitted(dir: &Path) -> Result<usize, String> {
+    Ok(status_entries(dir)?.len())
+}
+
+/// The entries of `git status` for a folder, one per path, each as git writes it: two letters, a space and the path.
+fn status_entries(dir: &Path) -> Result<Vec<String>, String> {
     let out = git(
         dir,
         &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
     )?;
     // In -z form a rename or copy entry is followed by its old name as an entry of its own.
-    let mut n = 0;
+    let mut found = Vec::new();
     let mut entries = out.split('\0').filter(|e| !e.is_empty());
     while let Some(e) = entries.next() {
-        n += 1;
         if matches!(e.as_bytes().first(), Some(b'R' | b'C')) {
             entries.next();
         }
+        found.push(e.to_string());
     }
-    Ok(n)
+    Ok(found)
 }
 
 /// How many paths in a worktree hold work that is not committed: what [`uncommitted`] counts, but for build output
 /// that [`commit_work`] leaves out of every commit (a `__pycache__` folder a test run wrote, say). That is nobody's
 /// work, and the next build makes it again, so it does not keep a worktree that is done with.
 pub fn uncommitted_work(dir: &Path) -> Result<usize, String> {
-    let out = git(
-        dir,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
-    )?;
     let mut seen = std::collections::BTreeMap::new();
-    let mut n = 0;
-    let mut entries = out.split('\0').filter(|e| !e.is_empty());
-    while let Some(e) = entries.next() {
-        if matches!(e.as_bytes().first(), Some(b'R' | b'C')) {
-            entries.next();
-        }
-        // Only a path git does not track: a changed tracked file is somebody's work wherever it is.
-        let build_output = e
-            .strip_prefix("?? ")
-            .is_some_and(|path| build_output_of(dir, path, &mut seen).is_some());
-        if !build_output {
-            n += 1;
-        }
-    }
-    Ok(n)
+    Ok(status_entries(dir)?
+        .iter()
+        // Only a path git does not track can be build output: a changed tracked file is somebody's work wherever it is.
+        .filter(|e| {
+            !e.strip_prefix("?? ")
+                .is_some_and(|path| build_output_of(dir, path, &mut seen).is_some())
+        })
+        .count())
 }
 
 /// The files a task's copy starts with, the ones in the commit at HEAD: how many, and their size in bytes.
@@ -399,47 +393,52 @@ pub fn merge_head(dir: &Path) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Files that still have both sides of a merge in the index, by their real names (git would quote some of them).
-pub fn unmerged(dir: &Path) -> Result<Vec<String>, String> {
-    let out = git(dir, &["diff", "--name-only", "--diff-filter=U", "-z"])?;
-    Ok(out
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect())
+/// The paths a git command run with `-z` writes, by their real names (without -z git would quote some of them).
+fn names(dir: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+    Ok(split_names(&git(dir, args)?))
 }
 
-/// Files whose content is new here: changed since the last commit or in no commit yet, and, while a merge is in progress,
-/// not just taken over from the other side. Ignored files are left out.
-pub fn changed(worktree: &Path) -> Result<Vec<String>, String> {
-    let names = |args: &[&str]| -> Result<Vec<String>, String> {
-        Ok(git(worktree, args)?
-            .split('\0')
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect())
-    };
-    let since = |commit: &str| {
-        names(&[
+fn split_names(out: &str) -> Vec<String> {
+    out.split('\0')
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Files that still have both sides of a merge in the index.
+pub fn unmerged(dir: &Path) -> Result<Vec<String>, String> {
+    names(dir, &["diff", "--name-only", "--diff-filter=U", "-z"])
+}
+
+/// Files changed in the folder since `commit`, renames as a removal and an addition. Ignored files are left out.
+fn changed_since(dir: &Path, commit: &str) -> Result<Vec<String>, String> {
+    names(
+        dir,
+        &[
             "diff",
             "--name-only",
             "--no-renames",
             "--no-ext-diff",
             "-z",
             commit,
-        ])
-    };
-    let mut files = since("HEAD")?;
+        ],
+    )
+}
+
+/// New files git does not track and its ignore rules let in.
+fn untracked_files(dir: &Path) -> Result<Vec<String>, String> {
+    names(dir, &["ls-files", "--others", "--exclude-standard", "-z"])
+}
+
+/// Files whose content is new here: changed since the last commit or in no commit yet, and, while a merge is in progress,
+/// not just taken over from the other side. Ignored files are left out.
+pub fn changed(worktree: &Path) -> Result<Vec<String>, String> {
+    let mut files = changed_since(worktree, "HEAD")?;
     if let Some(other) = merge_head(worktree) {
-        let other = since(&other)?;
+        let other = changed_since(worktree, &other)?;
         files.retain(|f| other.contains(f));
     }
-    files.extend(names(&[
-        "ls-files",
-        "--others",
-        "--exclude-standard",
-        "-z",
-    ])?);
+    files.extend(untracked_files(worktree)?);
     files.sort();
     files.dedup();
     Ok(files)
@@ -459,11 +458,7 @@ pub fn files(worktree: &Path, max: usize) -> Result<Vec<String>, String> {
         ],
         64 << 20,
     )?;
-    let mut files: Vec<String> = listed
-        .split('\0')
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect();
+    let mut files = split_names(&listed);
     files.sort();
     files.dedup();
     files.truncate(max);
@@ -575,13 +570,18 @@ pub fn build_output_of(
     }
     // A folder the project tracks something in is the project's own, as in `commit_work`. A failed question counts
     // as tracked, so the file is looked at as one that would be committed.
-    let left_out = git(
-        worktree,
-        &["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", &folder],
-    )
-    .is_ok_and(|t| t.is_empty());
+    let left_out = tracks_any(worktree, &folder).is_ok_and(|t| !t);
     seen.insert(folder.clone(), left_out);
     left_out.then_some(folder)
+}
+
+/// Whether the last commit holds any file in `folder`.
+fn tracks_any(dir: &Path, folder: &str) -> Result<bool, String> {
+    git(
+        dir,
+        &["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", folder],
+    )
+    .map(|t| !t.is_empty())
 }
 
 /// What [`commit_work`] did: the commit, when there was anything to commit, and the build-output folders it left
@@ -601,18 +601,14 @@ pub fn commit_work(worktree: &Path, message: &str, author: &str) -> Result<Commi
         &["diff", "--cached", "--name-only", "--diff-filter=A", "-z"],
     )?;
     let rust = worktree.join("Cargo.toml").is_file();
-    let folders: std::collections::BTreeSet<String> = added
-        .split('\0')
+    let folders: std::collections::BTreeSet<String> = split_names(&added)
+        .iter()
         .filter_map(|p| build_folder(p, rust))
         .collect();
     let mut left_out = Vec::new();
     for folder in folders {
         // A folder the project tracks something in is the project's own, whatever its name.
-        let tracked = git(
-            worktree,
-            &["ls-tree", "-r", "--name-only", "-z", "HEAD", "--", &folder],
-        )?;
-        if tracked.is_empty() {
+        if !tracks_any(worktree, &folder)? {
             git(worktree, &["reset", "-q", "--", &folder])?;
             left_out.push(folder);
         }
@@ -894,8 +890,9 @@ pub fn worktree_readd(
     head(worktree)
 }
 
-/// A path as it is typed after a git command in a shell: as it is when it needs no quoting, else in single quotes.
-fn shell_word(path: &str) -> String {
+/// A path as it is typed after a command in a shell: as it is when it needs no quoting, else in single quotes. Put
+/// it after `--` in a git command, or a path that starts with `-` is read as an option.
+pub fn shell_word(path: &str) -> String {
     if !path.is_empty()
         && path
             .bytes()
@@ -925,34 +922,13 @@ fn some_paths(paths: &[String]) -> String {
 /// commit: the files the merge would write that are changed there (or new there, not ignored), in words that say
 /// what to do. None when nothing is in the way.
 fn in_the_way(repo: &Path, commit: &str) -> Result<Option<String>, String> {
-    let names = |args: &[&str]| -> Result<Vec<String>, String> {
-        Ok(git(repo, args)?
-            .split('\0')
-            .filter(|s| !s.is_empty())
-            .map(str::to_string)
-            .collect())
-    };
     // What the task's branch changed since it left the base: what the merge writes.
-    let writes = names(&[
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "--no-ext-diff",
-        "-z",
-        &format!("HEAD...{commit}"),
-    ])?;
+    let writes = changed_since(repo, &format!("HEAD...{commit}"))?;
     if writes.is_empty() {
         return Ok(None);
     }
-    let changed = names(&[
-        "diff",
-        "--name-only",
-        "--no-renames",
-        "--no-ext-diff",
-        "-z",
-        "HEAD",
-    ])?;
-    let new = names(&["ls-files", "--others", "--exclude-standard", "-z"])?;
+    let changed = changed_since(repo, "HEAD")?;
+    let new = untracked_files(repo)?;
     let changed: Vec<String> = changed.into_iter().filter(|f| writes.contains(f)).collect();
     let new: Vec<String> = new.into_iter().filter(|f| writes.contains(f)).collect();
     if changed.is_empty() && new.is_empty() {
@@ -1063,16 +1039,17 @@ pub fn can_start_tracking(dir: &Path) -> Result<(), String> {
 /// committed): the build-output folders a task leaves out of its commits anyway. `target` only at the top, as a Rust
 /// project's.
 fn tracking_excludes() -> Vec<String> {
-    BUILD_OUTPUT
-        .iter()
-        .map(|f| {
-            if *f == "target" {
-                "/target/".to_string()
-            } else {
-                format!("{f}/")
-            }
-        })
-        .collect()
+    BUILD_OUTPUT.iter().map(|f| ignore_line(f)).collect()
+}
+
+/// The ignore-file line that leaves a build-output folder (one named in [`BUILD_OUTPUT`]) out wherever it is: `target`
+/// only at the top, as a Rust project's.
+pub fn ignore_line(name: &str) -> String {
+    if name == "target" {
+        "/target/".to_string()
+    } else {
+        format!("{name}/")
+    }
 }
 
 /// Make a folder a repository a project can use: `git init` on a branch `main` (unless it is the top of a repository
@@ -1333,39 +1310,27 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
-    /// A folder for one test, gone when the test ends.
-    struct Temp(PathBuf);
+    use testdir::TestDir as Temp;
 
-    impl Temp {
-        fn new(name: &str) -> Temp {
-            let dir = std::env::temp_dir()
-                .join(format!("workroom-worktree-{name}-{}", std::process::id()));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Temp(dir)
-        }
-        /// A repository with one commit, and the place for a task's worktree beside it.
-        fn repo(name: &str) -> (Temp, PathBuf, PathBuf) {
-            let temp = Temp::new(name);
-            let dir = temp.0.join("project");
-            std::fs::create_dir(&dir).unwrap();
-            git(&dir, &["init", "-q", "-b", "main"]).unwrap();
-            std::fs::write(dir.join("a.txt"), "one\n").unwrap();
-            commit_all(&dir, "first", "test").unwrap().unwrap();
-            let wt = temp.0.join("t1");
-            (temp, dir, wt)
-        }
+    fn temp(name: &str) -> Temp {
+        Temp::new("workroom-worktree", name)
     }
 
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
+    /// A repository with one commit, and the place for a task's worktree beside it.
+    fn repo(name: &str) -> (Temp, PathBuf, PathBuf) {
+        let temp = temp(name);
+        let dir = temp.join("project");
+        std::fs::create_dir(&dir).unwrap();
+        git(&dir, &["init", "-q", "-b", "main"]).unwrap();
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        commit_all(&dir, "first", "test").unwrap().unwrap();
+        let wt = temp.join("t1");
+        (temp, dir, wt)
     }
 
     #[test]
     fn a_branch_is_deleted_only_when_the_base_holds_it_and_no_worktree_has_it() {
-        let (_temp, dir, wt) = Temp::repo("branchgone");
+        let (_temp, dir, wt) = repo("branchgone");
         worktree_add(&dir, &wt, "task/t1", "main").unwrap();
         std::fs::write(wt.join("b.txt"), "two\n").unwrap();
         let tip = commit_all(&wt, "work", "agent").unwrap().unwrap();
@@ -1402,7 +1367,7 @@ mod tests {
 
     #[test]
     fn a_commits_parent_is_the_commit_it_was_made_on() {
-        let (_temp, dir, _wt) = Temp::repo("parent");
+        let (_temp, dir, _wt) = repo("parent");
         let first = head(&dir).unwrap();
         assert_eq!(parent(&dir, &first), None, "a first commit has none");
         std::fs::write(dir.join("b.txt"), "two\n").unwrap();
@@ -1417,7 +1382,7 @@ mod tests {
 
     #[test]
     fn a_commit_message_of_any_length_is_committed_whole() {
-        let (_temp, dir, _wt) = Temp::repo("longmessage");
+        let (_temp, dir, _wt) = repo("longmessage");
         // Longer than the one argument Linux takes (128 KiB): as `-m` it was refused, and the work stayed staged.
         let title = "a long title ".repeat(20_000).trim_end().to_string();
         let message = format!("Short subject\n\n{title}\n\nWorkroom item T1, turn 1.");
@@ -1434,7 +1399,7 @@ mod tests {
 
     #[test]
     fn a_check_copy_holds_the_commit_and_the_checks_own_build_output() {
-        let (temp, dir, wt) = Temp::repo("checkcopy");
+        let (temp, dir, wt) = repo("checkcopy");
         std::fs::write(dir.join(".gitignore"), "target/\n").unwrap();
         commit_all(&dir, "ignore", "test").unwrap().unwrap();
         worktree_add(&dir, &wt, "task/t1", "main").unwrap();
@@ -1447,7 +1412,7 @@ mod tests {
         std::fs::create_dir_all(wt.join("target/debug")).unwrap();
         std::fs::write(wt.join("target/debug/planted"), "agent's\n").unwrap();
         std::fs::write(wt.join("late.txt"), "not committed\n").unwrap();
-        let (copy, index) = (temp.0.join("copy"), temp.0.join("copy.index"));
+        let (copy, index) = (temp.join("copy"), temp.join("copy.index"));
         std::fs::create_dir(&copy).unwrap();
         check_copy(&wt, &first, &copy, &index).unwrap();
         assert_eq!(
@@ -1497,7 +1462,7 @@ mod tests {
 
     #[test]
     fn a_worktree_a_commit_a_diff_and_a_merge() {
-        let (_temp, dir, wt) = Temp::repo("flow");
+        let (_temp, dir, wt) = repo("flow");
         let found = inspect(&dir).unwrap();
         assert_eq!(found.branch, "main");
         let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
@@ -1519,7 +1484,7 @@ mod tests {
 
     #[test]
     fn a_merge_that_conflicts_is_taken_back() {
-        let (_temp, dir, wt) = Temp::repo("conflict");
+        let (_temp, dir, wt) = repo("conflict");
         worktree_add(&dir, &wt, "task/t1", "main").unwrap();
         std::fs::write(wt.join("a.txt"), "theirs\n").unwrap();
         let sha = commit_all(&wt, "theirs", "agent").unwrap().unwrap();
@@ -1551,7 +1516,7 @@ mod tests {
 
     #[test]
     fn a_merge_over_the_persons_uncommitted_edits_names_them_and_says_what_to_do() {
-        let (_temp, dir, wt) = Temp::repo("in-the-way");
+        let (_temp, dir, wt) = repo("in-the-way");
         // Compiled files the project tracks, as a first commit can hold them.
         std::fs::create_dir(dir.join("__pycache__")).unwrap();
         std::fs::write(dir.join("__pycache__/app.pyc"), "one").unwrap();
@@ -1645,7 +1610,7 @@ mod tests {
 
     #[test]
     fn the_persons_own_merge_in_progress_is_left_alone() {
-        let (_temp, dir, wt) = Temp::repo("own-merge");
+        let (_temp, dir, wt) = repo("own-merge");
         worktree_add(&dir, &wt, "task/t1", "main").unwrap();
         std::fs::write(wt.join("b.txt"), "task\n").unwrap();
         let sha = commit_all(&wt, "task", "agent").unwrap().unwrap();
@@ -1692,7 +1657,7 @@ mod tests {
 
     #[test]
     fn a_merged_task_branch_starts_again_from_the_base_and_a_removed_worktree_comes_back() {
-        let (_temp, dir, wt) = Temp::repo("restart");
+        let (_temp, dir, wt) = repo("restart");
         worktree_add(&dir, &wt, "task/t1", "main").unwrap();
         std::fs::write(wt.join("b.txt"), "task\n").unwrap();
         let work = commit_all(&wt, "task", "agent").unwrap().unwrap();
@@ -1728,7 +1693,7 @@ mod tests {
 
     #[test]
     fn the_base_comes_into_a_task_branch_cleanly_or_with_marked_conflicts() {
-        let (_temp, dir, wt) = Temp::repo("update");
+        let (_temp, dir, wt) = repo("update");
         worktree_add(&dir, &wt, "task/t1", "main").unwrap();
         assert_eq!(
             merge_base_in(&wt, "main", "Update").unwrap(),
@@ -1768,7 +1733,7 @@ mod tests {
 
     #[test]
     fn a_long_diff_is_cut_on_a_line_and_an_error_names_the_git_word() {
-        let (_temp, dir, wt) = Temp::repo("capped");
+        let (_temp, dir, wt) = repo("capped");
         let base = worktree_add(&dir, &wt, "task/t1", "main").unwrap();
         let big: String = (0..20_000).map(|i| format!("line {i}\n")).collect();
         std::fs::write(wt.join("big.txt"), big).unwrap();
@@ -1783,7 +1748,7 @@ mod tests {
 
     #[test]
     fn a_hook_in_the_repository_does_not_run() {
-        let (_temp, dir, _) = Temp::repo("hook");
+        let (_temp, dir, _) = repo("hook");
         let marker = dir.join("hook-ran");
         // not pre-commit, which the commit skips anyway
         let hook = dir.join(".git/hooks/post-commit");
@@ -1799,7 +1764,7 @@ mod tests {
 
     #[test]
     fn a_merge_takes_the_commit_that_was_read_and_nothing_after_it() {
-        let (_temp, dir, wt) = Temp::repo("read");
+        let (_temp, dir, wt) = repo("read");
         worktree_add(&dir, &wt, "task/t1", "main").unwrap();
         std::fs::write(wt.join("read.txt"), "read\n").unwrap();
         let read = commit_all(&wt, "read", "agent").unwrap().unwrap();
@@ -1815,7 +1780,7 @@ mod tests {
 
     #[test]
     fn a_path_is_put_back_by_its_name_and_not_as_a_pattern() {
-        let (_temp, dir, _) = Temp::repo("restore");
+        let (_temp, dir, _) = repo("restore");
         // To git, the second name is a pattern that means the file a.txt, unless it is told to take names as they are.
         for name in ["b.txt", ":(top)a.txt"] {
             std::fs::write(dir.join(name), "from the agent\n").unwrap();
@@ -1833,8 +1798,8 @@ mod tests {
 
     #[test]
     fn a_path_that_leaves_the_worktree_is_not_removed() {
-        let (temp, dir, _) = Temp::repo("leave");
-        let outside = temp.0.join("outside");
+        let (temp, dir, _) = repo("leave");
+        let outside = temp.join("outside");
         std::fs::create_dir(&outside).unwrap();
         std::fs::write(outside.join("mine.txt"), "mine\n").unwrap();
         std::os::unix::fs::symlink(&outside, dir.join("link")).unwrap();
@@ -1851,7 +1816,7 @@ mod tests {
 
     #[test]
     fn names_git_would_quote_come_as_they_are() {
-        let (_temp, dir, wt) = Temp::repo("names");
+        let (_temp, dir, wt) = repo("names");
         let odd = "caf\u{e9} \"one\"\ttwo.txt";
         std::fs::write(dir.join(odd), "first\n").unwrap();
         commit_all(&dir, "odd", "person").unwrap().unwrap();
@@ -1873,7 +1838,7 @@ mod tests {
 
     #[test]
     fn new_content_is_listed_and_what_a_merge_brought_is_not() {
-        let (_temp, dir, wt) = Temp::repo("changed");
+        let (_temp, dir, wt) = repo("changed");
         worktree_add(&dir, &wt, "task/t1", "main").unwrap();
         assert!(changed(&wt).unwrap().is_empty());
         std::fs::write(wt.join("a.txt"), "task\n").unwrap();
@@ -1893,7 +1858,7 @@ mod tests {
 
     #[test]
     fn a_file_is_read_as_it_was_in_a_commit() {
-        let (_temp, dir, _) = Temp::repo("at");
+        let (_temp, dir, _) = repo("at");
         std::os::unix::fs::symlink("a.txt", dir.join("link")).unwrap();
         let first = commit_all(&dir, "link", "person").unwrap().unwrap();
         std::fs::write(dir.join("a.txt"), "two\n").unwrap();
@@ -1905,15 +1870,15 @@ mod tests {
 
     #[test]
     fn a_folder_that_is_no_repository_is_refused() {
-        let temp = Temp::new("none");
-        assert!(inspect(&temp.0)
+        let temp = temp("none");
+        assert!(inspect(temp.path())
             .unwrap_err()
             .contains("not a git repository"));
     }
 
     #[test]
     fn what_a_first_project_check_reads_uncommitted_size_and_ignores() {
-        let (_temp, dir, _wt) = Temp::repo("first");
+        let (_temp, dir, _wt) = repo("first");
         assert_eq!(committed_size(&dir).unwrap(), (1, 4));
         assert_eq!(uncommitted(&dir).unwrap(), 0);
         std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
@@ -1930,7 +1895,7 @@ mod tests {
 
     #[test]
     fn build_output_is_left_out_of_a_commit_unless_the_project_tracks_it() {
-        let (_temp, dir, _wt) = Temp::repo("build");
+        let (_temp, dir, _wt) = repo("build");
         std::fs::create_dir_all(dir.join("pkg/__pycache__")).unwrap();
         std::fs::write(dir.join("pkg/m.py"), "x = 1\n").unwrap();
         std::fs::write(dir.join("pkg/__pycache__/m.cpython-312.pyc"), "bytes").unwrap();
@@ -1971,7 +1936,7 @@ mod tests {
 
     #[test]
     fn build_output_left_out_of_commits_is_not_work_left_in_a_worktree() {
-        let (_temp, dir, _wt) = Temp::repo("leftover");
+        let (_temp, dir, _wt) = repo("leftover");
         std::fs::create_dir_all(dir.join("pkg/__pycache__")).unwrap();
         std::fs::write(dir.join("pkg/m.py"), "x = 1\n").unwrap();
         commit_all(&dir, "pkg", "test").unwrap().unwrap();
@@ -2010,7 +1975,7 @@ mod tests {
 
     #[test]
     fn a_tracked_build_folder_is_the_projects_own_and_is_committed() {
-        let (_temp, dir, _wt) = Temp::repo("tracked");
+        let (_temp, dir, _wt) = repo("tracked");
         std::fs::create_dir_all(dir.join("node_modules")).unwrap();
         std::fs::write(dir.join("node_modules/vendored.js"), "one").unwrap();
         // The person vendors it on purpose, with git of their own.
@@ -2049,8 +2014,8 @@ mod tests {
 
     #[test]
     fn a_plain_folder_starts_tracking_with_one_commit_and_build_output_left_out() {
-        let temp = Temp::new("track");
-        let dir = temp.0.join("notes");
+        let temp = temp("track");
+        let dir = temp.join("notes");
         std::fs::create_dir_all(dir.join("node_modules/x")).unwrap();
         std::fs::write(dir.join("draft.md"), "words\n").unwrap();
         std::fs::write(dir.join("node_modules/x/i.js"), "1\n").unwrap();
@@ -2068,14 +2033,14 @@ mod tests {
         // Once it has a commit, it is a repository already and is not started again.
         assert!(can_start_tracking(&dir).unwrap_err().contains("already"));
         // An empty folder gets an empty first commit, so a task has one to start from.
-        let empty = temp.0.join("empty");
+        let empty = temp.join("empty");
         std::fs::create_dir(&empty).unwrap();
         assert_eq!(start_tracking(&empty, "Start").unwrap().branch, "main");
     }
 
     #[test]
     fn a_folder_inside_a_repository_is_not_tracked_on_its_own() {
-        let (_temp, dir, _) = Temp::repo("inside");
+        let (_temp, dir, _) = repo("inside");
         let sub = dir.join("sub");
         std::fs::create_dir(&sub).unwrap();
         let why = can_start_tracking(&sub).unwrap_err();
@@ -2128,11 +2093,11 @@ mod tests {
 
     #[test]
     fn a_clone_that_fails_leaves_nothing_behind() {
-        let temp = Temp::new("clone");
-        let into = temp.0.join("there");
+        let temp = temp("clone");
+        let into = temp.join("there");
         // A local path is refused before git runs.
         let why = clone(
-            &temp.0.display().to_string(),
+            &temp.display().to_string(),
             &into,
             std::time::Duration::from_secs(5),
         )

@@ -16,6 +16,7 @@ dependencies = [
  "proxy",
  "serde_json",
  "sha2",
+ "testdir",
 ]
 
 [[package]]
@@ -837,6 +838,7 @@ version = "0.0.0"
 dependencies = [
  "ledger",
  "rusqlite",
+ "testdir",
 ]
 
 [[package]]
@@ -877,6 +879,10 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "testdir"
+version = "0.0.0"
 
 [[package]]
 name = "thiserror"
@@ -1110,6 +1116,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "store",
+ "testdir",
  "toml_edit",
  "worktree",
  "yaml-rust2",
@@ -1118,6 +1125,9 @@ dependencies = [
 [[package]]
 name = "worktree"
 version = "0.0.0"
+dependencies = [
+ "testdir",
+]
 
 [[package]]
 name = "x509-parser"

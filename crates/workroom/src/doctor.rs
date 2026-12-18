@@ -492,8 +492,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
     let kept = settings::kept_places(&accounts, &|name| settings.var(name));
     // New work runs as an account that needs no sign-in: a model server of the person's own, or an API key.
     let no_sign_in_needed = settings
-        .var("WORKROOM_AGENT_DEFAULT")
-        .map(|w| w.trim().to_string())
+        .agent_default()
         .and_then(|w| accounts.iter().find(|a| a.id == w && a.server.is_some()))
         .map(|a| a.id.clone());
     match agent::entry::agent_from_lookup(
@@ -1023,14 +1022,8 @@ mod tests {
         assert_eq!(j["checks"][1]["status"], "fail");
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "workroom-doctor-test-{}-{name}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> testdir::TestDir {
+        testdir::TestDir::new("workroom-doctor-test", name)
     }
 
     fn find<'a>(checks: &'a [Check], name: &str) -> &'a Check {
@@ -1085,7 +1078,7 @@ mod tests {
             userns_switch: dir.join("switch"),
             // The trial's folder goes in this test's own scratch folder, so the test does not need /var/tmp (a
             // task's check sandbox has none).
-            trial_base: dir.clone(),
+            trial_base: dir.to_path_buf(),
             ..Places::system()
         };
         let fence = fence_bin_for_tests();

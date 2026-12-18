@@ -4,6 +4,7 @@
 // click away. Then the panel on a desktop and a phone, light and dark: readable, and nothing pushed out sideways.
 //   node pages-board.mjs WORKROOM [PICTURE-FOLDER]
 import { startWorkroom, sleep, waitFor } from "./kitpage.mjs";
+import fs from "node:fs";
 
 const w = await startWorkroom("pages-board");
 const { b, ok, get, post, choose, answer } = w;
@@ -84,6 +85,21 @@ try {
   ok(await b.evaluate(`document.querySelector('#cp-said strong')?.innerText === 'second'`), "a message from the panel goes to the agent, and its answer shows, as Markdown", await b.text("#cp-said"));
   ok(await b.evaluate(`document.querySelector('#cp-text').value === ''`), "the message box is emptied after sending");
 
+  // ---------------------------------------------------------------- the note of a move stays with the board it was said on
+  // Moved from the panel, then the person goes on to another view at once: the note about the move is put away there,
+  // not carried along to the next page.
+  await b.evaluate("document.querySelector('#cp-move').scrollIntoView({ block: 'center' })");
+  await b.tap("[aria-label=To]"); await choose("To do");
+  await b.tap("#cp-move-go");
+  await b.until("/Moved to To do/.test(document.querySelector('#toast-text')?.textContent ?? '') && !document.querySelector('#toast').hidden", "the note of the move", 10000);
+  await b.key("Escape");
+  await b.tap("[data-view=overview]");
+  await b.wait("#view-overview:not([hidden])", 10000);
+  await sleep(300);
+  ok(await b.evaluate("document.querySelector('#toast').hidden"), "the note of a move made on the board is put away when the person goes to another view, however soon",
+    await b.text("#toast"));
+  await b.goto(`${w.url}#board?workflow=letters`);
+
   // --------------------------------------------------------------------------- a message while the agent is working
   await post(`/api/tasks/${long}/move`, { step: "drafting" });
   await waitFor(async () => (await view(long)).task.state === "working", "the long turn to start");
@@ -135,8 +151,31 @@ try {
   const left = await b.text(`${PANEL} header`);
   ok(/Finish to merge/.test(left) && !/Needs you/.test(left) && /Done in its workflow \(Done\): finish it to merge its work into main/.test(left) && /Finish: merge into main/.test(await b.text("#cp-finish")),
     "done in its workflow, the panel says Finish is left, not that it needs you, and offers Finish", left);
+  ok(/Done in its workflow \(Done\): finish it to merge its work into main\.$/.test(await b.text("#cp-finish-why")) && await b.evaluate(`document.querySelectorAll('#cp-why, #cp-finish-why').length === 1`),
+    "the panel's Finish line is the one the item's page and the Overview say, once", await b.text("#cp-finish-why"));
   ok(/Finish to merge/.test(await b.text(`[data-card="${gate}"]`)) && !/Needs you/.test(await b.text(`[data-card="${gate}"]`)), "so does its card on the board", await b.text(`[data-card="${gate}"]`));
   await w.shot?.("board-panel-finish.png");
+
+  // A Finish the program refuses (the project's folder holds a file the merge would bring, not committed): its words are
+  // read on top of the panel, not under the blur of its backdrop.
+  fs.writeFileSync(`${w.repo}/gate.txt`, "a file of the person's own\n");
+  await b.click("#cp-finish");
+  await b.wait("[data-slot=alert-dialog-content]", 10000);
+  await answer("Merge into main");
+  await b.until("!document.querySelector('#toast').hidden && document.querySelector('#toast').classList.contains('bad')", "the refusal", 15000);
+  await sleep(500);
+  const refused = await b.text("#toast-text");
+  const onTop = await b.evaluate(`(() => { const t = document.querySelector('#toast'), r = document.querySelector('#toast-text').getBoundingClientRect();
+    const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!at && t.contains(at); })()`);
+  ok(onTop && (await panelOpen()) && (await view(gate)).task.state === "idle", "a refused Finish from the panel says why on top of the open panel, readable", refused);
+  ok(await b.evaluate(`(() => { const t = document.querySelector('#toast').getBoundingClientRect(), p = document.querySelector(${JSON.stringify(PANEL)}).getBoundingClientRect();
+    const beside = document.elementFromPoint(Math.max(1, t.left - 20), t.top + t.height / 2);
+    return p.bottom <= t.top + 1 && !!beside && !document.querySelector('#app').contains(beside); })()`),
+    "the panel ends where the note begins, and the rest of the page beside the note stays under the panel's backdrop");
+  await w.shot?.("board-panel-refused.png");
+  fs.rmSync(`${w.repo}/gate.txt`);
+  await b.tap("#toast-close");
+  ok(await b.evaluate("document.querySelector('#toast').hidden") && (await panelOpen()), "the note's × puts the note away and leaves the panel open");
   await b.click("#cp-finish");
   await b.wait("[data-slot=alert-dialog-content]", 10000);
   ok(/Merge \S+ into main\?/.test(await b.text("[data-slot=alert-dialog-content]")) && /1 commit, 1 file changed/.test(await b.text("[data-slot=alert-dialog-content]")),

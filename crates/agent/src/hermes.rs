@@ -416,7 +416,7 @@ pub fn private_file_in(folder: &Path) -> Result<Option<PathBuf>, String> {
                 return Ok(Some(path));
             }
             // A link is not followed: the sandbox shows the link, not what it leads to outside the folder.
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            if is_folder(entry.file_type(), &path)? {
                 if depth + 1 > MAX_LOOK_DEPTH {
                     return Err(format!(
                         "{} is more than {MAX_LOOK_DEPTH} folders deep, deeper than Workroom looks for files that \
@@ -429,6 +429,17 @@ pub fn private_file_in(folder: &Path) -> Result<Option<PathBuf>, String> {
         }
     }
     Ok(None)
+}
+
+/// Is an entry a folder to look through? One whose kind cannot be told is refused, not passed over: it may be a
+/// folder, and the whole of what is shown is looked through.
+fn is_folder(kind: std::io::Result<std::fs::FileType>, path: &Path) -> Result<bool, String> {
+    kind.map(|t| t.is_dir()).map_err(|e| {
+        format!(
+            "{} cannot be looked through for files that hold keys: what it is cannot be told ({e})",
+            path.display()
+        )
+    })
 }
 
 /// The install the launcher at `launcher` starts. `home` is the person's home folder; `private` the places
@@ -522,6 +533,18 @@ pub fn managed_config(server: &crate::server::ModelServer, base_url: &str) -> St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entry_whose_kind_cannot_be_told_is_refused_not_passed_over() {
+        let gone = std::io::Error::from(std::io::ErrorKind::NotFound);
+        let said = is_folder(Err(gone), Path::new("/opt/a/venv/x")).unwrap_err();
+        assert!(
+            said.contains("/opt/a/venv/x") && said.contains("cannot be told"),
+            "{said}"
+        );
+        let dir = std::fs::symlink_metadata("/").unwrap().file_type();
+        assert_eq!(is_folder(Ok(dir), Path::new("/")), Ok(true));
+    }
 
     /// A launcher as Hermes writes one (`_launchers._write_shell`: `shlex.join`), shortened.
     fn launcher(python: &str, root: &str) -> String {
@@ -661,12 +684,8 @@ mod tests {
         (home, program)
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let base =
-            std::env::temp_dir().join(format!("workroom-hermes-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        std::fs::create_dir_all(&base).unwrap();
-        std::fs::canonicalize(base).unwrap()
+    fn scratch(name: &str) -> testdir::TestDir {
+        testdir::TestDir::new("workroom-hermes", name)
     }
 
     #[test]

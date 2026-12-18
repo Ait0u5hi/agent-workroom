@@ -56,28 +56,40 @@ fn row_of(s: &Setting, fields: Value) -> Value {
     row
 }
 
-/// When a saved setting is used, in words. A setting that is not about an agent's turns says what it is about.
-fn used_from(key: &str) -> &'static str {
+/// When a saved setting is used: in full, and in the few words the page puts after "Saved" (empty for a setting used
+/// from the next start, where the page says that itself). One table, so a new kind of setting is said in both.
+fn used_when(key: &str) -> (&'static str, &'static str) {
     match key {
-        _ if at_start(key) => "It is used from the next start of Workroom.",
-        _ if key.starts_with("rules.") => "Agents use it now: a stricter rule from their next request, even in a turn that runs; a looser one from their next turn.",
-        settings::INTAKE_SCHEDULES => "It is used from the next time a schedule is due.",
-        settings::INTAKE_HOOKS_START => "It is used for the next item a webhook makes.",
-        settings::BACKUP_KEEP => "It is used at the next daily backup.",
-        _ => "Agents use it from their next turn. A turn that runs now keeps what it started with.",
+        _ if at_start(key) => ("It is used from the next start of Workroom.", ""),
+        _ if key.starts_with("rules.") => (
+            "Agents use it now: a stricter rule from their next request, even in a turn that runs; a looser one from their next turn.",
+            "used now",
+        ),
+        settings::INTAKE_SCHEDULES => (
+            "It is used from the next time a schedule is due.",
+            "used from the next time a schedule is due",
+        ),
+        settings::INTAKE_HOOKS_START => (
+            "It is used for the next item a webhook makes.",
+            "used for the next item a webhook makes",
+        ),
+        settings::BACKUP_KEEP => (
+            "It is used at the next daily backup.",
+            "used at the next daily backup",
+        ),
+        _ => (
+            "Agents use it from their next turn. A turn that runs now keeps what it started with.",
+            "used from the next turn",
+        ),
     }
 }
 
-/// When a saved setting is used, in the few words the page puts after "Saved": the start of [`used_from`]'s.
+fn used_from(key: &str) -> &'static str {
+    used_when(key).0
+}
+
 fn used_short(key: &str) -> &'static str {
-    match key {
-        _ if at_start(key) => "",
-        _ if key.starts_with("rules.") => "used now",
-        settings::INTAKE_SCHEDULES => "used from the next time a schedule is due",
-        settings::INTAKE_HOOKS_START => "used for the next item a webhook makes",
-        settings::BACKUP_KEEP => "used at the next daily backup",
-        _ => "used from the next turn",
-    }
+    used_when(key).1
 }
 
 /// The longest value taken from the page.

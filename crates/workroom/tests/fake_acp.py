@@ -21,6 +21,7 @@ What it does is written in the prompt, one command a line; other lines are ignor
   mcp                      say which MCP servers its conversation was opened with (`mcpServers` of `session/new` or
                            `session/load`)
   net HOST PORT            ask the sandbox's proxy for a tunnel to HOST:PORT, and say its answer
+  selfmode MODE            change its own mode to MODE, as an agent may at any time (current_mode_update), and go on
   silent                   end the turn without a word, as Antigravity CLI did after a refused command
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
@@ -34,7 +35,7 @@ real agent that is not signed in does. Started with `--mcp-http`, it says at `in
 over HTTP (`mcpCapabilities.http`); every ACP agent takes one that is a program. Started with `--slow-init`, it waits
 three seconds before it answers `initialize`, so a test can change the settings while a turn starts.
 """
-import json, os, subprocess, sys, uuid
+import json, os, subprocess, sys, time, uuid
 
 args = sys.argv[1:]
 home = os.environ.get("HOME", "/tmp")
@@ -177,6 +178,10 @@ def run_prompt(msg):
             else:
                 done(sid, tid, "refused", True); last = "not allowed to read it"
             say(sid, last)
+        elif verb == "selfmode":
+            config["mode"] = rest
+            update(sid, {"sessionUpdate": "current_mode_update", "currentModeId": rest})
+            time.sleep(1)
         elif verb == "plan":
             update(sid, {"sessionUpdate": "plan", "entries": [{"content": c, "priority": "medium", "status": "pending"} for c in rest.split("|")]})
         elif verb == "blocks":

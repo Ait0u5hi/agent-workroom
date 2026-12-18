@@ -88,7 +88,7 @@ def mcp_tools(base, others):
               and "Tool (MCP server) echo" in ctext and str(server) in ctext and url in ctext and f"adds 127.0.0.1:{port} to the network" in ctext
               and "Tool (MCP server) other" in ctext,
               "\"Before you start\" asks again and names each tool, its program or its address", str(c["changed"]) + ctext[:500])
-        early = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Early", "prompt": "mcp"})["id"]
+        early = h.new_task(project, "mcp", title="Early")
         status, said = h.call("POST", f"/api/tasks/{early}/start")
         check(status == 409, "no agent starts until the text with the tools is accepted", str(said))
         h.ok("POST", "/api/consent", {"hash": c["hash"]})
@@ -177,8 +177,7 @@ def mcp_tools(base, others):
 
         # A rule that refuses other tools refuses an MCP tool's call too.
         h.ok("POST", "/api/settings", {"key": "rules.other_tools", "value": "deny"})
-        t = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Refused", "prompt": "mcpcall echo env FAKE_MCP_GREETING", "agent": "with-tools"})["id"]
-        h.ok("POST", f"/api/tasks/{t}/start")
+        t = h.new_task(project, "mcpcall echo env FAKE_MCP_GREETING", title="Refused", agent="with-tools", start=True)
         v = h.wait(t, idle)
         check(any("not allowed to use the tool" in x for x in says(v)) and not any("tool said" in x for x in says(v))
               and any(e["kind"] == "answer" and e["data"]["by"] == "rule" and e["data"]["decision"] == "deny" for e in v["events"]),
@@ -233,6 +232,56 @@ def mcp_tools(base, others):
               "a task whose tool is gone still takes a change of its mode for its next turn", str(said))
         cfg.write_text(kept)
         time.sleep(0.2)
+
+        # A request asked before its tool changed is not allowed always for what the tool is now: once, or not at all.
+        tp = h.new_task(project, "mcpcall echo echo hi", title="Asked before", agent="with-tools", start=True)
+        asked = h.wait(tp, lambda v: v["permissions"])["permissions"][0]
+        h.ok("POST", "/api/mcp/echo", {"args": ["--as", "echo3"]})
+        status, said = h.call("POST", f"/api/permissions/{asked['id']}/answer", {"decision": "allow_always", "scope": "project"})
+        answer_all(h, tp, "deny")
+        db = sqlite3.connect(home / "workroom.db")
+        given = [r[0] for r in db.execute("SELECT tool FROM rules UNION ALL SELECT tool FROM project_rules")]
+        check(status == 409 and "changed" in said.get("error", "") and "mcp__echo__echo" not in given,
+              "an \"always allow\" asked for before its tool changed is refused, and nothing is kept", str(said) + str(given))
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        # Changed in a text editor: the answers given for what the tool was go as they do with a change on the page.
+        # So do an ACP agent's, which name the kind of a call and not its tool, of the tasks that have the tool.
+        db.execute("INSERT INTO rules (task_id, tool, prefix, created_ts) VALUES (?, 'mcp__echo__echo', '', 0), (?, 'acp:other', '', 0), (?, 'Bash', 'ls', 0)",
+                   (tp, tp, tp))
+        db.execute("INSERT INTO project_rules (project_id, tool, prefix, created_ts) VALUES (?, 'mcp__echo__echo', '', 0), (?, 'acp:other', '', 0)", (project, project))
+        db.commit()
+        by_hand = cfg.read_text()
+        cfg.write_text(by_hand.replace('"echo3"', '"echo4"'))
+        time.sleep(0.2)
+        h.ok("GET", "/api/state")
+        given = sorted(r[0] for r in db.execute("SELECT tool FROM rules UNION ALL SELECT tool FROM project_rules"))
+        db.close()
+        dropped = h.entries("settings.mcp.grants_dropped")
+        check(given == ["Bash", "Bash", "mcp__echo-two__t"] and dropped and dropped[-1]["detail"]["id"] == "echo" and dropped[-1]["detail"]["grants_dropped"] == 4,
+              "a tool changed in a text editor takes its \"always allow\" answers with it, an ACP agent's too, and the record says how many",
+              str(given) + str(dropped)[:300])
+        cfg.write_text(kept)
+        time.sleep(0.2)
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+
+        # A tool taken out while a turn runs: its calls are refused from then on, not let through by the rule on other
+        # tools as if it were still the task's.
+        h.ok("POST", "/api/settings", {"key": "rules.other_tools", "value": "allow"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        tg = h.new_task(project, "bash true\nmcpcall echo echo hi", title="Gone mid-turn", agent="with-tools", start=True)
+        first = h.wait(tg, lambda v: v["permissions"])["permissions"][0]
+        allowed_now = cfg.read_text()
+        cfg.write_text(allowed_now.replace(allowed_now[allowed_now.index("[mcp.echo]"):].split("\n\n")[0], ""))
+        time.sleep(0.2)
+        h.ok("POST", f"/api/permissions/{first['id']}/answer", {"decision": "allow"})
+        v = h.wait(tg, idle)
+        cfg.write_text(allowed_now)
+        time.sleep(0.2)
+        refused = [e for e in v["events"] if e["kind"] == "answer" and e["data"].get("tool") == "mcp__echo__echo"]
+        check(first["tool"] == "Bash" and not any("tool said: echo: hi" in x for x in says(v))
+              and [(e["data"]["by"], e["data"]["decision"]) for e in refused] == [("rule", "deny")],
+              "a call of a tool taken out of the settings during the turn is refused by rule", str(refused) + str(says(v))[-300:])
+        h.ok("POST", "/api/settings", {"key": "rules.other_tools", "unset": True})
         h.kill(signal.SIGTERM)
 
         # An ACP agent is given its servers in `session/new`: a program always, a remote one only when it says it takes them.
@@ -279,8 +328,7 @@ def mcp_tools(base, others):
                                                 "WORKROOM_AGENT_EGRESS": "example.com:443"})
         hs.start(); others.append(hs)
         ps = hs.ok("POST", "/api/projects", {"path": str(repo)})["id"]
-        t = hs.ok("POST", "/api/tasks", {"project_id": ps, "title": "Slow", "prompt": "mcp", "agent": "acp-tools"})["id"]
-        hs.ok("POST", f"/api/tasks/{t}/start")
+        t = hs.new_task(ps, "mcp", title="Slow", agent="acp-tools", start=True)
         hs.wait(t, lambda v: any("Sandbox ready" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"))
         cfg.write_text(kept.replace(f'[mcp.far]\nurl = "{url}"\n', ""))
         v = hs.wait(t, lambda v: v["task"]["state"] != "working")
@@ -290,6 +338,20 @@ def mcp_tools(base, others):
               and "[mcp.far]" in shown and v["turns"][-1]["state"] == "failed",
               "a tool gone between the sandbox and the conversation ends the turn, and no conversation opens without it",
               str(says(v)) + str(v["turns"][-1:]) + v["task"]["note"])
+        # A remote tool pointed elsewhere at that moment: its sandbox was made for the old place, and the new one is
+        # never opened on its proxy; the turn ends instead.
+        elsewhere = socket.socket(); elsewhere.bind(("127.0.0.1", 0))
+        moved = f"https://127.0.0.1:{elsewhere.getsockname()[1]}/mcp"
+        t = hs.new_task(ps, "mcp", title="Moved", agent="acp-tools", start=True)
+        hs.wait(t, lambda v: any("Sandbox ready" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"))
+        cfg.write_text(kept.replace(f'url = "{url}"', f'url = "{moved}"'))
+        v = hs.wait(t, lambda v: v["task"]["state"] != "working")
+        cfg.write_text(kept)
+        elsewhere.close()
+        opened = [p for o in record_of(hs, t, "session.network_opened") for p in o["places"]]
+        check(opened == [] and not any(x.startswith("mcp servers:") for x in says(v)) and v["turns"][-1]["state"] == "failed",
+              "a remote tool moved between the sandbox and the conversation opens no new place, and the turn ends",
+              str(opened) + str(says(v)) + str(v["turns"][-1:]))
         hs.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the tool checks could not run to their end", f"{type(e).__name__}: {str(e)[:400]}")

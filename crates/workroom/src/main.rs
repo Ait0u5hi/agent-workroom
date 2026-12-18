@@ -28,6 +28,7 @@ mod setup;
 mod task_state;
 #[cfg(test)]
 mod test_script;
+mod words;
 mod workflows;
 mod yaml;
 

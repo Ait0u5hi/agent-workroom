@@ -70,6 +70,16 @@ class Workroom:
     def task(self, tid):
         return self.ok("GET", f"/api/tasks/{tid}")
 
+    def new_task(self, project, prompt=None, start=False, **more):
+        """Make a task on `project` (its id, or the project as the API gives it) as New task does, and give its id.
+        `more` goes into the request as it is (title, mode, kind, workflow, step...); `start` starts its agent after."""
+        pid = project["id"] if isinstance(project, dict) else project
+        body = {"project_id": pid, **({} if prompt is None else {"prompt": prompt}), **more}
+        tid = self.ok("POST", "/api/tasks", body)["id"]
+        if start:
+            self.ok("POST", f"/api/tasks/{tid}/start")
+        return tid
+
     def finish(self, tid, **more):
         """Finish (merge) a task as the page does: naming the commit its diff shows. Returns (status, answer)."""
         return self.call("POST", f"/api/tasks/{tid}/merge", {"head": self.ok("GET", f"/api/tasks/{tid}/diff")["head"], **more})

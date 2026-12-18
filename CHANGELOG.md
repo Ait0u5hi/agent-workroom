@@ -17,6 +17,125 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   Its names line up in one column. `workroom setup` ends with the command as you would type it, and the service.
 - The README starts with a quick start, and names everything a build from source needs (a C compiler and `make`
   were missing).
+- An ACP agent's command sent as `bash -lc LINE` is judged by its line, part by part, as Claude Code's commands are,
+  so "always allow" works for it.
+- Security: "Always allow" no longer offers words that end at a wrapper or an interpreter (`nohup python3`, `sudo bash`,
+  `timeout 10`); it looks through sudo, env, nohup, timeout and the like to the program they start.
+- Security: words that let any code through (`bash -lc`, `python3 -c`, `node -e`, `sudo bash`, `env python3`, a quoted
+  `'bash'`) are refused when typed for "always allow", and such a grant covers no command.
+- Security: saved "always allow" grants whose words let any code through (`python3`, `bash`, `sudo bash`...) are taken
+  out at start, each with a `permission.rule_dropped` record entry and a note in its task.
+- Security: the check for commands that only read no longer takes `>&1x` as a joined output (bash writes a file `1x`).
+- Security: "Always allow" also knows ash, csh, tcsh, mksh, ipython, ts-node, tsx, time, command and builtin, and the
+  package runners (uv run, npm exec, pnpm dlx, yarn dlx, poetry run...), which are never offered or taken alone.
+- Security: one address (an IPv6 one by its /64) holds at most 32 of the page's 256 connections, and 32 are kept for
+  this user's own browser on this machine; a body too large for a hook is dropped for 10 seconds in all.
+- Security: the 2 MB body allowance goes only to a request let in without a password by the full rule; only a hook
+  that exists takes a 256 KB body.
+- Security: wrong page passwords and setup codes from one IPv6 network are counted together, by its /64.
+- Security: a page started on every address (0.0.0.0, [::]) is recognised on this machine's network address too.
+- Security: the proxy refuses fd20:ce::254 for a listed name; a `localhost` name reaches loopback addresses only; an
+  API-key account's provider name is joined as a listed name is (refused with 403 when it resolves to this machine).
+- Security: a read-only bind (`agent.extra_ro`) is refused when it meets any kind's default sign-in, a home folder that
+  holds keys, or the data folder, and is checked again before every turn. A folder of downloaded packages in one
+  (`~/.cargo/registry`, `~/.cargo/git`, `~/.gradle/caches`, `~/.m2/repository`) may still be shown.
+- Security: a removed account's id cannot be taken by a new account while items or named agents still use it; account
+  checks refuse instead of passing when the database cannot be read.
+- Security: an ACP agent's sandbox opens only the remote tool places it was built with.
+- Security: a tool changed in the settings file by hand drops its "always allow" answers
+  (`settings.mcp.grants_dropped`); an "always" answer asked before a change is refused; a tool taken out mid-turn makes
+  every later request of that turn be refused.
+- Security: a folder holding any sign-in file (`agent.login_file`, an account's, a kind's default) is not made a project.
+- Security: a message's end word is taken out until no copy is left; sender names and titles in message headers are put
+  on one line with quotes and brackets changed.
+- Security: a Hermes install entry whose type cannot be read is refused rather than passed over.
+- The record's repair after a power loss anchors a whole entry left with zero bytes after it, and cuts a torn line only
+  when it follows the line the entry chains to; an append that fails after its line is written takes the line back; a
+  cut-short line is kept in a file of its own (`.cut-N.2` and on).
+- Backups compare the settings and data folders by their real paths (a relative `WORKROOM_CONFIG` no longer copies keys
+  and earlier backups into a backup), no longer hold up record writes while copying the database, are not stopped by
+  one dated in the future, say what they left out, and are not begun without room for the database's copy.
+- Fixed: `agent.quiet_minutes` ends the turn's whole scope, as a stop does, timed on a monotonic clock; an MCP program
+  in `/usr/local/bin` is bound by its file or refused with why; a hook's new key forgets the webhook-ids of the old one.
+- An agent that answers a message the asker waits for in a call is always told the call takes it. When the call took
+  the answer first, it was told "the message is delivered".
+- `workroom record verify` with no database beside the record says it checked the chain alone (`RESULT: INTACT, BY
+  THE CHAIN ALONE`), not that the entries match an anchor copy it never read; its JSON adds `anchor_copy`.
+- "Always allow" no longer offers a program alone when an option comes before its subcommand (`git -c ...`,
+  `make -C ...`, `npm --prefix ...`): the program alone would let every option through. `stdbuf`, `setsid`, `flock`,
+  `watch`, `script` and a few more are taken as programs that run what they are handed.
+- Security: a listed name whose DNS answer is one of this machine's own addresses on its network (not only
+  127.0.0.1), Alibaba Cloud's metadata address, or an inner address in the old IPv4-compatible IPv6 form is no
+  longer joined, as the architecture promised. A place on this machine is listed by its address or `localhost`.
+- Security: the page's server lets go of a request that does not arrive in time (408), so slow senders cannot hold
+  all its connections; page-password sign-ins are counted before they are checked and checked one at a time, so many
+  at once cannot pass the limits or take the machine's memory; and a request of the API that another site's page sent
+  (an image pointed at it) is refused.
+- Security: no text goes into the record with a sign-in token or key in it, whoever wrote it (an agent's message to
+  another, your own words), and a token in an agent's message is taken out before it is kept or given. More kinds of
+  keys are known by their shape (OpenAI project keys, GitHub server tokens, GitLab, Slack and Google API keys).
+- Security: in a team chat, each line an agent is told is between markers with a word drawn for that telling, so
+  a teammate's answer can no longer end early and go on as yours or as another teammate's.
+- Security: an ACP agent's request to change its mode is yours to answer each time (no rule or "always allow"
+  passes it), a conversation left in a mode Workroom does not choose is put back before the next prompt, and an agent
+  that switches itself to such a mode during a turn is stopped at once (`agent.mode_refused` in the record).
+- Security: `sort` with a shortened long option (`--co=sh`, which GNU sort reads as `--compress-program`) or `-T`
+  is no longer taken as a command that only reads, so it is asked about under your rules for commands.
+- Security: a link an agent leaves in its own folder (its home folder in the sandbox) is removed before the next
+  turn, never followed. Before, Workroom's cleaning there between turns followed such a link and could remove or
+  change files of yours where it led (an ACP or Hermes agent could point `.hermes` or `.copilot` at your own).
+- Giving a project another schedule word in its settings asks first, as the Schedules page does, since the word it
+  carries now is taken away.
+- A board card's panel says an item is done in its workflow in the same words as the item's page and the Overview.
+- A finished item on a workflow of your own that you message, whose turn then changes nothing, stays finished and
+  goes back to its final step; before, it stayed in the step where work is done, and that step's next actions
+  could run on it.
+- The first-project check tells you about build output your ignore rules miss even when other build output is
+  committed already (a committed `__pycache__/` no longer hides an unignored `node_modules/`).
+- A task's Runtime in its details counts up with the working line under the conversation, by the same clock, instead
+  of keeping the time it had when the panel was last drawn. The details' Network takes the whole row and keeps each
+  address whole, so a host and its port are no longer split across lines.
+- A note is about the view it was said in: going to another view puts it away however soon you go, so "Moved to
+  Planning." no longer follows you to the next page. Only an action that moves the page itself keeps its note there
+  (Discard, then the Overview).
+- A refusal said while a sheet or dialog is open (a Finish refused from a board card's panel) is read above it, not
+  under its blurred backdrop: sheets and dialogs end where the note strip begins, the strip is cut out of their
+  backdrops, and its × puts it away without closing the panel. The room kept for the strip had not been measured
+  since the strip moved into the page's program.
+- An item opened again by a link within the page shows where it is now: one whose workflow stopped for you while its
+  page was not open no longer says its agent is working with no choices until a reload. Every event of a task marks
+  what the page read of it out of date, and the item's page reads its workflow's events too.
+- Accounts no longer says "Every project runs it" of the default login when new work runs as another account: the row
+  says the default login runs only where a task or project chooses it, and "Default login, offered always" when new
+  work runs as it. An offered account that cannot run a turn yet says why beside "Offered for new tasks" ("though not
+  signed in", "though not answering").
+- The picture in "Before you start" draws where new work connects: with new work on a model server of your own, its
+  door goes to that server, not to the program's own network list (api.anthropic.com), and each other account a task
+  can run is named under it with the places it reaches, as the text says. The consent text adds `picture`; it is not
+  part of the hash, so nobody is asked again.
+- A request for permission says where the asking agent works and what it reaches from that agent's own account: a
+  team chat's agent on a model server of your own reaches that server, not api.anthropic.com, and a chat (a quick
+  chat, or a team chat agent's) works in its scratch folder, not on "this task's own copy of the project". A team
+  chat shows an agent's plan request as the plan card, as its own chat does.
+- A step that only reads the work (`access: read`) no longer starts its agent in plan mode: there is nothing it could
+  carry out there, so it reads and reports, and the task keeps plan mode for the next step that writes. A plan request
+  that comes in such a step all the same says the agent can only read here ("Go on, reading only"), not that it will
+  make changes, and letting it go on switches no mode.
+- `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
+  whether there is work to finish.
+- `cargo test` leaves no folders behind in the temp folder.
+
+- A finished task asked something stays finished when its turn leaves only build output that commits leave out (a
+  `__pycache__` a test run wrote); it no longer waits on you with nothing to merge.
+- A project's folder can be typed from your home folder (`~/code/app`) in Add a project and in setup, as the folder
+  list already took it. When two folders are checked one after the other, the answer for the last one is the one
+  shown, however slowly the first comes back.
+- The first-project check's command for taking committed build output out of git puts `--` before the folder, so a
+  folder whose name starts with a dash is not read as an option.
+- A second step or workflow with a long name gets an id of at most 40 characters, which the program takes, instead
+  of one it refused on saving.
+- Setup's first task follows the project's own rule on file edits, where it has one, as New task does.
+- A model server that answers with an impossible chunk size no longer stops the reading of its model list.
 
 - A schedule can be finished on the page: a schedule whose word no project of its organization carries offers to
   give the word to one of its projects (Schedules page), and a project's settings show and change its word under

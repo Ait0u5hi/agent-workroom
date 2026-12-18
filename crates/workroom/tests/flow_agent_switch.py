@@ -26,8 +26,7 @@ def agent_switch(base, others):
 
         # A first start by hand on a step that names an agent: that agent takes the turn, and is not told of an agent
         # before it (there was none) nor given the prompt twice.
-        a = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Fresh", "prompt": "heard", "workflow": "helped"})["id"]
-        h.ok("POST", f"/api/tasks/{a}/start")
+        a = h.new_task(project, "heard", title="Fresh", workflow="helped", start=True)
         v = h.wait(a, idle)
         took = h.entries("task.agent", task=a)
         check(says(v)[-1] == "heard: heard" and not any("Another agent" in x for x in says(v))
@@ -39,8 +38,7 @@ def agent_switch(base, others):
 
         # An item worked on by its own agent, then moved to a step whose agent is another: the person's message there
         # is refused by a budget. Nothing of the other agent stays on the item, nothing says it took a turn.
-        b = h.ok("POST", "/api/tasks", {"project_id": project, "title": "Handed over", "prompt": "heard", "workflow": "handover"})["id"]
-        h.ok("POST", f"/api/tasks/{b}/start")
+        b = h.new_task(project, "heard", title="Handed over", workflow="handover", start=True)
         v = h.wait(b, idle)
         first_conversation = v["sessions"][0]["agent_session"]
         check(says(v)[-1] == "heard: heard" and h.entries("task.agent", task=b) == [] and first_conversation != "",
