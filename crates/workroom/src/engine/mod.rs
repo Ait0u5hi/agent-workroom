@@ -690,6 +690,13 @@ impl Engine {
             .collect();
         let mut agents_now = cfg.agents.clone();
         let login_problem = crate::settings::without_logins_in(&mut agents_now, &projects);
+        let words = crate::settings::Settings::load()
+            .ok()
+            .and_then(|s| crate::settings::word_warnings(&s));
+        let login_problem = match (login_problem, words) {
+            (Some(a), Some(b)) => Some(format!("{a} {b}")),
+            (a, b) => a.or(b),
+        };
         let store = Store::open(&crate::paths::db_file(&home))?;
         let record = Record::new(crate::paths::record_file(&home));
         let agents = (
@@ -921,17 +928,19 @@ impl Engine {
             let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
             // The projects this Workroom knows, besides the file's own: no login folder is in one.
             crate::settings::logins_outside(&agents.accounts, &projects)?;
-            Ok(agents)
+            Ok((agents, crate::settings::word_warnings(&s)))
         });
         now.0 = seen;
         match read {
-            Ok(agents) => {
+            Ok((agents, words)) => {
                 now.1 = Arc::new(agents);
-                now.2 = None;
+                // A word that is none of its setting's is used as its narrowest, and said.
+                now.2 = words;
             }
             Err(why) => {
-                eprintln!("workroom: the settings file changed but cannot be used, so agents keep the settings from before: {why}");
-                now.2 = Some(why);
+                let said = format!("The settings file changed but cannot be used, so agents keep the settings from before: {why}");
+                eprintln!("workroom: {said}");
+                now.2 = Some(said);
             }
         }
         now.1.clone()
@@ -956,7 +965,8 @@ impl Engine {
         port == page_port && names_the_page(host, port, started("host").as_deref())
     }
 
-    /// Why the settings file as it is now is not what agents run with, when it is not.
+    /// Why the settings file as it is now is not what agents run with, when it is not: a whole sentence, which the
+    /// page shows as it is.
     pub(crate) fn agents_problem(&self) -> Option<String> {
         self.agents();
         lock(&self.agents).2.clone()

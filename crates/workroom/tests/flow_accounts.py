@@ -263,5 +263,17 @@ def accounts(base, others):
               "with agent.kinds set in the environment, an account is not offered or taken out in the file, and nothing is written",
               str(outcomes)[:500])
         he.kill(signal.SIGTERM)
+
+        # An old word of a setting where Workroom starts (or in the file) does not stop the saving of any other one:
+        # it reads as its narrowest, and the settings say so.
+        hw = Workroom(base / "h-acct-word", {"WORKROOM_CONFIG": str(base / "word-settings" / "config.toml"),
+                                             "WORKROOM_MESSAGES_REACH": "everyone"})
+        hw.start(); others.append(hw)
+        status, said = hw.call("POST", "/api/settings", {"key": "port", "value": "7499"})
+        shown = hw.ok("GET", "/api/settings")
+        check(status == 200 and "messages.reach is project, family or off, not \"everyone\", so it reads as off" in (shown["problem"] or ""),
+              "a word a setting does not take, set where Workroom started, does not refuse the saving of another setting, and is said",
+              f"{status} {said} {shown['problem']}")
+        hw.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the account checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

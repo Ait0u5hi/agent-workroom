@@ -165,7 +165,8 @@ pub fn without_logins_in(agents: &mut Agents, projects: &[PathBuf]) -> Option<St
         .choices
         .retain(|(_, id), _| !ids.contains(&id.as_str()));
     Some(format!(
-        "{}. Until it is moved out of the project, or the account is removed, no task runs as {}",
+        "An account is not used: {}. Until its login is moved out of the project, or the account is removed, no task \
+         runs as {}.",
         bad.iter()
             .map(|(_, why)| why.as_str())
             .collect::<Vec<_>>()

@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A word a setting does not take (an old `messages.reach` word written by hand, or set in WORKROOM_MESSAGES_REACH)
+  no longer makes every save of any other setting fail, nor a restart from the page, nor keeps agents on the
+  wider value from before when the file is read again: it reads as its narrowest (`off`, `wait`), and Settings
+  and Accounts say so. It is still refused when that setting itself is saved.
 - A removed account's models and modes are no longer offered from a report one of its tasks kept, nor put back by
   an answer of its program that came in after it was removed or changed.
 - Workroom starts again when a project it knows holds an account's login folder (one added before that was

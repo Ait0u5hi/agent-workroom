@@ -169,7 +169,7 @@ function RestartBar({ id, waiting }: { id: string; waiting: number }) {
 const closeSettings = () => { hide("settings"); hide("project-settings"); };
 // The settings file was changed by hand into something Workroom cannot use.
 const Unusable = ({ problem }: { problem?: string | null }) =>
-  problem ? <div className="banner bad" role="alert">{`The settings file changed but cannot be used, so agents keep the settings from before: ${problem}`}</div> : null;
+  problem ? <div className="banner bad" role="alert">{problem}</div> : null;
 
 // After a save: the page's picture of what agents run with, and whether "Before you start" holds, as the server has them now.
 function afterSave() {
