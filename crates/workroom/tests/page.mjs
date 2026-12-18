@@ -164,6 +164,19 @@ try {
   await b.click("#ps-intake-save");
   await b.until("/names the word nightly/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the word to be saved");
   ok(/intake = "nightly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "the word is saved under the project, as the terminal command saves it");
+  // Another word takes the one it carries away: asked first, as Schedules asks.
+  await b.type("#ps-intake-word", "weekly");
+  await b.click("#ps-intake-save");
+  await b.until("!!document.querySelector('[data-slot=alert-dialog-content]')", "the question before the word is replaced");
+  const replaceAsked = await b.text("[data-slot=alert-dialog-content]");
+  ok(/This project carries the word nightly now/.test(replaceAsked) && /Giving it weekly takes nightly away/.test(replaceAsked),
+    "giving the project another word asks first, saying the word it carries now is taken away", replaceAsked);
+  await confirmWith("Cancel");
+  ok(/intake = "nightly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Cancel keeps the word it carries");
+  await b.click("#ps-intake-save");
+  await confirmWith("Give it weekly");
+  await b.until("/names the word weekly/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the new word to be saved");
+  ok(/intake = "weekly"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Give it saves the new word");
   await b.click("#ps-intake-clear");
   await b.until("/No schedule makes items/.test(document.querySelector('#ps-intake')?.innerText ?? '')", "the word to be taken away");
   ok(!/intake =/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")), "Take it away takes the word out of the settings file");

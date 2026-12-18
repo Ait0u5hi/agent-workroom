@@ -73,3 +73,10 @@ export const CATEGORY_DOT: Record<string, string> = {
 export type WorkflowTab = "graph" | "text";
 export const workflowPlace = (org: string, id?: string | null, at: { step?: string | null; tab?: WorkflowTab | null } = {}) =>
   place("workflows", [org, id], { step: id ? at.step : null, view: id && at.tab === "text" ? "text" : null });
+
+// Giving a project a schedule's word takes away the word it carries now: asked first, on Schedules and in the
+// project's settings alike.
+export const intakeReplaceAsk = (project: string, had: string, word: string) => ({
+  name: "intake-replace", yes: `Give it ${word}`, title: `${project} carries the word ${had} now`,
+  body: `A project carries one word. Giving it ${word} takes ${had} away, so a schedule that names ${had} makes nothing until another project carries it.`,
+});
