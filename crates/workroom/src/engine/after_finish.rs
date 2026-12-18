@@ -102,17 +102,103 @@ impl Engine {
     /// Start the project's after-finish command for a task just merged, when the project has one. Says so in the task's
     /// conversation; how it ended is said when it ends.
     pub(super) fn after_finish_start(&self, task: &Value, project: &Value, merged: &str) {
-        let command = project["after_finish"].as_str().unwrap_or("").trim();
         let task_id = task["id"].as_i64().unwrap_or(0);
+        let branch = task["branch"].as_str().unwrap_or("");
+        let _ = self.after_finish_launch(task_id, branch, project, merged, false);
+    }
+
+    /// Run the project's after-finish command again for a task finished before, with the merge its last Finish made
+    /// (from the record): for a run that failed, once the person fixed what made it fail. The project's command as it
+    /// is now is the one run. Refused while a run of the task has not ended yet.
+    pub fn after_finish_again(&self, task_id: i64) -> R<Value> {
+        let task = self.row("tasks", task_id)?;
+        let project_id = task["project_id"].as_i64().unwrap_or(0);
+        let project = self.row("projects", project_id)?;
+        if project["after_finish"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .is_empty()
+        {
+            return Err(no(
+                409,
+                "This project has no command for after Finish now. Set one in the project's settings, then run it again.",
+            ));
+        }
+        if let Some(run) = self.after_finish_running(task_id) {
+            return Err(no(
+                409,
+                format!(
+                    "The command for after Finish of this task is still running; it prints to {}. Run it again once it ended.",
+                    run.join("log").display()
+                ),
+            ));
+        }
+        let entries = self.record_entries(Some(task_id), usize::MAX)?;
+        let last = entries["entries"]
+            .as_array()
+            .and_then(|l| l.iter().rev().find(|e| e["action"] == "task.merge"))
+            .cloned();
+        let Some(merge) = last else {
+            return Err(no(
+                409,
+                "This task was never finished, so there is no merge to run the command for after Finish on.",
+            ));
+        };
+        let merged = merge["detail"]["merge_commit"].as_str().unwrap_or("");
+        let branch = merge["detail"]["branch"].as_str().unwrap_or("");
+        if merged.is_empty() {
+            return Err(no(
+                409,
+                "The record of this task's Finish names no merge commit.",
+            ));
+        }
+        let run = self
+            .after_finish_launch(task_id, branch, &project, merged, true)
+            .map_err(|why| no(500, why))?;
+        Ok(json!({"ok": true, "run": run.to_string_lossy(), "merge_commit": merged}))
+    }
+
+    /// A run of this task's command that has not been said to have ended yet.
+    fn after_finish_running(&self, task_id: i64) -> Option<PathBuf> {
+        let prefix = format!("t{task_id}-");
+        std::fs::read_dir(self.home.join("after-finish"))
+            .ok()?
+            .flatten()
+            .map(|e| e.path())
+            .find(|run| {
+                run.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with(&prefix))
+                    && run.join("about.json").is_file()
+                    && !run.join("told").exists()
+            })
+    }
+
+    fn after_finish_launch(
+        &self,
+        task_id: i64,
+        branch: &str,
+        project: &Value,
+        merged: &str,
+        again: bool,
+    ) -> Result<PathBuf, String> {
+        let command = project["after_finish"].as_str().unwrap_or("").trim();
         if command.is_empty() || task_id == 0 {
-            return;
+            return Err("no command for after Finish".into());
         }
         let dir = PathBuf::from(project["path"].as_str().unwrap_or(""));
         let started = now();
-        let run = self
-            .home
-            .join("after-finish")
-            .join(format!("t{task_id}-{started}"));
+        // A folder of its own for each run, also for two in the same second (a run again right after one that failed
+        // at once): a second run in the first's folder would find its ending there and never say its own.
+        let runs = self.home.join("after-finish");
+        let run = (0..100)
+            .map(|n| match n {
+                0 => runs.join(format!("t{task_id}-{started}")),
+                n => runs.join(format!("t{task_id}-{started}-{n}")),
+            })
+            .find(|p| !p.exists())
+            .unwrap_or_else(|| runs.join(format!("t{task_id}-{started}-{}", std::process::id())));
         let began = crate::fsutil::private_dir(&run)
             .and_then(|()| {
                 std::fs::write(
@@ -124,10 +210,7 @@ impl Engine {
             .and_then(|()| {
                 let vars = [
                     ("WORKROOM_TASK", task_id.to_string()),
-                    (
-                        "WORKROOM_BRANCH",
-                        task["branch"].as_str().unwrap_or("").to_string(),
-                    ),
+                    ("WORKROOM_BRANCH", branch.to_string()),
                     (
                         "WORKROOM_BASE",
                         project["base_branch"].as_str().unwrap_or("").to_string(),
@@ -141,7 +224,7 @@ impl Engine {
                     ),
                     ("WORKROOM_AFTER_FINISH_LIMIT", LIMIT.as_secs().to_string()),
                 ];
-                launch(&dir, &run, task_id, started, &vars)
+                launch(&dir, &run, &vars)
             });
         match began {
             Ok(how) => {
@@ -149,17 +232,27 @@ impl Engine {
                     task_id,
                     "person",
                     "task.after_finish_start",
-                    json!({"command": command, "dir": dir.to_string_lossy(), "run": run.to_string_lossy(), "how": how}),
+                    json!({"command": command, "dir": dir.to_string_lossy(), "run": run.to_string_lossy(), "how": how, "again": again, "merge_commit": merged}),
                 );
+                let first = if again {
+                    format!(
+                        "Running the project's command for after Finish again, on the merge {}",
+                        &merged[..merged.len().min(10)]
+                    )
+                } else {
+                    "Now running the project's command for after Finish".to_string()
+                };
                 self.emit(
                     task_id,
                     0,
                     "note",
-                    json!({"text": format!("Now running the project's command for after Finish, in the project folder, outside the sandbox: {command}. This conversation says how it ended; until then what it prints goes to {}.", run.join("log").display()), "after_finish": "started"}),
+                    json!({"text": format!("{first}, in the project folder, outside the sandbox: {command}. This conversation says how it ended; until then what it prints goes to {}.", run.join("log").display()), "after_finish": "started"}),
                 );
                 if let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) {
-                    std::thread::spawn(move || me.after_finish_watch(run));
+                    let watched = run.clone();
+                    std::thread::spawn(move || me.after_finish_watch(watched));
                 }
+                Ok(run)
             }
             Err(why) => {
                 self.note(
@@ -174,6 +267,7 @@ impl Engine {
                     "note",
                     json!({"text": format!("The project's command for after Finish could not start: {why}"), "warn": true, "after_finish": "failed"}),
                 );
+                Err(why)
             }
         }
     }
@@ -278,20 +372,18 @@ impl Engine {
 
 /// Start the wrapper outside Workroom's own process tree, and say how: as a systemd unit of its own where the user
 /// manager is there, else as a process group of its own.
-fn launch(
-    dir: &Path,
-    run: &Path,
-    task_id: i64,
-    started: i64,
-    vars: &[(&str, String)],
-) -> Result<String, String> {
+fn launch(dir: &Path, run: &Path, vars: &[(&str, String)]) -> Result<String, String> {
     use std::os::unix::process::CommandExt;
     if !dir.is_dir() {
         return Err(format!("the project folder {} is not there", dir.display()));
     }
     let systemd_run = Path::new(fence::bwrap::SYSTEMD_RUN);
     if systemd_run.exists() && std::env::var_os("XDG_RUNTIME_DIR").is_some() {
-        let unit = format!("workroom-after-finish-t{task_id}-{started}");
+        // Named after its run's folder (t7-1797625976, t7-1797625976-1), which is the run's own.
+        let unit = format!(
+            "workroom-after-finish-{}",
+            run.file_name().and_then(|n| n.to_str()).unwrap_or("run")
+        );
         let mut c = Command::new(systemd_run);
         c.args(["--user", "--collect", "--quiet", "--no-ask-password"])
             .arg(format!("--unit={unit}"))

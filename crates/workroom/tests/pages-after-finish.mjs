@@ -50,6 +50,27 @@ try {
     "the record has its start and its end, with how it ended", JSON.stringify(rec));
   await w.shot("after-finish-done.png");
 
+  // One that fails says so with a button to run it again; once the person fixed the command, the button runs it on the
+  // same merge, and is offered no more.
+  await post(`/api/projects/${pid}/after-finish`, { command: "echo push refused >&2; exit 1" });
+  const id2 = (await post("/api/tasks", { project_id: pid, title: "Ship again", prompt: "writenow again.txt yes" })).id;
+  await post(`/api/tasks/${id2}/start`);
+  await waitFor(async () => (await get(`/api/tasks/${id2}`)).task.state === "idle", "the second task's turn to end");
+  await post(`/api/tasks/${id2}/merge`, { head: (await get(`/api/tasks/${id2}/diff`)).head });
+  await b.goto(`${w.url}#task-${id2}`);
+  await b.wait(`#t-key[data-id="${id2}"]`, 20000);
+  await b.wait("#stream .after-again .after-finish-again", 20000);
+  ok(/ended with 1/.test(await b.text("#stream .after-again")) && /push refused/.test(await b.text("#stream .after-again")),
+    "a command that failed says so, what it printed, and offers to run it again", await b.text("#stream .after-again"));
+  await w.shot("after-finish-failed.png");
+  await post(`/api/projects/${pid}/after-finish`, { command: 'echo "$WORKROOM_MERGE_COMMIT" > again.txt && echo fixed' });
+  await b.click("#stream .after-finish-again");
+  await b.until("/ended well/.test(document.querySelector('#stream')?.textContent ?? '')", "the run again to end well", 20000);
+  const merged2 = git(w.repo, "rev-parse", "main").trim();
+  ok(fs.readFileSync(`${w.repo}/again.txt`, "utf8").trim() === merged2 && /after Finish again, on the merge/.test(await b.text("#stream"))
+    && !(await b.evaluate("!!document.querySelector('#stream .after-finish-again')")),
+    "Run it again runs the fixed command on the same merge, says so, and is offered no more", await b.text("#stream"));
+
   // Emptied, nothing runs and the confirm says nothing of it.
   await b.goto(`${w.url}#tasks`);
   await b.click(`#project-table tr[data-project="${pid}"] .project-settings-open`);
