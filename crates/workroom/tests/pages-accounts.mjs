@@ -113,7 +113,7 @@ try {
   // A named profile of an ACP agent Workroom does not know: its program, the words that start it, its network list
   // and its sign-in file, each typed into the form, and each in the account as saved.
   await b.click("#account-add"); await b.wait("#account-form");
-  await b.click("#account-form button[aria-label=Program]");
+  await b.click("#account-form button[aria-label^='Program:']");
   await choose("Another ACP agent");
   await b.wait("#account-form input[name=args]");
   await b.type("#account-form input[name=label]", "Fast local agent");
@@ -251,7 +251,7 @@ try {
   await post("/api/consent", { hash: (await get("/api/consent")).hash }); // the accounts added above changed it
   for (const zone of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
     await b.timezone(zone); await b.reload(); await w.open("usage");
-    await b.click("#usage-breakdown button[aria-label=Group]");
+    await b.tapWords("#usage-breakdown button", "Group"); // a chip, named by the words on it
     await b.until("[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.trim() === 'By day')", "By day in the menu");
     await b.evaluate("[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.trim() === 'By day').click()");
     const today = await b.evaluate("(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; })()");
@@ -260,7 +260,7 @@ try {
   }
   await b.timezone(); await b.reload(); await w.open("usage");
   // By model is by the model of each turn's last answer, and says so: a turn is not split between models.
-  await b.click("#usage-breakdown button[aria-label=Group]");
+  await b.tapWords("#usage-breakdown button", "Group"); // a chip, named by the words on it
   await b.until("[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.split('\\n')[0].trim() === 'By last model')", "By last model in the menu");
   await b.evaluate("[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.split('\\n')[0].trim() === 'By last model').click()");
   await b.until("/Last model/.test(document.querySelector('#usage-breakdown').innerText)", "the grouping by last model").catch(() => {});
@@ -285,7 +285,7 @@ try {
   // chosen again says why they cannot count it; the server refuses such a budget in the same words.
   await b.click("#budget-add"); await b.wait("#budget-form");
   await b.type("#budget-form input[name=id]", "llama-month");
-  await b.click("#budget-form button[aria-label=Account]");
+  await b.click("#budget-form button[aria-label^='Account:']");
   await choose("Llama on this machine");
   await b.until("document.querySelector('[data-name=measure][data-value=turns]')?.getAttribute('aria-checked') === 'true'", "the measure to move to turns");
   ok(!(await b.evaluate("!!document.querySelector('#budget-cannot')")), "for a model-server account the form starts on turns, which always count");
@@ -305,7 +305,7 @@ try {
   await b.click("#allow-form-save");
   const left = async () => (await get("/api/budgets")).budgets.find((x) => x.id === "each-item").items?.[0]?.allowed_turns_left;
   ok(/Choose the item to let past it/.test(await dialogText()) && (await left()) === 0, "Allow on a budget of each item asks which item first, and allows nothing", await dialogText());
-  await b.click("#allow-form button[aria-label=Item]");
+  await b.click("#allow-form button[aria-label^='Item:']");
   await b.until(`[...document.querySelectorAll('[data-slot=command-item]')].some((e) => e.innerText.includes('Item #${cut.id}'))`, "the item in the menu");
   await b.evaluate(`[...document.querySelectorAll('[data-slot=command-item]')].find((e) => e.innerText.includes('Item #${cut.id}')).click()`); await b.settle();
   await b.click("#allow-form-save"); await noDialog();
