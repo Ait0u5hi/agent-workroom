@@ -8,7 +8,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useState, useSyncExternalStore, type ComponentType } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, Bell, CheckCheck, CheckCircle2, Gauge, Megaphone, MessageSquareWarning, ShieldQuestion, Sparkles, Trash2, Users, X } from "lucide-react";
+import { AlertTriangle, Bell, CheckCheck, CheckCircle2, CirclePause, Gauge, Megaphone, MessageSquareWarning, ShieldQuestion, Sparkles, Trash2, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
@@ -38,6 +38,7 @@ const KIND: Record<string, { icon: ComponentType<{ className?: string }>; tone: 
   asks: { icon: ShieldQuestion, tone: "text-wb-s-amber", words: "Asks you" },
   ready: { icon: CheckCircle2, tone: "text-wb-s-green", words: "Ready for you" },
   failed: { icon: AlertTriangle, tone: "text-destructive", words: "Failed" },
+  interrupted: { icon: CirclePause, tone: "text-wb-s-amber", words: "Interrupted" },
   held: { icon: MessageSquareWarning, tone: "text-wb-s-amber", words: "Held for you" },
   budget: { icon: Gauge, tone: "text-wb-s-amber", words: "Budget" },
   made: { icon: Sparkles, tone: "text-primary", words: "New item" },

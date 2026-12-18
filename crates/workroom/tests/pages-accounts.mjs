@@ -58,6 +58,9 @@ try {
   await b.type("#account-form input[name=base_url]", "http://127.0.0.1:8011");
   await b.click("#account-form-save");
   await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the account to be added");
+  // It is saved already: nothing is left to cancel, so Done is the one way on.
+  const addedButtons = await b.evaluate("[...document.querySelectorAll('[data-slot=dialog-content] form button')].map((x) => x.innerText.trim()).filter(Boolean)");
+  ok(!addedButtons.includes("Cancel") && addedButtons.includes("Done"), "Account added offers Done, not Cancel", JSON.stringify(addedButtons));
   await press("Done"); await noDialog();
   let acc = (await get("/api/accounts")).accounts.find((a) => a.id === "llama-on-this-machine");
   ok(acc && acc.base_url === "http://127.0.0.1:8011" && acc.model === "llama-3.3-70b" && acc.context_tokens === 65536 && acc.signed_in === "none",
@@ -291,7 +294,9 @@ try {
   // The form itself names “Before you start” too: wait for the note that comes after saving, not for those words.
   await b.until("/asks you again/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the note that Before you start asks again").catch(() => {});
   ok(/asks you again/.test(await dialogText()), "saving a tool says that “Before you start” asks again", await dialogText());
-  await press("Cancel"); await noDialog();
+  const savedButtons = await b.evaluate("[...document.querySelectorAll('[data-slot=dialog-content] form button')].map((x) => x.innerText.trim()).filter(Boolean)");
+  ok(!savedButtons.includes("Cancel") && savedButtons.includes("Later") && savedButtons.includes("Read it now"), "the tool saved offers Read it now or Later, not Cancel", JSON.stringify(savedButtons));
+  await press("Later"); await noDialog();
   const tool = (await get("/api/mcp")).tools.find((t) => t.id === "docs");
   ok(tool?.command === "/bin/cat" && tool.args.join(" ") === "--root /srv/docs" && tool.env.DOCS_LANG === "en", "a tool added through the page is in GET /api/mcp", JSON.stringify(tool));
   await b.wait("#tool-list li[data-tool=docs]");
@@ -317,7 +322,7 @@ try {
   await b.type("#tool-form input[name=command]", "/bin/ls");
   await b.click("#tool-form-save");
   await b.until("/Before you start/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '') || !document.querySelector('[data-slot=dialog-content]')", "the tool to be saved");
-  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Cancel"); await noDialog(); }
+  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Later"); await noDialog(); }
   let padded = (await get("/api/mcp")).tools.find((t) => t.id === "padded");
   ok(padded?.command === "/bin/ls" && JSON.stringify(padded.args) === '["--prefix",""]' && padded.env.PAD === " two words ",
     "changing a tool's program on the page keeps its arguments and variables as they were", JSON.stringify(padded));
@@ -325,7 +330,7 @@ try {
   await b.type("#tool-form textarea[name=args]", "--a\n\n --b");
   await b.click("#tool-form-save");
   await b.until("/Before you start/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '') || !document.querySelector('[data-slot=dialog-content]')", "the tool to be saved");
-  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Cancel"); await noDialog(); }
+  if (await b.evaluate("!!document.querySelector('[data-slot=dialog-content]')")) { await press("Later"); await noDialog(); }
   padded = (await get("/api/mcp")).tools.find((t) => t.id === "padded");
   ok(JSON.stringify(padded?.args) === '["--a",""," --b"]' && padded.command === "/bin/ls", "arguments typed on the page are kept as written", JSON.stringify(padded));
   await post("/api/mcp/padded/remove");

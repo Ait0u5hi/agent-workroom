@@ -10,7 +10,7 @@ import { later, reread } from "../lib/soon";
 import { go } from "../lib/route";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { failWords, finishWords, flowOf, local, stageOf } from "../lib/words";
+import { cutWords, failWords, finishWords, flowOf, local, stageOf, turnCut } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
 import { actionWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
@@ -116,9 +116,11 @@ function NeedCard({ t, st, perms }: { t: Task; st: any; perms?: any[] }) {
       </div>
     );
   }
+  // A turn a restart or a Stop cut: what it last did may be an ask already answered; what is left is a follow-up.
+  const cut = turnCut(t);
   return (
-    <div className="need" data-task={t.id}>{head("your turn")}<h3 className="text-balance">{t.title}</h3>
-      <div className="what">{activityWords(t.activity) || "The agent's turn ended."}</div>
+    <div className="need" data-task={t.id} data-cut={cut ?? undefined}>{head(cut === "interrupted" ? "interrupted" : cut === "stopped" ? "stopped" : "your turn")}<h3 className="text-balance">{t.title}</h3>
+      <div className="what">{cut ? cutWords(t) : activityWords(t.activity) || "The agent's turn ended."}</div>
       <div className="row">
         {open("Open")}
       </div>

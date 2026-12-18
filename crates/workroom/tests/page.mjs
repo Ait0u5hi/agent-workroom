@@ -835,6 +835,9 @@ try {
   await b.click("#task-create");
   await b.until(`document.querySelector('#t-key')?.dataset.id !== '${chatId}' && document.querySelector('#t-key')?.textContent !== 'Quick chat' && !document.querySelector('#task').hidden`, "the carried task to open");
   ok(await b.evaluate(`fetch('/api/tasks/${chatId}').then((r) => r.json()).then((v) => v.events.some((e) => e.kind === 'note' && /Carried into/.test(e.data.text)))`), "the chat says which task it was carried into");
+  await b.click("#corner-more"); await b.wait("[data-slot=dropdown-menu-content] #news-open", 5000);
+  ok(!(await b.evaluate("!!document.querySelector('#sign-out')")), "this user's own browser on the machine, which never signs in, is offered no Sign out");
+  await b.key("Escape");
   // The sign-in page. A page password is set while the program runs, and the browser asks by another name than
   // 127.0.0.1 (Chromium sends *.localhost to this machine), so it is not taken as this user's own.
   execFileSync(path.resolve(bin), ["password", "set"], { input: "a page password for the browser\n", env: { ...process.env, WORKROOM_CONFIG: `${base}/settings.toml` } });
@@ -856,6 +859,15 @@ try {
   await b.until("/Two/.test(document.querySelector('#side')?.textContent ?? '')", "the page itself after the sign-in, with its tasks", 30000);
   await shot("signed-in.png");
   ok(/Two/.test(await b.text("#side")), "the right one brings the page itself, with its tasks");
+  // A browser that signed in is offered Sign out, in the corner's menu: it ends the session, and the sign-in page is
+  // back. This user's own browser on the machine never signs in, and is offered none.
+  await b.click("#corner-more"); await b.wait("[data-slot=dropdown-menu-content] #sign-out", 5000);
+  await b.click("[data-slot=dropdown-menu-content] #sign-out");
+  await b.until("!!document.querySelector('#signin') && !document.querySelector('#signin-part').hidden", "the sign-in page after Sign out", 20000);
+  ok(await b.evaluate("fetch('/api/state').then((r) => r.status)") !== 200, "Sign out ends the browser's session: the sign-in page is back, and the API answers it no more");
+  await b.type("#password", "a page password for the browser");
+  await b.click("#signin button");
+  await b.until("/Two/.test(document.querySelector('#side')?.textContent ?? '')", "the page itself after signing in again", 30000);
   ok(b.errors.slice(before).every((e) => !/Content Security Policy|Refused/.test(e)), "the sign-in page breaks none of the page's content rules", b.errors.slice(before).join("; "));
 
   // The one-time setup link. A second Workroom listens on every address with no password: it prints a link, and the

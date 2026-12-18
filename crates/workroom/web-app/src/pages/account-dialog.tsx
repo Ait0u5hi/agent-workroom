@@ -141,7 +141,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
 
   if (done) {
     return (
-      <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} title={editing ? "Account saved" : "Account added"} submit="Done" onSubmit={onClose}
+      <FormDialog id="account-form" open onOpenChange={(o) => !o && onClose()} title={editing ? "Account saved" : "Account added"} submit="Done" cancel={null} onSubmit={onClose}
         description={editing ? <>Saved. Its tasks ask for the model it names from their next turn.</> : <>Saved as <span className="font-mono">{done.id}</span>. {done.offered
           ? <>New task offers it now; “Before you start” asks you again before an agent starts.</>
           : <>New task does not offer it until you switch on “Offered for new tasks” in its row.</>}</>}>

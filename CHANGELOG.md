@@ -71,6 +71,28 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Security: a link an agent leaves in its own folder (its home folder in the sandbox) is removed before the next
   turn, never followed. Before, Workroom's cleaning there between turns followed such a link and could remove or
   change files of yours where it led (an ACP or Hermes agent could point `.hermes` or `.copilot` at your own).
+- "Account added" offers Done alone, and a tool saved that asks "Before you start" again offers Read it now or Later:
+  neither offers Cancel for what is already saved.
+- A note in the strip at the bottom no longer follows you: one whose answer comes after you went to another view is
+  not shown there, a note slides in once (not again when Discard takes you to the Overview), and a note put away does
+  not come back.
+- A browser signed in with the page password has Sign out in the ··· menu beside Settings. It ends the browser's
+  session and shows the sign-in page again. This user's own browser on the machine, which never signs in, has none.
+- A notification of an ask names a file from the top of the task's work (`notes.py`), not by the sandbox's long
+  folder in front of it.
+- The bell no longer keeps settled things unread: an ask answered, or cancelled by a Stop or a restart, and an item
+  told ready, failed or interrupted that has since been merged, discarded or set to work again count as read by
+  themselves.
+- A project that names a workflow for its new tasks can be moved to another organization from the Organizations page:
+  the move asks which of that organization's workflows its new tasks get, or none (its default), instead of being
+  refused with a command to type.
+- A turn cut by a restart of Workroom or by a Stop no longer reads "ready for you": the item's head, its note and its
+  Needs you card say "interrupted by a restart" or "stopped", and that a follow-up goes on. Finish is still offered,
+  but not as the main button, with a line that the last turn did not finish. The bell tells of a turn a restart cut
+  ("Interrupted"); a turn you stopped yourself still tells it nothing.
+- A request to run a command says what the command reaches: under Claude Code no network at all (its command sandbox
+  takes the network from commands), beside what the agent itself reaches, such as a model server of your own. In a
+  team chat it says the agent works in its own scratch folder in that team chat.
 - Giving a project another schedule word in its settings asks first, as the Schedules page does, since the word it
   carries now is taken away.
 - A board card's panel says an item is done in its workflow in the same words as the item's page and the Overview.

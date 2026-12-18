@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Compon
 import { createPortal } from "react-dom";
 import {
   Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Settings2, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
-  Moon, MoreHorizontal, Plus, Megaphone, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Users, Wand2,
+  LogOut, Moon, MoreHorizontal, Plus, Megaphone, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Users, Wand2,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
@@ -32,7 +32,8 @@ import { BellPhone, BellRow } from "./Bell";
 import { openNews, WhatsNew } from "./WhatsNew";
 import { useNoticeWaiting } from "./notify";
 import { checkRecord, recordSoon, useVerified } from "./record";
-import { Toast } from "./toast";
+import { Toast, toast } from "./toast";
+import { api } from "../lib/api";
 import { Overview, NeedsView, TasksView } from "../views/Overview";
 import { RecordView, SandboxFacts, SandboxView } from "../views/Record";
 import { AddProjectDialog, openProjectDialog, ProjectCheckDialog } from "../views/AddProject";
@@ -577,6 +578,17 @@ function PhoneFind({ st }: { st: any }) { // eslint-disable-line @typescript-esl
   );
 }
 
+// A browser that signed in with the page password (the sign-in page marks it: the session cookie is out of the page's
+// reach, and this user's own browser on the machine never signs in) is offered Sign out. It ends the session on the
+// server (POST /api/signout); the page then loads again, which shows the sign-in page.
+const SIGNED_IN = "workroom.signed-in";
+const signedIn = () => { try { return localStorage.getItem(SIGNED_IN) === "1"; } catch { return false; } };
+async function signOut() {
+  try { await api("POST", "/api/signout"); } catch (e) { return toast((e as Error).message, true); }
+  try { localStorage.removeItem(SIGNED_IN); } catch { /* nothing kept */ }
+  location.reload();
+}
+
 // The bottom-left corner: Settings, where it is easy to find, and a menu of the rest (the record, the sandbox, light
 // or dark, the setup steps).
 function Corner({ view }: { view: View }) {
@@ -603,6 +615,10 @@ function Corner({ view }: { view: View }) {
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => { logAction("account.setup"); setOpenMobile(false); openSetup(); }}><Wand2 className="size-4" />Run setup again</DropdownMenuItem>
           <DropdownMenuItem id="news-open" onClick={() => { setOpenMobile(false); openNews(); }}><Megaphone className="size-4" />What’s new</DropdownMenuItem>
+          {signedIn() ? <>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem id="sign-out" onClick={() => { logAction("page.sign_out"); void signOut(); }}><LogOut className="size-4" />Sign out</DropdownMenuItem>
+          </> : null}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
