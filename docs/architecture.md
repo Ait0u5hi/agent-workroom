@@ -105,19 +105,20 @@ a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
 
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied
-to the anchor table, which ends the intent. An append that fails after its line was written (the flush, or the
-anchor copy) cuts the file back to where it ended and ends the intent, so that the action the caller then gives up is
-not taken in by the next write as one that happened. `workroom record verify` names every line that does not fit its hash, the
-one before it, or the anchor copy. Workroom repairs one thing only, the entry it was writing itself when it was
-stopped (a crash, a kill, the power going), and only on its next write, which is the `workroom.start` entry when it
-starts again: a whole line that is the intended one gets its anchor row (zero bytes after it, which a power loss
-can leave where the file grew but its end did not reach the disk, are cut), and a line cut short whose bytes are the
-start of the intended one (and perhaps zero bytes after, or only zero bytes), right after the line the intended entry
-chains to, is cut from the file and kept beside it as `ledger.ndjson.cut-N`. Either way a `record.repair` entry says what was done. A line the database did not put down as
-intended is never taken in or cut, so damage anywhere else, a line added by hand at the end included, stays for
-`verify` to name. This is what databases and other logs do with a record cut short at the end (SQLite and PostgreSQL
-write-ahead logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against
-someone who can change both the file and the database: the anchor copy never did.
+to the anchor table, which ends the intent. An append that fails after its line was written (the flush, or the anchor
+copy) cuts the file back to where it ended and ends the intent, so that the action the caller then gives up is not taken
+in by the next write as one that happened. `workroom record verify` names every line that does not fit its hash, the one
+before it, or the anchor copy. Workroom repairs one thing only, the entry it was writing itself when it was stopped (a
+crash, a kill, the power going), and only on its next write, which is the `workroom.start` entry when it starts again: a
+whole line that is the intended one gets its anchor row (zero bytes after it, which a power loss can leave where the
+file grew but its end did not reach the disk, are cut), and a line cut short whose bytes are the start of the intended
+one (and perhaps zero bytes after, or only zero bytes), right after the line the intended entry chains to, is cut from
+the file and kept beside it as `ledger.ndjson.cut-N` (`.cut-N.2` and on when that name is taken, so an earlier cut is
+never written over). Either way a `record.repair` entry says what was done. A line the database did not put down as
+intended is never taken in or cut, so damage anywhere else, a line added by hand at the end included, stays for `verify`
+to name. This is what databases and other logs do with a record cut short at the end (SQLite and PostgreSQL write-ahead
+logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against someone who can
+change both the file and the database: the anchor copy never did.
 
 Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the database with
 SQLite's `VACUUM INTO` and the record copied while the record's lock keeps appends out, so the two are of one moment,

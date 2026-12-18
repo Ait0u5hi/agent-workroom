@@ -346,18 +346,32 @@ impl Record {
         anchors: &mut dyn AnchorCopy,
     ) -> Result<Map, String> {
         let failed = |what: &str, e: std::io::Error| format!("repair failed: {what}: {e}");
-        let kept = self.path.with_file_name(format!(
+        // A file of its own, never one kept before: the same entry number can be cut again (a later tear while the
+        // repair itself was being written, or after the anchor copy was put back from a backup).
+        let base = format!(
             "{}.cut-{}",
             self.path.file_name().unwrap_or_default().to_string_lossy(),
             intent.seq
-        ));
-        let mut k = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&kept)
-            .map_err(|e| failed("cannot keep the cut bytes", e))?;
+        );
+        let mut n = 1u32;
+        let (kept, mut k) = loop {
+            let name = if n == 1 {
+                base.clone()
+            } else {
+                format!("{base}.{n}")
+            };
+            let kept = self.path.with_file_name(name);
+            match OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&kept)
+            {
+                Ok(k) => break (kept, k),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && n < 10_000 => n += 1,
+                Err(e) => return Err(failed("cannot keep the cut bytes", e)),
+            }
+        };
         k.write_all(last)
             .and_then(|_| k.sync_all())
             .map_err(|e| failed("cannot keep the cut bytes", e))?;
@@ -737,6 +751,25 @@ mod tests {
                 assert!(check(&p, &a).ok);
             }
         }
+    }
+
+    #[test]
+    fn a_second_cut_of_the_same_entry_number_keeps_the_first() {
+        let p = Place::new("cut-twice");
+        let (mut a, i) = stopped_while_writing_three(&p);
+        fs::write(p.0.join("ledger.ndjson.cut-3"), b"kept earlier").unwrap();
+        let bytes = fs::read(p.file()).unwrap();
+        let torn = &i.line.as_bytes()[..i.line.len() / 2];
+        let mut cut = bytes[..bytes.len() - i.line.len() - 1].to_vec();
+        cut.extend_from_slice(torn);
+        fs::write(p.file(), &cut).unwrap();
+        p.record().append(entry("four"), &mut a).unwrap();
+        assert_eq!(
+            fs::read(p.0.join("ledger.ndjson.cut-3")).unwrap(),
+            b"kept earlier"
+        );
+        assert_eq!(fs::read(p.0.join("ledger.ndjson.cut-3.2")).unwrap(), torn);
+        assert!(actions_raw(&p.file()).contains("\"kept_in\":\"ledger.ndjson.cut-3.2\""));
     }
 
     #[test]
