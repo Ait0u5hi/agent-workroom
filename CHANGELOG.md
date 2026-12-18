@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A page check that cannot start (the program does not say where it is, a first call is refused, the browser does not
+  open) stops the program it started and removes its folder in /var/tmp, instead of leaving them behind.
 - Settings: "Accounts to go on with at a usage limit" (`agent.fallback`) can be set on the page. Its default no longer
   shows as an item of the list that every Add saved with it (and the server refused), and a list of one account is
   kept, so the list can be written one name at a time; one alone moves nothing until a second is named.
