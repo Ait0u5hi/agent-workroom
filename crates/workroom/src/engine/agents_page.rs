@@ -4,13 +4,15 @@
 //! Nothing here opens a sign-in. Where a program has its own "am I signed in?" command (Claude Code's
 //! `claude auth status`, Antigravity CLI's `agy login --status`), the program is asked, outside the sandbox, in an
 //! empty folder, with no input, and only its yes or no (and, for Claude Code, how it is signed in and until when) is
-//! kept: its account and the rest of what it prints are dropped. A program with no such command (Copilot CLI) is
-//! described by whether its sign-in file is there, which is a look at the folder, not at the file. Signing in stays
-//! the program's own: the page shows the command to run in a terminal on this machine.
+//! kept: its account and the rest of what it prints are dropped. Copilot CLI, which has no such command, is described
+//! by the shape of its own state file, never by its token (`copilot_login.rs`). What each said is kept a short while
+//! (`said.rs`), so the pages open at once. Signing in stays the program's own: the page shows the command to run in a
+//! terminal on this machine.
 
 use std::process::ExitStatus;
 
 use super::org_files::{cannot_remove, inside, FileEntry};
+use super::said;
 use super::*;
 use crate::agent_files;
 
@@ -129,8 +131,22 @@ pub(super) fn version(program: &Path, name: &str) -> Result<String, NotStarted> 
 
 /// Whether the program says it is signed in. Only what is named here is kept from its answer. `env` is an
 /// account's own folder, by the program's variable for it, so the program answers for that login; empty asks about
-/// the program's default login.
-pub(super) fn sign_in_status(kind: AgentKind, program: &Path, env: &[(&str, String)]) -> Value {
+/// the program's default login. Copilot CLI, which has no such question, is judged from the shape of its own state
+/// file, `login_file` (`copilot_login.rs`).
+pub(super) fn sign_in_status(
+    kind: AgentKind,
+    program: &Path,
+    env: &[(&str, String)],
+    login_file: Option<&Path>,
+) -> Value {
+    if kind == AgentKind::Copilot {
+        return match login_file {
+            Some(f) => super::copilot_login::sign_in(f),
+            None => {
+                json!({"known": false, "why": "where Copilot CLI keeps its sign-in is not known"})
+            }
+        };
+    }
     let Some(args) = kind.sign_in_status_args() else {
         return json!({"known": false});
     };
@@ -206,23 +222,61 @@ pub(super) enum SignIn {
 }
 
 /// A program's version and what it says of its sign-in, as Agents and Accounts show them both.
+/// Both are kept a short while ([`said`]): `fresh` asks the program again whatever was kept.
 pub(super) fn probe(
     kind: AgentKind,
     program: Option<&Path>,
     env: &[(&str, String)],
+    login_file: Option<&Path>,
     sign_in: SignIn,
+    fresh: bool,
 ) -> (Result<String, NotStarted>, Value) {
     let Some(p) = program else {
         return (Err(NotStarted::not_found()), json!({"known": false}));
     };
     let status = match sign_in {
-        SignIn::Ask => sign_in_status(kind, p, env),
+        SignIn::Ask => {
+            // A new sign-in rewrites its file, whose time is in the key: it is asked again at once.
+            let key = format!(
+                "sign-in {} {} {:?} {:?} {}",
+                kind.word(),
+                p.display(),
+                env,
+                login_file,
+                said::stamp(login_file)
+            );
+            said::now_or_kept(&key, said::SIGN_IN_AGE, fresh, || {
+                sign_in_status(kind, p, env, login_file)
+            })
+        }
         SignIn::NoneGiven => {
             json!({"known": true, "signed_in": false, "method": null, "why": NO_SIGN_IN_GIVEN})
         }
         SignIn::NoneToAsk => json!({"known": false}),
     };
-    (version(p, kind.name()), status)
+    (kept_version(p, kind.name(), fresh), status)
+}
+
+/// [`version`], kept a short while under the program's file's size and time: an update is a new key.
+pub(super) fn kept_version(program: &Path, name: &str, fresh: bool) -> Result<String, NotStarted> {
+    let key = format!(
+        "version {} {}",
+        program.display(),
+        said::stamp(Some(program))
+    );
+    let v = said::now_or_kept(&key, said::VERSION_AGE, fresh, || {
+        match version(program, name) {
+            Ok(line) => json!({"ok": line}),
+            Err(e) => json!({"headline": e.headline, "output": e.output}),
+        }
+    });
+    match v["ok"].as_str() {
+        Some(line) => Ok(line.to_string()),
+        None => Err(NotStarted {
+            headline: v["headline"].as_str().unwrap_or_default().to_string(),
+            output: v["output"].as_str().unwrap_or_default().to_string(),
+        }),
+    }
 }
 
 /// The settings' agents: what every project runs, each project's own, then those a task may choose.
@@ -295,7 +349,7 @@ pub(super) fn kind_logins(now: &crate::settings::Agents, home: Option<&Path>) ->
 impl Engine {
     /// Every agent program Workroom knows, as the Agents page shows it. Each program is asked its version and, where
     /// it can say, whether it is signed in; the programs are asked at the same time.
-    pub fn agents_view(&self) -> R<Value> {
+    pub fn agents_view(&self, fresh: bool) -> R<Value> {
         let projects =
             self.db(|c| db::rows(c, "SELECT id, name, path FROM projects ORDER BY id", []))?;
         let reports = self.reports_by_agent();
@@ -322,7 +376,8 @@ impl Engine {
                 let report = reports.get(kind.word()).cloned().unwrap_or(Value::Null);
                 asked.push(scope.spawn(move || {
                     let KindLogin { program, login_file, sign_in, .. } = login;
-                    let (version, sign_in) = probe(kind, program.as_deref(), &[], sign_in);
+                    let (version, sign_in) =
+                        probe(kind, program.as_deref(), &[], login_file.as_deref(), sign_in, fresh);
                     // Each model as the program names it, and the value a task sends for it.
                     let models: Vec<Value> = report["models"]
                         .as_array()
@@ -704,7 +759,7 @@ mod tests {
             "claude-in",
             r#"echo '{"loggedIn": true, "authMethod": "claude.ai", "email": "someone@example.com", "orgName": "Org", "loginExpiresAt": "2027-01-01T00:00:00Z"}'"#,
         );
-        let v = sign_in_status(AgentKind::Claude, &p, &[]);
+        let v = sign_in_status(AgentKind::Claude, &p, &[], None);
         assert_eq!(v["signed_in"], true);
         assert_eq!(v["method"], "claude.ai");
         assert_eq!(v["until"], "2027-01-01T00:00:00Z");
@@ -717,30 +772,51 @@ mod tests {
             "claude-out",
             r#"echo '{"loggedIn": false, "authMethod": "none"}'; exit 1"#,
         );
-        let v = sign_in_status(AgentKind::Claude, &p, &[]);
+        let v = sign_in_status(AgentKind::Claude, &p, &[], None);
         assert_eq!(v["signed_in"], false);
         assert!(v["method"].is_null());
     }
 
     #[test]
-    fn antigravity_is_read_from_its_exit_status_and_copilot_cannot_say() {
+    fn antigravity_is_read_from_its_exit_status_and_copilot_from_its_state_file() {
         let yes = script("agy-in", "exit 0");
         let no = script("agy-out", "echo not signed in; exit 1");
         let odd = script("agy-odd", "exit 7");
         assert_eq!(
-            sign_in_status(AgentKind::Antigravity, &yes, &[])["signed_in"],
+            sign_in_status(AgentKind::Antigravity, &yes, &[], None)["signed_in"],
             true
         );
         assert_eq!(
-            sign_in_status(AgentKind::Antigravity, &no, &[])["signed_in"],
+            sign_in_status(AgentKind::Antigravity, &no, &[], None)["signed_in"],
             false
         );
         assert_eq!(
-            sign_in_status(AgentKind::Antigravity, &odd, &[])["known"],
+            sign_in_status(AgentKind::Antigravity, &odd, &[], None)["known"],
             false
         );
         assert_eq!(
-            sign_in_status(AgentKind::Copilot, &yes, &[])["known"],
+            sign_in_status(AgentKind::Copilot, &yes, &[], None)["known"],
+            false
+        );
+        // Copilot CLI is not asked: its state file says it, as `copilot login` leaves it on a machine with no keyring.
+        let dir = testdir::TestDir::new("workroom-agents-copilot", "state");
+        let state = dir.join("config.json");
+        std::fs::write(
+            &state,
+            "// managed\n{\"lastLoggedInUser\": {\"host\": \"https://github.com\", \"login\": \"x\"},\n \
+             \"authTokens\": {\"https://github.com:x\": {\"token\": \"t\"}}}",
+        )
+        .unwrap();
+        let never = script("copilot-never", "echo asked >&2; exit 9");
+        let v = sign_in_status(AgentKind::Copilot, &never, &[], Some(&state));
+        assert_eq!(
+            (v["known"].clone(), v["signed_in"].clone()),
+            (json!(true), json!(true)),
+            "{v}"
+        );
+        std::fs::remove_file(&state).unwrap();
+        assert_eq!(
+            sign_in_status(AgentKind::Copilot, &never, &[], Some(&state))["signed_in"],
             false
         );
     }
@@ -754,11 +830,11 @@ mod tests {
         );
         let work = [("CLAUDE_CONFIG_DIR", "/srv/person/.claude-work".to_string())];
         assert_eq!(
-            sign_in_status(AgentKind::Claude, &p, &work)["signed_in"],
+            sign_in_status(AgentKind::Claude, &p, &work, None)["signed_in"],
             true
         );
         assert_eq!(
-            sign_in_status(AgentKind::Claude, &p, &[])["signed_in"],
+            sign_in_status(AgentKind::Claude, &p, &[], None)["signed_in"],
             false
         );
         assert!(
@@ -827,12 +903,14 @@ mod tests {
             AgentKind::Claude,
             claude.program.as_deref(),
             &[],
+            None,
             claude.sign_in,
+            true,
         );
         assert_eq!(said.as_deref(), Ok("agent 1.0"));
         assert_eq!(status["signed_in"], false);
         assert_eq!(status["why"], NO_SIGN_IN_GIVEN);
-        let (said, status) = probe(AgentKind::Claude, None, &[], SignIn::Ask);
+        let (said, status) = probe(AgentKind::Claude, None, &[], None, SignIn::Ask, true);
         assert!(said.is_err() && status["known"] == false);
         let _ = std::fs::remove_dir_all(&me);
     }

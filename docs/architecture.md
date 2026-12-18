@@ -246,8 +246,15 @@ The Agents page (`engine/agents_page.rs`) runs each agent program on the host, o
 its `--version`, and its own question "am I signed in?" where it has one (`claude auth status`, `agy login --status`).
 Each runs with the person's own home folder, as the program would in their terminal, in the system's temporary folder,
 with no input, for at most 15 seconds; no prompt is sent and no model is called. Of Claude Code's answer only whether it
-is signed in, how, and until when are kept; its account is dropped. Workroom does not open a sign-in file: for a program
-with no such question it only looks whether the file is there.
+is signed in, how, and until when are kept; its account is dropped. Copilot CLI has no such question, and keeps the
+account it signed in, and on a machine with no keyring the token too, in its own state file (`config.json`, JSON with
+comment lines): Workroom reads only that file's shape, whether it names a signed-in account and whether a token entry
+for it is there and not empty (`engine/copilot_login.rs`). A token's characters are skipped over as the file is read,
+never copied out or kept, the bytes read are overwritten with zeros before they are let go, and the account's name is
+compared and dropped. No other sign-in file is opened. What each program said is kept in memory a short while
+(`engine/said.rs`): a version until the program's file changes, a sign-in for 30 seconds or until its file changes,
+what an account says of its use for a minute, shown while it is asked again in the background. "Check again" asks
+everything again at once.
 
 An account (`agent/src/accounts.rs`, `engine/accounts.rs`) is an agent program with the folder it keeps one login in,
 written in the settings file; each kind's default login is one without being written. An account of an open ACP agent

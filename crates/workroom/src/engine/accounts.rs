@@ -171,7 +171,7 @@ impl Engine {
     }
 
     /// Each kind's default login and every account of the settings file. The programs are asked at the same time.
-    pub fn accounts_view(&self) -> R<Value> {
+    pub fn accounts_view(&self, fresh: bool) -> R<Value> {
         let now = self.agents();
         let home = now.every.user_home.clone().or_else(user_home);
         let offered = |id: &str| {
@@ -281,7 +281,14 @@ impl Engine {
                     let hidden = row.sign_in == SignIn::NoneGiven;
                     let new_work = new_work == row.id;
                     scope.spawn(move || {
-                        let (said, status) = probe(row.kind, row.program.as_deref(), &row.env, row.sign_in);
+                        let (said, status) = probe(
+                            row.kind,
+                            row.program.as_deref(),
+                            &row.env,
+                            row.login_file.as_deref(),
+                            row.sign_in,
+                            fresh,
+                        );
                         // What the account says of its own use (`usage.rs`): asked of the program or of the
                         // person's own server, never read from a sign-in.
                         // What is told of a key account's key: never the key.
@@ -303,13 +310,24 @@ impl Engine {
                                 Err(why) => json!({"set": true, "usable": false, "why": why}),
                             }
                         });
+                        // The slow ones are kept a short while and asked again in the background (`said.rs`).
                         let usage = match (&row.server, row.kind, &row.program) {
                             (Some(server), _, _) if server.key.is_some() => usage::key_usage(server),
-                            (Some(server), _, _) => usage::server_answers(server),
+                            (Some(server), _, _) => {
+                                let server = server.clone();
+                                let key = format!("server {} {}", server.base_url(), server.model);
+                                said::kept_then_again(&key, said::USAGE_AGE, fresh, move || {
+                                    usage::server_answers(&server)
+                                })
+                            }
                             (None, AgentKind::Claude, _) => usage::claude_usage(&status),
                             // Antigravity CLI has the one login of this machine, whichever account names it.
                             (None, AgentKind::Antigravity, Some(p)) => {
-                                usage::agy_usage(p, said.as_ref().ok().map(String::as_str))
+                                let (p, version) = (p.clone(), said.as_ref().ok().cloned());
+                                let key = format!("agy usage {} {version:?}", p.display());
+                                said::kept_then_again(&key, said::USAGE_AGE, fresh, move || {
+                                    usage::agy_usage(&p, version.as_deref())
+                                })
                             }
                             (None, _, None) => json!({"known": false, "why": "its program was not found"}),
                             (None, kind, _) => json!({
