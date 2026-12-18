@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A team chat shows an agent's request to start work on its plan as the task's chat does: the plan, Start work and
+  Keep planning, instead of a request to use a tool named ExitPlanMode.
 - A finished item on a workflow of your own that you message, whose turn then changes nothing, stays finished and
   goes back to its final step; before, it stayed in the step where work is done, and that step's next actions
   could run on it.
