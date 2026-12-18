@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The bell no longer keeps settled things unread: an ask answered, or cancelled by a Stop or a restart, and an item
+  told ready, failed or interrupted that has since been merged, discarded or set to work again count as read by
+  themselves.
 - A project that names a workflow for its new tasks can be moved to another organization from the Organizations page:
   the move asks which of that organization's workflows its new tasks get, or none (its default), instead of being
   refused with a command to type.

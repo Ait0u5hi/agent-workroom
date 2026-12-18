@@ -21,7 +21,9 @@ one changes nothing else.
 | What's new | Workroom was updated and has changes you will notice (see below). | The What's new window |
 | Team chat | A team chat's round ended by itself: settled, stopped at its limit of answers, or an agent could not answer ([team-chats.md](team-chats.md)). Its agents' own chats tell nothing of their own. | The team chat |
 
-Each is written once, where it happens, so a restart tells nothing again. A turn you stopped yourself tells you
+Each is written once, where it happens, so a restart tells nothing again. One that tells of what is settled since
+counts as read by itself: an ask answered, or cancelled when its turn was stopped or cut, and an item told ready,
+failed, interrupted or made that has since been merged, discarded or set to work again. A turn you stopped yourself tells you
 nothing. A notification about what you have open in front of you (the item's page, the team chat) counts as read
 at once. Workroom keeps the newest 500.
 

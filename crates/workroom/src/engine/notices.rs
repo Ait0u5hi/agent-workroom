@@ -14,7 +14,8 @@
 //! - `room`: a team chat's round ended (settled, stopped at its cap, or an agent could not answer)
 //! - `news`: Workroom was updated, and what is new since the last start (`news.rs`)
 //!
-//! Read and cleared are marks on the notice alone. The newest MAX_KEPT are kept.
+//! Read and cleared are marks on the notice alone, but one that tells of what is settled since is read by itself
+//! (`read_settled_notices`). The newest MAX_KEPT are kept.
 
 use super::*;
 
@@ -53,6 +54,32 @@ impl Engine {
             if id != 0 {
                 self.emit(0, 0, "notice", json!({"id": id, "kind": n.kind}));
             }
+        }
+    }
+
+    /// What a notice of an item told of is settled: an ask answered, or cancelled when its turn ended (a Stop, a
+    /// restart); an item that was ready, failed, cut or made, now merged, discarded or at work again. Its unread
+    /// notices of those are marked read, so the bell does not count what waits for nobody. Called when the item's
+    /// state changes and when an ask of it is answered (`emit`).
+    pub(super) fn read_settled_notices(&self, task_id: i64) {
+        let at = now();
+        let marked = self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE notices SET read_ts = ?1 WHERE task_id = ?2 AND read_ts = 0 AND cleared_ts = 0 AND ( \
+                   (kind = 'asks' AND NOT EXISTS (SELECT 1 FROM permissions p WHERE notices.key = 'ask-' || p.id AND p.state = 'pending')) \
+                   OR (kind IN ('ready', 'failed', 'interrupted', 'made') \
+                       AND EXISTS (SELECT 1 FROM tasks t WHERE t.id = ?2 AND t.state IN ('merged', 'discarded', 'working'))))",
+                params![at, task_id],
+            )
+        });
+        if marked.is_ok_and(|n| n > 0) {
+            self.emit(
+                0,
+                0,
+                "notice",
+                json!({"marked": "settled", "task_id": task_id}),
+            );
         }
     }
 

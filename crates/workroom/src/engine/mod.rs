@@ -799,6 +799,11 @@ impl Engine {
             .to_string();
         // A page that has fallen this far behind is let go: it connects again and is sent what it missed.
         hub.retain(|tx| tx.try_send(line.clone()).is_ok());
+        drop(hub);
+        // An ask answered or cancelled, an item that moved on: what the bell told of it is settled, and read.
+        if task_id != 0 && matches!(kind, "state" | "answer") {
+            self.read_settled_notices(task_id);
+        }
         id
     }
 
