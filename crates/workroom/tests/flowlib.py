@@ -80,6 +80,19 @@ class Workroom:
             self.ok("POST", f"/api/tasks/{tid}/start")
         return tid
 
+    def prompt(self, tid, text, secs=20, **more):
+        """Send a message to a task as its reply box does. A task with a workflow can look at rest a moment before the
+        workflow has taken its turn's end up; the server then answers 409 "acting on it now", and a person waits and
+        sends again. So does this, for that answer only."""
+        end = time.time() + secs
+        while True:
+            status, said = self.call("POST", f"/api/tasks/{tid}/prompt", {"text": text, **more})
+            if status == 200:
+                return said
+            if not (status == 409 and "acting on it now" in said.get("error", "")) or time.time() > end:
+                raise AssertionError(f"POST /api/tasks/{tid}/prompt gave {status}: {said}")
+            time.sleep(0.2)
+
     def finish(self, tid, **more):
         """Finish (merge) a task as the page does: naming the commit its diff shows. Returns (status, answer)."""
         return self.call("POST", f"/api/tasks/{tid}/merge", {"head": self.ok("GET", f"/api/tasks/{tid}/diff")["head"], **more})

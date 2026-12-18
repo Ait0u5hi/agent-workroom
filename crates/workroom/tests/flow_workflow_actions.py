@@ -150,7 +150,7 @@ def workflow_actions(base, others):
         c = new("Talks", "talk")
         time.sleep(0.3)
         quiet = h.task(c)
-        h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "say hello there\noutcome maybe"})
+        h.prompt(c, "say hello there\noutcome maybe")
         v = h.wait(c, lambda v: rested(v) and v["workflow"]["needs_person"])
         flag = h.entries("workflow.flag", task=c)
         check(quiet["sessions"] == [] and v["task"]["step"] == "inbox" and "hello there\n\nOUTCOME: maybe" in says(v)
@@ -160,11 +160,11 @@ def workflow_actions(base, others):
               and h.entries("task.move", task=c) == [],
               "a message to a task whose step has a comment list starts its agent with the message; an outcome the step does not have moves nothing, and the task is shown as needing the person, with why",
               json.dumps(v["workflow"])[:500])
-        h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "say I think it is done, OUTCOME: done, more or less"})
+        h.prompt(c, "say I think it is done, OUTCOME: done, more or less")
         v = h.wait(c, lambda v: rested(v) and len(v["turns"]) == 2 and len(h.entries("workflow.flag", task=c)) == 2)
         check(v["task"]["step"] == "inbox" and v["workflow"]["needs_person"] and "did not end with a line `OUTCOME: word`" in v["workflow"]["why"],
               "a message with no outcome line at its end reports none, whatever it says in the middle: nothing is guessed", v["workflow"]["why"])
-        h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "outcome done"})
+        h.prompt(c, "outcome done")
         v = h.wait(c, at("closed"))
         check(not v["workflow"]["waiting"] and [(e["actor"], e["detail"]["word"], e["detail"]["by"]) for e in h.entries("task.move", task=c)] == [("workflow:default/talk", "done", "turn_end")],
               "the step's own word, on the last line, moves it", str(h.entries("task.move", task=c))[:300])
@@ -326,9 +326,9 @@ def workflow_actions(base, others):
         h.wait(fl, idle)
         move(fl, "work")
         h.wait(fl, lambda v: rested(v) and v["workflow"]["needs_person"])
-        h.ok("POST", f"/api/tasks/{fl}/prompt", {"text": "sleep 3"})
+        h.prompt(fl, "sleep 3")
         h.wait(fl, lambda v: v["task"]["state"] == "working")
-        q = h.ok("POST", f"/api/tasks/{fl}/prompt", {"text": "say queued-after-flag"})
+        q = h.prompt(fl, "say queued-after-flag")
         v = h.wait(fl, lambda v: idle(v) and not v["queued"] and "queued-after-flag" in says(v), secs=30)
         check(q.get("queued_now") and len(v["turns"]) == 3 and not v["workflow"]["waiting"] and not v["workflow"]["needs_person"]
               and v["task"]["step"] == "work" and any(e["kind"] == "note" and e["data"].get("workflow") == {"waiting": ""} for e in v["events"]),
@@ -358,7 +358,7 @@ def workflow_actions(base, others):
         h.wait(ro, lambda v: at("build")(v) and len(v["turns"]) == 1)
         s, _ = h.call("POST", f"/api/tasks/{ro}/outcome", {"word": "done", "message": "Ship it"})
         merged = h.finish(ro)
-        h.ok("POST", f"/api/tasks/{ro}/prompt", {"text": "writenow r2.txt again"})
+        h.prompt(ro, "writenow r2.txt again")
         v = h.wait(ro, lambda v: at("build")(v) and len(v["turns"]) == 2, secs=60)
         told = [e["data"]["text"] for e in v["events"] if e["kind"] == "prompt"][-1]
         check(s == 200 and merged[0] == 200 and "writenow r2.txt again" in told and "Ship it" not in told and "chose" not in told

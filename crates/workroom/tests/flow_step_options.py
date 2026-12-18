@@ -78,7 +78,7 @@ def step_options(base, others):
         check("This step only reads the work" in ps[0] and "This step only reads the work" not in ps[1] and "fixed" in says(v)[-1],
               "the reading agent is told that its step only reads; the agent of the next step is not, and writes as ever", ps[0][:300])
         # A person's message to an item that rests in a step with access: read starts a turn that only reads too.
-        h.ok("POST", f"/api/tasks/{r}/prompt", {"text": "writenow by-follow-up.txt x\nwrite asked-again.txt x"})
+        h.prompt(r, "writenow by-follow-up.txt x\nwrite asked-again.txt x")
         v = h.wait(r, lambda v: len(v["turns"]) == 3 and rested(v), secs=60)
         check(v["turns"][2]["commit_sha"] == "" and head(wt) == fixed["commit_sha"] and not (wt / "by-follow-up.txt").exists() and not (wt / "asked-again.txt").exists()
               and "could not write by-follow-up.txt" in " ".join(says(v)) and len(h.entries("work.read_only", task=r)) == 2,
@@ -199,7 +199,7 @@ def step_options(base, others):
         (wtk / "by-hand.txt").write_text("committed by hand\n")
         git(wtk, "add", "by-hand.txt"); git(wtk, "commit", "-q", "-m", "by hand, between turns")
         hand = head(wtk)
-        h.ok("POST", f"/api/tasks/{kt}/prompt", {"text": "read by-hand.txt"})
+        h.prompt(kt, "read by-hand.txt")
         v = h.wait(kt, lambda v: idle(v) and len(v["turns"]) == 2, secs=60)
         read = [e["data"]["text"] for e in v["events"] if e["kind"] == "tool_result"]
         check(v["turns"][1]["head_start"] == hand and read and "committed by hand" in read[-1]
@@ -207,7 +207,7 @@ def step_options(base, others):
               "a turn after the branch moved by hand starts in a sandbox made anew, holding the commit it is said to start on",
               json.dumps({"head_start": v["turns"][1]["head_start"], "hand": hand, "read": read[-1:],
                           "sandboxes": [e["detail"]["work"] for e in h.entries("session.sandbox", task=kt)]})[:600])
-        h.ok("POST", f"/api/tasks/{kt}/prompt", {"text": "writenow kept.txt two"})
+        h.prompt(kt, "writenow kept.txt two")
         v = h.wait(kt, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
         check(v["turns"][2]["head_start"] == v["turns"][1]["head_end"] and len(h.entries("session.sandbox", task=kt)) == 2,
               "a turn after the agent's own keeps its sandbox, and starts on the commit the turn before left", str(v["turns"][1:])[:600])
