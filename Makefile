@@ -30,11 +30,17 @@ ci: hooks public design test-checks test-web rust test-fence test-flow test-page
 	@echo "ci: every check passed"
 
 # A clone without the hooks would push unchecked, so the local check refuses to pass there. CI has no hooks to run.
+# The setting is the clone's, so its worktrees share it: `make setup` once in the clone or any worktree of it. A copy
+# in no git repository (a sandbox's copy of a task, where GIT_DIR points nowhere) cannot push, so there is nothing to
+# check: it says so and passes, and the other targets run there as anywhere.
 hooks:
-	@[ -n "$${CI:-}" ] || [ "$$(git config --get core.hooksPath)" = .githooks ] \
+	@if [ -z "$${CI:-}" ] && ! git rev-parse --git-dir >/dev/null 2>&1; then \
+	  echo "hooks: NOT RUN, this folder is in no git repository, so nothing pushes from here"; exit 0; fi; \
+	[ -n "$${CI:-}" ] || [ "$$(git config --get core.hooksPath)" = .githooks ] \
 	  || { [ -z "$$(git config --local --get core.hooksPath)" ] && [ "$$(git config --local --type=bool --get pushcheck.ownHooks)" = true ] \
 	       && [ -n "$(GLOBAL_HOOKS)" ] && ( $(HONOURS_OWN) ); } \
-	  || { echo "the git hooks are off in this clone: run make setup" >&2; exit 1; }
+	  || { echo "hooks: the git hooks are off in this clone, so a push from it would not be checked." >&2; \
+	       echo "  Run once: make setup   (the setting is the clone's, so its worktrees share it)" >&2; exit 1; }
 
 public:
 	$(PYTHON) scripts/check_public_text.py .

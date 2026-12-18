@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Contributors: `make hooks` says what to run (`make setup`, once per clone; its worktrees share it), and in a copy
+  in no git repository, such as a sandbox's, it says NOT RUN instead of failing; the public-text check's tests make
+  their own repositories there too, with `GIT_DIR` pointing nowhere (#264).
 - `docs/finding-bugs.md` sets how bugs are looked for and handed on: reviews read the newest `main`, agents write one
   sorted list and never open issues, page tests do what a person does, stand-in agents learn real agents' habits, and a
   real agent drives the page before a deploy. `AGENTS.md` points at it.

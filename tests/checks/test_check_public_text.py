@@ -8,6 +8,11 @@ import unittest
 
 # CI sets the real list for the check itself. The tests bring lists of their own, which it would override.
 os.environ.pop("PRIVATE_NAMES", None)
+# These tests make throwaway repositories of their own, so git's variables that name a repository are not passed on:
+# inside Workroom's sandbox GIT_DIR points nowhere, and a git hook sets GIT_DIR and GIT_INDEX_FILE for its own.
+for _name in subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True,
+                            check=True).stdout.split():
+    os.environ.pop(_name, None)
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("check_public_text", ROOT / "scripts" / "check_public_text.py")
@@ -476,3 +481,15 @@ class TestPrivateData(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestWithoutARepository(unittest.TestCase):
+    """The tests run where git is pointed at no repository, as in Workroom's sandbox (a copy with no .git and GIT_DIR
+    naming a place that is not there): they make repositories of their own."""
+
+    def test_the_tests_run_with_git_dir_pointing_nowhere(self):
+        env = dict(os.environ, GIT_DIR="/nonexistent/workroom-no-git", GIT_WORK_TREE="/nonexistent")
+        r = subprocess.run(["python3", "-m", "unittest", "test_check_public_text.TestRules.test_clean_passes",
+                            "test_check_public_text.TestPrePushHook.test_clean_push_passes_and_runs_the_leak_gate"],
+                           cwd=pathlib.Path(__file__).parent, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
