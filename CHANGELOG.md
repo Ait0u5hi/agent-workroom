@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A board card's panel offers no plain Start for a new item on a workflow of your own: as on the item's page, it offers
+  "Run the agent here" (outside the workflow's steps) and says that a move to a step that starts its agent starts it.
 - A board card's side panel follows the item itself: its step and whether something runs come from the item's own
   view, read again on each of its events and every few seconds while something runs, so it no longer shows a step
   and "running" the workflow has moved the item on from when the board's read lags.

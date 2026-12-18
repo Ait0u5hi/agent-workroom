@@ -50,8 +50,13 @@ try {
   const head = await b.text(PANEL);
   ok(/Write the spring letter/.test(head) && /To do/.test(head) && new RegExp(`#${letter}`).test(head) && /Nothing yet: the item has not started/.test(head),
     "the panel shows the item's title, its step, its number and that nothing has been said yet", head.slice(0, 400));
-  ok(await b.evaluate(`document.querySelector('#cp-text').disabled`) && /Start the item first/.test(await b.text("#cp-message")),
-    "a message waits for the item to start, and the panel says so");
+  ok(await b.evaluate(`document.querySelector('#cp-text').disabled`) && /move it to a step that starts its agent first/.test(await b.text("#cp-message")),
+    "a message waits for the item to start, and the panel says a move starts it", await b.text("#cp-message"));
+  // On a workflow of the person's own a plain start runs the agent outside the workflow's steps: it is offered as that,
+  // as the item's page offers it, and not as the way to start.
+  ok(!(await b.evaluate("!!document.querySelector('#cp-start')")) && /Run the agent here/.test(await b.text("#cp-here"))
+    && /outside|not given/.test(await b.evaluate("document.querySelector('#cp-here').title")),
+    "the panel offers no plain Start on the person's own workflow, only Run the agent here with what it does", await b.text(`${PANEL} header`));
   await b.reload();
   await b.wait(`${PANEL}[data-card-panel="${letter}"]`, 15000);
   ok(true, "a reload opens the same card again");

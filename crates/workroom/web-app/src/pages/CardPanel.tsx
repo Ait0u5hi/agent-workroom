@@ -164,11 +164,20 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
                 <Button id="cp-open" variant="outline" className="wb-press h-9 rounded-full" onClick={() => { onClose(); go(`task-${card.id}`); }}>
                   <ExternalLink />Open the item
                 </Button>
-                {v?.task?.state === "new" && !card.status.held && (
+                {/* On a workflow of the person's own, an item starts by a move to a step that starts its agent (Move it,
+                    below); a plain start runs the agent on its text outside the workflow's steps, so it is offered as
+                    that, as the item's page offers it. */}
+                {v?.task?.state === "new" && !card.status.held && (builtin ? (
                   <Button id="cp-start" className="wb-press wb-glow h-9 rounded-full" onClick={() => void act(() => api("POST", `/api/tasks/${card.id}/start`), "Started.")}>
                     <Play />Start
                   </Button>
-                )}
+                ) : (
+                  <Button id="cp-here" variant="outline" className="wb-press h-9 rounded-full"
+                    title="Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent."
+                    onClick={() => void act(() => api("POST", `/api/tasks/${card.id}/start`), "The agent is starting in its sandbox, outside the workflow's steps.")}>
+                    <Play />Run the agent here
+                  </Button>
+                ))}
               </div>
             </header>
             {q.isError ? (
@@ -230,7 +239,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
       </Section>
 
       <Section id="cp-message" title={`Message ${who}`}
-        hint={fresh ? "Start the item first: its agent has not begun." : running ? "It waits for the turn that is running and goes when it ends, unless you send it now." : ended ? "A message opens the item again." : "It goes to the agent now."}>
+        hint={fresh ? (builtin ? "Start the item first: its agent has not begun." : "Its agent has not begun: move it to a step that starts its agent first (Move it, below).") : running ? "It waits for the turn that is running and goes when it ends, unless you send it now." : ended ? "A message opens the item again." : "It goes to the agent now."}>
         <Textarea id="cp-text" aria-label={`Message ${who}`} placeholder={running ? "Message the running agent…" : `Message ${who}…`} value={text} disabled={fresh}
           onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }}
           className="min-h-20 rounded-xl" />
