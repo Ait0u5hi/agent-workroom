@@ -730,6 +730,9 @@ try {
   fs.writeFileSync(`${writing}/chapter1.md`, "It begins.\n"); fs.writeFileSync(`${writing}/.env`, "KEY=1\n");
   await b.evaluate("location.hash = 'overview'"); await b.click("#project-new");
   await b.wait("#project-dialog:not([hidden]) #project-picker [data-role=look]", 5000);
+  // Opening the dialog scans where it looked last; Scan is off until that scan ends, and its answer draws the Look in
+  // box again. A person waits for it before typing another folder, and so does this.
+  await b.until("!!document.querySelector('#project-picker [data-role=scan]:not([disabled])')", "the dialog's first scan to end", 15000);
   await b.evaluate(`(() => { const i = document.querySelector('#project-picker [data-role=look]'); i.value = ${JSON.stringify(base)}; document.querySelector('#project-picker [data-role=scan]').click(); })()`);
   await b.until(`/in ${base.replace(/\//g, "\\/")},/.test(document.querySelector('#project-picker .ap-status').textContent)`, "the scan of the test folder", 15000);
   const found = await b.text("#project-picker-found");
