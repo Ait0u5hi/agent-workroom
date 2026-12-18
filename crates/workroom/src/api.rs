@@ -429,8 +429,8 @@ fn respond_json(stream: &mut TcpStream, status: u16, body: &Value) {
 }
 
 /// Is this request addressed to this machine's own loopback name, at this port?
-fn addressed_here(req: &Request, port: u16) -> bool {
-    let host = req.headers.get("host").map(String::as_str).unwrap_or("");
+fn addressed_here(headers: &HashMap<String, String>, port: u16) -> bool {
+    let host = headers.get("host").map(String::as_str).unwrap_or("");
     [format!("127.0.0.1:{port}"), format!("localhost:{port}")]
         .iter()
         .any(|n| n == host)
@@ -438,7 +438,7 @@ fn addressed_here(req: &Request, port: u16) -> bool {
 
 /// Did a proxy pass this request on? A proxy on this machine may run as this user, and it must not lend its
 /// connection to whoever it serves.
-fn forwarded(req: &Request) -> bool {
+fn forwarded(headers: &HashMap<String, String>) -> bool {
     [
         "forwarded",
         "x-forwarded-for",
@@ -446,7 +446,7 @@ fn forwarded(req: &Request) -> bool {
         "x-real-ip",
     ]
     .iter()
-    .any(|h| req.headers.contains_key(*h))
+    .any(|h| headers.contains_key(*h))
 }
 
 /// Who is at the other end of a connection, as far as the kernel says.
@@ -464,13 +464,18 @@ enum Peer {
 /// Is this request straight from this user's own browser on this machine? Then it needs no sign-in, as before there
 /// was a password. A request through a proxy or addressed to another name is not, even from this user.
 fn own(peer: Peer, req: &Request, port: u16) -> bool {
-    peer == Peer::Me && addressed_here(req, port) && !forwarded(req)
+    own_head(peer, &req.headers, port)
+}
+
+/// [`own`], from a request's head alone.
+fn own_head(peer: Peer, headers: &HashMap<String, String>, port: u16) -> bool {
+    peer == Peer::Me && addressed_here(headers, port) && !forwarded(headers)
 }
 
 /// Why a request that is not this user's own is refused when there is no page password.
 fn without_password(peer: Peer, req: &Request, port: u16) -> &'static str {
     match peer {
-        Peer::Me if !addressed_here(req, port) => {
+        Peer::Me if !addressed_here(&req.headers, port) => {
             "Workroom answers only requests addressed to 127.0.0.1"
         }
         Peer::Me => {
@@ -1143,6 +1148,27 @@ fn peer_of(stream: &TcpStream) -> Peer {
     }
 }
 
+/// The longest body a request may send, from its head. A body is read before anything is answered: only this user's
+/// own request (by the rule that lets it in without a password, [`own`]), or a browser signed in now, may send a
+/// large one. A proxy of this user's, or a name that was made to point at 127.0.0.1, is neither.
+fn body_limit(
+    gate: &Gate,
+    peer: Peer,
+    headers: &HashMap<String, String>,
+    port: u16,
+    at: i64,
+) -> usize {
+    let trusted = own_head(peer, headers, port)
+        || gate
+            .password()
+            .is_some_and(|hash| gate.signed_in_with(headers, &hash, at));
+    if trusted {
+        MAX_BODY
+    } else {
+        MAX_BODY_SIGNED_OUT
+    }
+}
+
 fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16) {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let peer = peer_of(&stream);
@@ -1157,18 +1183,7 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
         );
     }
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    // A body is read before anything is answered: only this user, or a browser signed in now, may send a large one.
-    let most = |headers: &HashMap<String, String>| {
-        let trusted = peer == Peer::Me
-            || gate
-                .password()
-                .is_some_and(|hash| gate.signed_in_with(headers, &hash, now()));
-        if trusted {
-            MAX_BODY
-        } else {
-            MAX_BODY_SIGNED_OUT
-        }
-    };
+    let most = |headers: &HashMap<String, String>| body_limit(&gate, peer, headers, port, now());
     let req = match read_request(&mut stream, &most) {
         Ok(req) => req,
         Err((status, why, hook)) => {
@@ -2034,6 +2049,36 @@ mod tests {
             Some(413),
             "a signed-in browser may send more"
         );
+    }
+
+    /// The large body is this user's own request's alone, by the same rule that lets it in without a password
+    /// ([`own`]): not this user's program passing on another's (a proxy), nor one addressed to another name.
+    #[test]
+    fn only_a_request_that_is_this_users_own_may_send_a_large_body() {
+        let gate = Gate::new(None);
+        let headers = |h: &[(&str, &str)]| req("POST", h).headers;
+        let here = ("host", "127.0.0.1:7480");
+        assert_eq!(
+            body_limit(&gate, Peer::Me, &headers(&[here]), 7480, 0),
+            MAX_BODY
+        );
+        for (peer, h) in [
+            (
+                Peer::Me,
+                headers(&[here, ("x-forwarded-for", "203.0.113.9")]),
+            ),
+            (Peer::Me, headers(&[here, ("forwarded", "for=203.0.113.9")])),
+            (Peer::Me, headers(&[("host", "rebound.example:7480")])),
+            (Peer::Me, headers(&[])),
+            (Peer::Here, headers(&[here])),
+            (Peer::Away, headers(&[here])),
+        ] {
+            assert_eq!(
+                body_limit(&gate, peer, &h, 7480, 0),
+                MAX_BODY_SIGNED_OUT,
+                "{peer:?} {h:?}"
+            );
+        }
     }
 
     #[test]

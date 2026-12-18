@@ -103,6 +103,16 @@ a program, and its status says what was wrong (`engine::not_found`, `bad_input`,
 Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so
 a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
 
+Who the page answers without its password (`api.rs`, `own`): a program of the user who started Workroom, by the
+kernel's table of sockets, whose request is addressed to `127.0.0.1` or `localhost` at the page's port and carries
+no header a proxy adds (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`). Every other request signs
+in with the page password, or is refused when there is none. What holds the door before a request is let in:
+
+- **A large body is for a request let in alone.** A request's body is read before it is answered, so one that is
+  not this user's own by that same rule, and comes from no browser signed in now, may send at most 16 KB (a
+  password or a setup code). A proxy of this user's, or a name made to point at 127.0.0.1, gets no more. A test in
+  `api.rs` holds it on the function `handle` uses.
+
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied
 to the anchor table, which ends the intent. `workroom record verify` names every line that does not fit its hash, the
