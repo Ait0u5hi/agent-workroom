@@ -153,11 +153,25 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
   );
 }
 
-/** Whether a new task can choose it: a switch that puts it in agent.kinds or takes it out. The agent every project runs is
- *  offered always. A task already made keeps its account either way. */
+/** Whether a new task can choose it: a switch that puts it in agent.kinds or takes it out. The default login (the login of
+ *  the default login's program, agent.kind) is offered always; new work runs as it only when agent.default names no
+ *  other account, else only a task or a project that chooses it does. An offered account that cannot run a turn yet
+ *  says why beside "Offered", so offering is never read as ready. A task already made keeps its account either way. */
 function Offered({ a }: { a: Account }) {
   const [busy, setBusy] = useState(false);
-  if (a.always_offered) return <div className="grid gap-1"><span className="text-xs text-muted-foreground" data-offered="always">Every project runs it</span><NewWork a={a} /></div>;
+  const r = readiness(a);
+  const notReady = r.tone !== "green" ? <span data-offered-note>{`, though ${r.words.toLowerCase()}`}</span> : null;
+  if (a.always_offered) {
+    return (
+      <div className="grid gap-1">
+        <span className="text-xs text-muted-foreground" data-offered="always"
+          title="The login of the default login's program (Settings: Default login's program). A task can always choose it.">
+          {a.new_work_default ? "Default login, offered always" : "Default login: runs only where a task or project chooses it"}
+        </span>
+        <NewWork a={a} />
+      </div>
+    );
+  }
   const id = `account-offer-${a.id}`;
   const flip = async (on: boolean) => {
     setBusy(true);
@@ -169,7 +183,7 @@ function Offered({ a }: { a: Account }) {
     <label htmlFor={id} className="flex items-center gap-2 text-xs text-muted-foreground" data-offered={a.offered ? "yes" : "no"}
       title="Whether New task offers it. Offering one asks you again in “Before you start” before an agent starts.">
       <Switch id={id} checked={a.offered} disabled={busy} onCheckedChange={(v: boolean) => void flip(v)} />
-      Offered for new tasks
+      <span>Offered for new tasks{a.offered ? notReady : null}</span>
     </label>
     <NewWork a={a} />
     </div>
@@ -177,7 +191,7 @@ function Offered({ a }: { a: Account }) {
 }
 
 /** What new work runs as when nobody chooses: a task, a quick chat, a webhook's or a schedule's item, a new agent.
- *  One account is it; an offered one can be made it. The agent every project runs is it when no other is chosen. */
+ *  One account is it; an offered one can be made it. The default login is it when agent.default names no other. */
 function NewWork({ a }: { a: Account }) {
   const [busy, setBusy] = useState(false);
   if (a.new_work_default) return <span className="text-xs font-medium text-primary" data-new-work="yes" title="A task, quick chat or item that names no agent runs as it">New work runs as it</span>;

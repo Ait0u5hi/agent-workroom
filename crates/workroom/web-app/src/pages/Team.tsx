@@ -249,7 +249,7 @@ function RoomAsks({ agents, phone }: { agents: Member[]; phone: boolean }) {
                 <LoadingRows rows={1} label={`Reading what ${a.name} asks`} />
               ) : (
                 <div className="legacy [&_.ask-card]:mt-0">
-                  {perms.map((p) => <AskCard key={p.id} p={p} projectName={t.chat ? CHAT_WORDS : t.project?.name ?? ""} speaker={t.speaker} />)}
+                  {perms.map((p) => <AskCard key={p.id} p={p} v={t} projectName={t.chat ? CHAT_WORDS : t.project?.name ?? ""} speaker={t.task?.speaker} />)}
                 </div>
               )}
             </div>

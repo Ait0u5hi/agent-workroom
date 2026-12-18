@@ -10,6 +10,17 @@ import type { Accounts, KindFacts } from "./accounts";
 type Eager = { enabled?: boolean; refetchOnMount?: boolean | "always"; staleTime?: number };
 const enc = encodeURIComponent;
 
+// ------------------------------------------------------------------ a task
+
+/** Something happened to task `id` (a live event of it), or, with no id, maybe to any task (the connection dropped):
+ *  what the page keeps of it is marked out of date. Only the view that shows a task follows its events, so a task
+ *  read earlier and not shown now would otherwise come back as it was when it was left (its agent still working, after
+ *  its workflow stopped for the person). Nothing is read here: a view of it reads it again when it opens, and the view
+ *  that is open reads it again itself. */
+export function taskChanged(id?: number) {
+  void queryClient.invalidateQueries({ queryKey: id ? ["task", id] : ["task"], refetchType: "none" });
+}
+
 // ------------------------------------------------------------------ checks
 
 /** One check, as every list of checks gives it: the machine's (/api/doctor), a folder's before it is a project, the

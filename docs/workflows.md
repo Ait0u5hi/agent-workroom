@@ -351,7 +351,8 @@ starts while the item is in the step gets the item's work to read and nothing to
   is brought back.
 - A request to change a file is refused, and so is a command that does more than read (listing, reading,
   searching); a command that only reads, and every other tool, is decided by your rules as in any turn. A named
-  agent whose mode accepts edits accepts none here.
+  agent whose mode accepts edits accepts none here, and one that plans first does not plan here: with nothing it
+  could change, there is no plan to approve, so it reads and reports ([agents.md](agents.md)).
 - It holds for every turn that starts in the step: the one `start_agent` begins, and one your message begins.
 - The project's own instructions (its `CLAUDE.md`) are given to it as they were before the item's changes, so the
   agent that changed the work has not written them. An agent program that reads instruction files from its

@@ -75,6 +75,39 @@ try {
   ok(/Two/.test(second.input?.plan ?? ""), "the second plan is asked about again", JSON.stringify(second));
   await post(`/api/permissions/${second.id}/answer`, { decision: "deny" });
   await sleep(300);
+
+  // A step that only reads (`access: read`): an item in plan mode does not plan first there, as there is nothing it
+  // could carry out. A plan request its agent sends anyway says the agent can only read here, and letting it go on
+  // switches nothing: the change it then tries is refused by the step, and the task keeps plan mode for later.
+  await post("/api/orgs/default/workflows", { text: [
+    "schema: 1", "id: reads", "name: Reads", "start: todo", "", "steps:",
+    "  - id: todo", "    name: To do", "    category: backlog",
+    "  - id: look", "    name: Looking", "    category: active", "    access: read", "    on:", "      enter: [start_agent]", "      turn_end: [use_outcome]", "    outcomes:", "      done: done",
+    "  - id: done", "    name: Done", "    category: done", "",
+  ].join("\n") });
+  const look = (await post("/api/tasks", { project_id: pid, title: "Review the parser", mode: "plan", workflow: "reads",
+    prompt: "blocks\nplan # Review the parser\\n\\n1. Read parser.rs\nwrite parser.rs fixed" })).id;
+  await post(`/api/tasks/${look}/move`, { step: "look" });
+  const lp = await waitFor(() => asked(look), "the plan request in the step that only reads");
+  const early = ((await view(look)).events ?? []).filter((e) => e.kind === "say").map((e) => e.data?.text).join("\n");
+  ok(/mode default/.test(early) && !/mode plan/.test(early), "a turn that only reads does not start the agent in plan mode", early);
+  await b.evaluate(`location.hash = "task-${look}"`);
+  await b.wait("#asks .plan .plan-reads", 15000);
+  const reading = await b.text("#asks .plan");
+  ok(/only reads the work/.test(reading) && /change no file/.test(reading) && !/Each change it makes then follows your rules for edits/.test(reading) && !/Start work/.test(reading),
+    "in a step that only reads, the plan card says the agent can only read and report, and promises no edits", reading);
+  ok(/Go on, reading only/.test(await b.text("#asks .plan .plan-start")), "its button says the agent goes on reading only", await b.text("#asks .plan .plan-start"));
+  await w.shot?.("plan-card-reads.png");
+  await b.click("#asks .plan-start");
+  await waitFor(async () => { const v = await view(look); return v.task.state !== "working" && !v.permissions?.length ? v : null; }, "the reading turn to end");
+  const lv = await view(look);
+  const lsaid = (lv.events ?? []).filter((e) => e.kind === "say").map((e) => e.data?.text).join("\n");
+  ok(lv.task.mode === "plan", "letting it go on leaves the task in plan mode, for the next step that writes", lv.task.mode);
+  ok(/not allowed to write parser.rs: This step only reads the work/.test(lsaid) && lv.events.some((e) => e.kind === "answer" && e.data?.tool === "Write" && e.data?.decision === "deny" && e.data?.by !== "person"),
+    "the change it tries after is refused by the step, with no question to the person", lsaid);
+  ok(lv.events.some((e) => e.kind === "note" && /This step only reads the work, so it changes no file here/.test(e.data?.text ?? ""))
+    && !lv.events.some((e) => e.kind === "note" && /left plan mode/.test(e.data?.text ?? "")),
+    "the conversation says the agent goes on reading, not that the task left plan mode", JSON.stringify(lv.events.filter((e) => e.kind === "note").map((e) => e.data?.text)));
 } catch (e) {
   ok(false, "the walk ended early", e.stack);
 } finally {

@@ -213,6 +213,15 @@ ul.plain { margin:4px 0; padding-left:18px; }
 @keyframes toast-in { from { opacity:0; transform:translateY(8px); } }
 /* Dialogs and setup fill the frame's part of the window and end where the toast begins. */
 .overlay, .setup-screen { top:var(--vvt, 0px) !important; bottom:auto !important; height:calc(var(--vvh, 100dvh) - var(--toast-room, 0px)); }
+/* So do the kit's sheets and dialogs, drawn at the end of the page and so over the whole frame, toast included: a sheet
+   ends where the toast begins, a dialog centres in what is left, and the strip is cut out of the blurred backdrop and of
+   the clear layer under it that takes a press outside (--toast-hole, shell/viewport.ts). What the program answers to
+   something done in one of them (a refused Finish in a board card's panel) is read, and closed, with it open. */
+[data-slot=sheet-content]:not([data-side=top]) { bottom:var(--toast-room, 0px) !important; }
+[data-slot=sheet-content][data-side=left], [data-slot=sheet-content][data-side=right] { height:auto !important; }
+[data-slot=dialog-content], [data-slot=alert-dialog-content] { top:calc(50% - var(--toast-room, 0px) / 2) !important; }
+[data-slot=sheet-overlay], [data-slot=dialog-overlay], [data-slot=alert-dialog-overlay],
+:is([data-slot=sheet-portal], [data-slot=dialog-portal], [data-slot=alert-dialog-portal]) > [data-base-ui-inert] { clip-path:var(--toast-hole, none) !important; }
 .overlay { position:fixed; inset:0; background:var(--scrim); display:flex; align-items:flex-start; justify-content:center; overflow-y:auto; padding:40px 16px; z-index:8; }
 .overlay .panel { width:100%; }
 .panel.narrow { max-width:640px; }
@@ -236,6 +245,10 @@ ul.plain { margin:4px 0; padding-left:18px; }
 .cs-door.shut .cs-arrow { background:repeating-linear-gradient(90deg, var(--bad) 0 6px, transparent 6px 10px); } .cs-door.shut .cs-arrow::after { display:none; }
 .cs-out { border:1px solid var(--wb-hairline); border-radius:12px; padding:12px 14px; }
 .cs-out .cs-list + .cs-list { margin-top:6px; }
+.cs-who { font-size:12.5px; color:var(--wb-muted); margin-bottom:4px; }
+.cs-none { font-size:13px; }
+.cs-others { margin-top:10px; padding-top:8px; border-top:1px solid var(--wb-hairline); font-size:12.5px; }
+.cs-others ul { list-style:none; margin:0 0 6px; padding:0; display:flex; flex-direction:column; gap:2px; } .cs-others li { overflow-wrap:anywhere; }
 @media (max-width: 640px) {
   .cs-picture { grid-template-columns:minmax(0, 1fr); }
   .cs-door { flex-direction:row; padding:8px 0 8px 20px; } .cs-arrow { width:2px; height:22px; } .cs-arrow::after { right:-4px; top:auto; bottom:-1px; border:5px solid transparent; border-top-color:var(--ok); border-bottom:0; }
@@ -540,6 +553,8 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .wall { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
 .wall .cell { border:1px solid var(--wb-hairline); background:var(--wb-panel); border-radius:8px; padding:8px 10px; font-size:12px; min-width:0; }
 .wall .cell .l { color:var(--wb-muted); font-size:11.5px; margin-bottom:2px; } .wall .cell .v { font-family:var(--mono); overflow-wrap:anywhere; }
+/* What it sees and the places it reaches take the whole row: a host and its port are read on one line. */
+.wall .cell.wide { grid-column:1 / -1; }
 .wall .cell .v.ok { color:var(--ok); } .wall .cell .v.bad { color:var(--bad); }
 .details-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
 .details-actions button { flex:1 1 auto; }
