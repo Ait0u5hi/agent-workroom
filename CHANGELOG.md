@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Saying no to an ACP agent (Antigravity CLI, Copilot CLI) with words: the protocol carries only the no, so the agent
+  never heard them. The words now go to it as your next message, naming the request ("Say no, and why" says so). An
+  agent that stops on the no without a reply, as Antigravity CLI does, no longer shows as a failed turn, and the calls
+  it dropped read "not run" instead of "failed".
 - README: a project's packages may come from a package cache shown read-only, and files a build makes that the project
   commits are built by the agent in its sandbox, with the build's tools shown there (#239).
 - A project's check can run only when you ask (Run the check on a task) instead of after each turn that commits:

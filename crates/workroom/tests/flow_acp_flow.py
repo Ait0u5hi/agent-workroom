@@ -134,6 +134,35 @@ def acp_flow(base, others):
               "an ACP agent at a step with access: read cannot change the work either: the sandbox refuses its write, its requests are refused unasked, and the branch stays where it was",
               f"{said} {refused}")
 
+    def no_with_words():
+        """a no with words, to an agent that stops there as Antigravity CLI does"""
+        t = h.new_task(project["id"], "stoponno\nbash echo first\nread a.txt\nread b.txt", title="Stop on no", start=True)
+        v = h.wait(t, lambda v: v["permissions"])
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny", "message": "hold on, I am updating the project"})
+        prompts = lambda v: [e["data"] for e in v["events"] if e["kind"] == "prompt"]
+        v = h.wait(t, lambda v: idle(v) and len(prompts(v)) >= 2, secs=60)
+        ends = record_of(h, t, "turn.end")
+        check(ends and ends[0]["state"] == "done" and [r.get("after_no") for r in record_of(h, t, "agent.no_reply")] == [True],
+              "an agent that stops without a word after the person's no ends its turn on that answer, not as a failed turn", str(ends)[:500])
+        dropped = [e["data"] for e in v["events"] if e["kind"] == "tool_result" and e["data"].get("is_error") and not e["data"].get("text")]
+        check(len(dropped) == 2, "the calls it dropped after the no come as failed with nothing in them (the page shows them as not run)", str(dropped))
+        after = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note" and e["data"].get("after_no")]
+        check(after and "stopped after you said no" in after[0] and "Your message goes to it now" in after[0], "the conversation says it stopped on the no", str(after))
+        answered = [e["data"] for e in v["events"] if e["kind"] == "answer" and e["data"].get("decision") == "deny"]
+        check(answered and answered[0].get("goes_next") is True, "the answer says its words go as the next message", str(answered))
+        second = prompts(v)[1]
+        check(second.get("by") == "person" and second.get("text") == "About the request I said no to (echo first): hold on, I am updating the project"
+              and record_of(h, t, "prompt.queue"),
+              "the words given with the no, which ACP cannot carry, go to the agent as the person's next message, naming the request", str(second)[:400])
+        check(any("turn 2 of this conversation" in x for x in says(v)), "and the agent reads them in its next turn", str(says(v))[-400:])
+        t2 = h.new_task(project["id"], "stoponno\nbash echo first\nread a.txt", title="Plain no", start=True)
+        v = h.wait(t2, lambda v: v["permissions"])
+        h.ok("POST", f"/api/permissions/{v['permissions'][0]['id']}/answer", {"decision": "deny"})
+        v = h.wait(t2, idle)
+        after = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note" and e["data"].get("after_no")]
+        check(record_of(h, t2, "turn.end")[-1]["state"] == "done" and len(prompts(v)) == 1 and after and "Send a follow-up" in after[0],
+              "a plain no ends the turn quietly too, and nothing is sent after it", str(after))
+
     def two():
         """an agent that is not signed in"""
         home2, repo2 = base / "h-acp2", new_repo(base / "repo-acp2")
@@ -524,6 +553,6 @@ def acp_flow(base, others):
               "the person's starts and dismissals are in the record", str(acc)[:300] + str(dis)[:300])
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, four, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions):
+    for fn in (probed, one, no_with_words, four, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions):
         part(fn)
     h.kill(signal.SIGTERM)

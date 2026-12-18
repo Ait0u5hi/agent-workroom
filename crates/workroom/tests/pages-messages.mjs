@@ -3,7 +3,8 @@
 // conversation shows that turn as started by the message, with a link back; a chain of agents answering each other is
 // held, shows in the item's head, the side column and Needs you, opens its item on Messages from there (and only that
 // item), and is released from the item's tab and dropped from Needs you (after a Keep it), each checked in the API;
-// an ACP agent's question asked with Workroom's ask_user, answered on the question card with one tap; a task an
+// an ACP agent's question asked with Workroom's ask_user, answered on the question card with one tap; a no with words to an
+// ACP agent that stops on it, its words sent next and its dropped calls shown as not run; a task an
 // agent proposed, dismissed and started from Needs you; the setting's words in Settings; the agent's messages choice where the API has it; and a phone's width with nothing
 // pushed out sideways.
 //   node pages-messages.mjs WORKROOM [PICTURE-FOLDER]
@@ -165,6 +166,30 @@ try {
   ok(/ask_user said: The person answered: next/.test(said), "one tap on an option answers the ACP agent, in the same turn", said);
   await b.until("!document.querySelector('.question')", "the card to go once answered", 10000);
   ok(true, "the question card goes once it is answered");
+
+  // ---------------------------------------------------------------------------------------------- a no with words
+  // ACP carries no words with a refusal. "Say no, and why" says so on the card; the words go as the person's next
+  // message, and an agent that stops on the no (as Antigravity CLI does, dropping the calls it had lined up) is not
+  // shown as a failed turn: the dropped calls read "not run", not "failed".
+  const stopper = (await post("/api/tasks", { project_id: pid, title: "Stop on no", kind: "asker", prompt: "stoponno\nbash echo first\nread a.txt\nread b.txt" })).id;
+  await post(`/api/tasks/${stopper}/start`);
+  await b.goto(`${w.url}#task-${stopper}`);
+  await b.click(".ask-card.perm .perm-deny-note", 30000);
+  await b.wait(".ask-card.perm .perm-why-later", 5000);
+  ok(/Your words go to it as your next message/.test(await b.text(".ask-card.perm .perm-why-later")),
+    "Say no, and why tells the person that this agent hears only the no now, and their words next", await b.text(".ask-card.perm"));
+  await b.type(".ask-card.perm .perm-why", "hold on, I am updating the project");
+  await b.click(".ask-card.perm .perm-deny-send");
+  await waitFor(async () => { const v = await get(`/api/tasks/${stopper}`); return v.task.state === "idle" && v.events.filter((e) => e.kind === "prompt").length >= 2 && v.turns.every((t) => t.state !== "running"); },
+    "the words to go to the agent as the next message, and its turn to end", 60000);
+  const sent = (await get(`/api/tasks/${stopper}`)).events.filter((e) => e.kind === "prompt").map((e) => e.data);
+  ok(sent[1]?.by === "person" && sent[1]?.text === "About the request I said no to (echo first): hold on, I am updating the project",
+    "the words with the no went to the agent as the person's next message, naming the request", JSON.stringify(sent[1]));
+  await b.until("[...document.querySelectorAll('.event')].some((e) => /stopped after you said no/.test(e.textContent))", "the line that says the agent stopped on the no", 10000);
+  const conv = await b.evaluate("document.querySelector('#pane-conversation, .conversation, main')?.textContent ?? document.body.textContent");
+  ok(!/The turn failed/.test(conv) && (await b.evaluate("document.querySelectorAll('.step[data-state=stopped]').length")) === 2
+    && (await b.evaluate("document.querySelectorAll('.step[data-state=failed]').length")) === 0,
+    "the turn that stopped on the no is not shown as failed, and the two calls it dropped read not run", conv.slice(0, 800));
 
   // ---------------------------------------------------------------------------------------------- a proposed task
   // An agent proposes follow-up tasks; they wait in Needs you, and nothing is made until the person presses Start (#256).
