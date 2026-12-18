@@ -987,17 +987,21 @@ pub fn main(args: &[String]) -> std::process::ExitCode {
     let usage_line =
         "usage: workroom usage [--by account|org|item|model|day] [--since DAY] [--json] [--home DIR]";
     let (mut by, mut since, mut json_out, mut home) = ("account".to_string(), None, false, None);
-    let mut words = args.iter();
+    let mut words = crate::cmdline::Words::new(args);
     while let Some(word) = words.next() {
-        match (word.as_str(), words.clone().next()) {
-            ("--json", _) => json_out = true,
-            ("--by", Some(v)) => by = words.next().map_or(String::new(), |_| v.clone()),
-            ("--since", Some(v)) => since = words.next().map(|_| v.clone()),
-            ("--home", Some(v)) => home = words.next().map(|_| v.clone()),
-            _ => {
-                eprintln!("{usage_line}");
-                return ExitCode::from(2);
+        match word {
+            "--json" => json_out = true,
+            "--by" | "--since" | "--home" => {
+                let Ok(v) = words.value(word) else {
+                    return crate::cmdline::usage(usage_line);
+                };
+                match word {
+                    "--by" => by = v,
+                    "--since" => since = Some(v),
+                    _ => home = Some(v),
+                }
             }
+            _ => return crate::cmdline::usage(usage_line),
         }
     }
     let run = || -> Result<String, String> {

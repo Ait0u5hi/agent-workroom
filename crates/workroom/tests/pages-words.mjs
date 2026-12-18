@@ -45,7 +45,7 @@ try {
   await until("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].some((e) => /Llama here/.test(e.innerText))", "the agent menu");
   const llamaItem = await b.evaluate("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].find((e) => /Llama here/.test(e.innerText)).innerText");
   ok(/on your model server, with no sign-in/.test(llamaItem) && !/sign-in and network list/.test(llamaItem), "a model server offered for one task is said to have no sign-in", llamaItem);
-  await b.key("Escape"); await sleep(300); await b.click("#task-cancel");
+  await b.key("Escape"); await b.click("#task-cancel");
 
   // ---------------------------------------------------------------------------------------------- a turn on it
   // The turn sleeps after its program started: meanwhile it is said to wait for its model server. Then it asks to
@@ -60,7 +60,7 @@ try {
   ok((await b.text(".ask-card.perm h4")) === "Qwen 4 on this machine wants to change a file", "the request names the account, not Claude", await b.text(".ask-card.perm h4"));
   const asked = await b.text(".ask-card.perm pre");
   ok(asked.endsWith("- first\n- second\n+ one\n+ two"), "every line of the old and the new text is marked", asked);
-  await sleep(3500);
+  await until("/waiting [3-9]s/.test(document.querySelector('.ask-card.perm .wait')?.innerText ?? '')", "the wait to count 3 s", 10000).catch(() => {});
   ok(/waiting [3-9]s/.test(await b.text(".ask-card.perm .wait")), "how long it has waited counts on while the card is up", await b.text(".ask-card.perm .wait"));
   await b.click(".ask-card.perm .perm-more");
   ok(/^Let Qwen 4 on this machine change files without asking/.test(await b.text(".ask-card.perm .always-row")), "always allow names the account", await b.text(".ask-card.perm .always-row"));
@@ -123,6 +123,7 @@ try {
   ok(fs.existsSync(`${w.base}/settings.toml`) && (await get("/api/orgs/default/agents")).agents.some((a) => a.id === "text-writer-v2"), "the agent is made in the file the form named");
   // Held by the pointer, then the person goes to another page: the note stays behind.
   await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointerenter'))");
+  // A pointer that rests on the note a while: the time is the point.
   await sleep(2000);
   await b.evaluate("location.hash = 'workflows'"); await b.wait("#view-workflows:not([hidden])", 10000);
   await until("document.querySelector('#toast').hidden", "the note to stay behind", 3000);
@@ -131,6 +132,7 @@ try {
   await b.click("#task-new"); await b.wait("#task-dialog:not([hidden])", 5000);
   await b.click("#task-create");
   await until("!document.querySelector('#toast').hidden && document.querySelector('#toast').classList.contains('bad')", "the refusal");
+  // About time itself: past a note's time, the refusal is still there.
   await sleep(6000);
   const stays = !(await b.evaluate("document.querySelector('#toast').hidden"));
   await until("document.querySelector('#toast').hidden", "the refusal to go", 12000);
@@ -146,7 +148,7 @@ try {
   const name = await b.evaluate("document.querySelector('#su-file-name').innerHTML");
   ok(/\/<wbr>/.test(name) && (await b.evaluate("getComputedStyle(document.querySelector('#su-file-name')).overflowWrap")) === "break-word",
     "the settings file's path wraps after its slashes, not inside a folder's name", name);
-  for (let i = 0; i < 8 && !(await b.evaluate("!!document.querySelector('#su-picker [data-pick=clone]')")); i++) { await b.click("#su-next"); await sleep(1500); }
+  for (let i = 0; i < 8 && !(await b.evaluate("!!document.querySelector('#su-picker [data-pick=clone]')")); i++) { await b.click("#su-next"); await b.settle(5000); }
   await b.wait("#su-picker [data-role=look]", 10000);
   await b.type("#su-picker [data-role=look]", `${w.base}/finds`); await b.click("#su-picker [data-role=scan]");
   await b.wait("#su-picker-found .ap-item", 20000);
@@ -156,7 +158,7 @@ try {
   await b.click("#su-add");
   await b.wait("#su-added", 20000);
   ok(/^Added second-repo\./.test(await b.text("#su-added")), "right after Add project, it says the project was added", await b.text("#su-project"));
-  await b.click("#setup-skip"); await sleep(500);
+  await b.click("#setup-skip");
   await b.evaluate("document.querySelectorAll('[data-slot=dialog-content] button').forEach((e) => { if (/close/i.test(e.getAttribute('aria-label') ?? '')) e.click(); })");
 
   // ---------------------------------------------------------------------------------------------- organizations

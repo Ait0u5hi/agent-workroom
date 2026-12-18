@@ -30,7 +30,8 @@ try {
     const before = left(name);
     const run = spawnSync(process.execPath, ["--input-type=module", "-e",
       `const { bootWorkroom } = await import(${JSON.stringify(kit)}); await bootWorkroom(${JSON.stringify(name)});`, "kit", program], { encoding: "utf8", timeout: 60000 });
-    await new Promise((r) => setTimeout(r, 300));
+    // The stopped program ends a moment after the check does.
+    for (const end = Date.now() + 5000; running(secs) && Date.now() < end;) await new Promise((r) => setTimeout(r, 50));
     const after = left(name).filter((d) => !before.includes(d));
     ok(run.status !== 0 && after.length === 0 && running(secs) === "",
       `${what}: the check ends failed, with the program stopped and its folder removed`,

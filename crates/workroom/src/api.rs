@@ -138,6 +138,7 @@ fn read_request_for(
             return Err((408, "the request took too long to arrive"));
         }
         match stream.read(&mut buf) {
+            Err(e) if timed_out(&e) => return Err((408, "the request took too long to arrive")),
             Ok(0) | Err(_) => return Err((400, "the request ended early")),
             Ok(n) => data.extend_from_slice(&buf[..n]),
         }
@@ -194,6 +195,7 @@ fn read_request_for(
             return Err((408, "the request took too long to arrive"));
         }
         match stream.read(&mut buf) {
+            Err(e) if timed_out(&e) => return Err((408, "the request took too long to arrive")),
             Ok(0) | Err(_) => return Err((400, "the request body ended early")),
             Ok(n) => body.extend_from_slice(&buf[..n]),
         }
@@ -219,6 +221,14 @@ const HEAD_SECS: u64 = 10;
 const BODY_SECS: u64 = 10;
 
 /// Set the next read to wait no later than `secs` after `since`; false when that time has passed.
+/// A read that waited out the time `wait_at_most` left it: the request is late, not broken.
+fn timed_out(e: &std::io::Error) -> bool {
+    matches!(
+        e.kind(),
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+    )
+}
+
 fn wait_at_most(stream: &TcpStream, since: Instant, secs: u64) -> bool {
     let Some(left) = Duration::from_secs(secs).checked_sub(since.elapsed()) else {
         return false;
@@ -1476,15 +1486,15 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         host: None,
         port: None,
     };
-    let mut it = args.iter();
-    while let Some(word) = it.next() {
-        let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
-        match word.as_str() {
-            "--home" => out.home = Some(value("--home")?),
-            "--host" => out.host = Some(value("--host")?),
+    let mut words = crate::cmdline::Words::new(args);
+    while let Some(word) = words.next() {
+        match word {
+            "--home" => out.home = Some(words.value(word)?),
+            "--host" => out.host = Some(words.value(word)?),
             "--port" => {
                 out.port = Some(
-                    value("--port")?
+                    words
+                        .value(word)?
                         .parse()
                         .map_err(|_| "--port needs a number".to_string())?,
                 )
@@ -1805,16 +1815,32 @@ fn shown_at(host: IpAddr, port: u16) -> String {
 pub fn main(args: &[String]) -> ExitCode {
     match start(args) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(why) => {
-            eprintln!("workroom start: {why}");
-            ExitCode::from(1)
-        }
+        Err(why) => crate::cmdline::failed("start", why),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_reads_its_options_and_says_what_is_wrong_with_them() {
+        let read =
+            |words: &[&str]| parse_args(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        let a = read(&["--port", "0", "--home", "--host", "--host", "::1"]).unwrap();
+        assert_eq!(
+            (a.home.as_deref(), a.host.as_deref(), a.port),
+            (Some("--host"), Some("::1"), Some(0))
+        );
+        let why = |words: &[&str]| read(words).err().unwrap();
+        assert_eq!(why(&["--home"]), "--home needs a value");
+        assert_eq!(why(&["--port"]), "--port needs a value");
+        assert_eq!(why(&["--port", "x"]), "--port needs a number");
+        assert_eq!(
+            why(&["x"]),
+            "unknown word x; usage: workroom start [--home DIR] [--host ADDRESS] [--port N]"
+        );
+    }
 
     #[test]
     fn a_connection_is_owned_by_the_user_the_kernel_names_for_it() {
@@ -2338,6 +2364,23 @@ mod tests {
         let got = read_request(&mut stream, &|_, _| MAX_BODY);
         assert_eq!(got.err().map(|e| e.0), Some(408));
         assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 2));
+        drop(stream);
+        client.join().unwrap();
+    }
+
+    /// A connection that sends nothing is late too, not broken: its read waits out the time left and ends in 408.
+    #[test]
+    fn a_request_that_never_comes_is_late_not_broken() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = std::thread::spawn(move || {
+            let c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            std::thread::sleep(Duration::from_secs(HEAD_SECS + 3));
+            drop(c);
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        let got = read_request(&mut stream, &|_, _| MAX_BODY);
+        assert_eq!(got.err().map(|e| e.0), Some(408));
         drop(stream);
         client.join().unwrap();
     }

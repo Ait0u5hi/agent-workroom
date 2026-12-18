@@ -9,6 +9,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Adding a project by its address, and the fetch of a base's remote branch, no longer wait for an SSH connection kept
   open for later (`ControlPersist`) once git has ended; asking a program on this machine (its version, whether it is
   signed in) likewise answers once the time is up even when it left something running on its output (#231).
+- The page checks wait for what they need (an element, a text, the page settled) instead of fixed sleeps, so they run
+  faster and fail less on a busy machine (#229).
 - New task takes attachments as the reply box does (Attach files, a paste, a drop), and they go with the task's
   prompt. A file that is neither text nor a picture (a PDF, a spreadsheet) is no longer refused: it is saved in the
   agent's work copy as `.workroom/attachments/NAME`, kept out of commits, and the message tells the agent its path.
