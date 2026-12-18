@@ -192,7 +192,9 @@ and spreads no work otherwise. A login folder is checked by its name and by wher
 outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder
 that holds or lies in a login folder is not added as a project or started with git, and an account written by hand
 into a project Workroom knows leaves the settings file unused. The same holds for every sign-in file: an account's,
-one set by hand (`agent.login_file`), and each kind's default one. Named agents (`agent_files.rs`) are Markdown files in
+one set by hand (`agent.login_file`), and each kind's default one. Found when Workroom starts (a project added
+before the rule), an account whose login folder is in a project is not used, and the settings say why: no task runs as
+it until its login is moved. Named agents (`agent_files.rs`) are Markdown files in
 the `agents/` folder of their organization; they choose among what the settings already allow and widen nothing. A task started
 as one keeps a copy of its instructions in its own row, so what its author agent is told cannot change under it; they
 are the person's words.

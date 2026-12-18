@@ -488,10 +488,9 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
         settings::accounts_of(settings, user_home.as_deref(), &data, &[]).unwrap_or_default();
     let kept = settings::kept_places(&accounts, &|name| settings.var(name));
     // New work runs as an account that needs no sign-in: a model server of the person's own, or an API key.
-    let no_sign_in_needed = settings
-        .agent_default()
-        .and_then(|w| accounts.iter().find(|a| a.id == w && a.server.is_some()))
-        .map(|a| a.id.clone());
+    let no_sign_in_needed = settings::Agents::of(settings, user_home.as_deref(), &data)
+        .ok()
+        .and_then(|agents| new_work_needs_no_sign_in(&agents, &settings.project_dirs()));
     match agent::entry::agent_from_lookup(
         user_home.as_deref(),
         &data,
@@ -853,6 +852,21 @@ pub fn main(args: &[String]) -> ExitCode {
     }
 }
 
+/// The account new work runs as when nobody chooses, where that needs no sign-in (a model server of the person's own,
+/// or an API key) wherever new work is made: with the settings of every project and with each project's own
+/// (`dirs`). None where any of them runs as a sign-in, or its default is not offered there now (its program is not
+/// found, or the project's own `agent.kinds` leaves it out): there a missing sign-in fails a turn.
+fn new_work_needs_no_sign_in(agents: &settings::Agents, dirs: &[String]) -> Option<String> {
+    let runs_as = |dir: &str| -> Option<String> {
+        let word = agents.default_for(dir).ok()?;
+        let agent = agents.of_kind(dir, &word)?;
+        agent.server.as_ref()?;
+        Some(agent.id.clone())
+    };
+    let id = runs_as("")?;
+    dirs.iter().all(|d| runs_as(d).is_some()).then_some(id)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -869,6 +883,32 @@ mod tests {
             !fix.contains("sudo -n"),
             "the program never runs sudo itself: {fix}"
         );
+    }
+
+    #[test]
+    fn no_sign_in_is_needed_only_where_all_new_work_runs_as_a_server_account() {
+        let dir = std::env::temp_dir().join(format!("workroom-doctor-new-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("config.toml");
+        let base = "[agent]\nprogram = \"/bin/sh\"\nlogin_file = \"none\"\nkinds = \"local\"\ndefault = \"local\"\n\n\
+                    [accounts.local]\nkind = \"claude\"\nbase_url = \"http://127.0.0.1:8010\"\nmodel = \"qwen\"\n";
+        let asked = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            let s = Settings::load_from(Some(file.clone())).unwrap();
+            let agents = settings::Agents::of(&s, None, &dir.join("data")).unwrap();
+            new_work_needs_no_sign_in(&agents, &s.project_dirs())
+        };
+        let everywhere = asked(base);
+        // A project that runs its own agent runs it with a sign-in, whatever agent.default says.
+        let one_project = asked(&format!(
+            "{base}\n[projects.\"/srv/x\"]\nagent.kind = \"claude\"\n"
+        ));
+        // A default that is not offered where new work runs is not what runs there.
+        let not_offered = asked(&base.replace("kinds = \"local\"\n", ""));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(everywhere.as_deref(), Some("local"));
+        assert_eq!(one_project, None);
+        assert_eq!(not_offered, None);
     }
 
     #[test]

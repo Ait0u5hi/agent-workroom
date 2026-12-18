@@ -49,7 +49,10 @@ only in the form; its models are in the task's reply box from its first turn.
 quick chat, an item a webhook, a schedule or another item makes, a chat carried into a task, a new named agent and the
 agents an example workflow adds. It is the word of the program `agent.kind` runs or one that `agent.kinds` offers;
 anything else is refused, as is taking that account out of the offer or removing it while it is the default. Empty, it
-is what each project runs. A person with a paid sign-in and a model server of their own picks here which one runs
+is what each project runs, and a project with an `agent.kind` of its own runs that whatever `agent.default` says: a
+project's own setting wins over the one of every project. Where the default is not offered when the work is made (its
+program is not found any more, or the project's own `agent.kinds` leaves it out), the work is refused and says why; it
+is not run as the project's own login instead. A person with a paid sign-in and a model server of their own picks here which one runs
 unless they choose, so a sign-in is never used for work nobody pointed at it. The New task form lists the default
 first; the Accounts page marks it ("New work runs as it"), makes another offered one it ("Use for new work"), and the
 Add dialog's "Use it for new work" does both in one write (`"default": true` with `"offer": true` on

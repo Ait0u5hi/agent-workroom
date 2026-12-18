@@ -514,6 +514,8 @@ impl Engine {
                                 me.set_task(ctx.task_id, TaskState::Idle, &e.text);
                                 // No turn runs now, and none ends to look: the items it made may have ended meanwhile.
                                 me.children_soon(ctx.task_id);
+                                // A team chat waiting for this agent's answer is told none comes, and goes on.
+                                me.room_turn_lost(ctx.task_id, ctx.turn_id, &format!("it could not be started again: {}", e.text));
                             }
                         }
                         // Cut by the account's usage limit: the turn starts again once the limit resets, and what
@@ -537,6 +539,7 @@ impl Engine {
                 }));
                 if ran.is_err() {
                     me.abandon_turn(&live, &ctx, "Workroom hit a fault of its own in this turn");
+                    me.room_turn_lost(ctx.task_id, ctx.turn_id, "Workroom hit a fault of its own in this turn");
                 }
             });
         if let Err(e) = started {

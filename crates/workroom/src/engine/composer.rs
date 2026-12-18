@@ -563,6 +563,15 @@ impl Engine {
             .iter()
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        // A task's report stands only for an agent there is now: a removed account's old program does not offer its
+        // models and modes under the id.
+        let now = self.agents();
+        let known = |id: &str| {
+            std::iter::once(&now.every)
+                .chain(now.projects.values())
+                .chain(now.choices.values())
+                .any(|a| a.id == id)
+        };
         for r in rows {
             let Some(v) = r["agent_report"]
                 .as_str()
@@ -570,7 +579,7 @@ impl Engine {
             else {
                 continue;
             };
-            if let Some(agent) = v["agent"].as_str() {
+            if let Some(agent) = v["agent"].as_str().filter(|a| known(a)) {
                 out.entry(agent.to_string()).or_insert(v);
             }
         }

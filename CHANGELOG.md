@@ -179,6 +179,46 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A message to a finished item of your own workflow whose move back to its work step cannot be made still reopens
   it, once, and the item says why it stays in its step; before, it stayed finished and each message rebuilt its
   worktree again. The agent the message starts is no longer told the choice that took the item into its final step.
+- What a program prints when Workroom asks it something (its version, whether it is signed in) is no longer lost
+  when it is not UTF-8 or is cut at 64 KiB in the middle of a character.
+- A named agent on an account (an ACP program of its own, say) can be saved with a thinking level that account's
+  program offers; it was checked against the kind's own login only, and refused.
+- "Before you start" tells accounts apart by their ids: two accounts with the same label are each said (with their
+  ids), and one whose label is the new-work account's is no longer left out, its billing to an API key included.
+- `workroom doctor` says no sign-in is needed only when new work runs as an account on a model server or with an
+  API key everywhere it is made: a default that is not offered, or a project that runs its own agent, no longer
+  passes the check while every turn there would fail to sign in.
+- `workroom setup` lists as choices for new work only the accounts `agent.kinds` offers, and names the others as
+  to be offered first: `workroom config set agent.default` refuses those.
+- New work nobody chose an agent for (a webhook's, a schedule's or another item's item, a quick chat) is refused,
+  and says why, while `agent.default` names an agent that is not offered for its project now (its program is gone,
+  or the project's own `agent.kinds` leaves it out), instead of running as the project's own login, which may be
+  a paid sign-in. A project with its own `agent.kind` runs that, whatever `agent.default` says.
+- A word a setting does not take (an old `messages.reach` word written by hand, or set in WORKROOM_MESSAGES_REACH)
+  no longer makes every save of any other setting fail, nor a restart from the page, nor keeps agents on the
+  wider value from before when the file is read again: it reads as its narrowest (`off`, `wait`), and Settings
+  and Accounts say so. It is still refused when that setting itself is saved.
+- A removed account's models and modes are no longer offered from a report one of its tasks kept, nor put back by
+  an answer of its program that came in after it was removed or changed.
+- Workroom starts again when a project it knows holds an account's login folder (one added before that was
+  refused): the account is not used, and the settings say why, until its login is moved or the account removed.
+  Before, the start was refused, and nothing could be changed.
+- Offering accounts on the Accounts page several at once no longer loses a switch: each reads agent.kinds where
+  it writes it. With agent.kinds set by WORKROOM_AGENT_KINDS, offering an account or no longer offering it (on the
+  page, or when adding one) is refused and says where the list is, instead of changing only the file and saying it
+  was done.
+- A team chat no longer waits forever for an agent whose answer cannot come: a turn whose retry after a lost sign-in
+  cannot start, or that Workroom gave up, is said to have ended without an answer, and the next in line goes on. A
+  turn stopped from the agent's own chat is no answer and asks no teammate. An agent whose own chat was discarded
+  leaves the line (nothing is made for it), and a team chat waiting for an agent busy in its own chat goes on after
+  a restart.
+- A team chat message is refused when any @handle in it names nobody in the team chat, and the refusal names each
+  one (`@writer and @nobdy` no longer goes to the writer alone). An @word that goes on as a path or a dotted name
+  (`@types/node`, `@example.org`), or that is in `code`, is no handle and is sent as it is. `@qa-` names an agent
+  whose id ends in a dash.
+- A team chat's Stop that cannot be written to the record now stops nothing and says so, instead of clearing the
+  room while the agent went on answering. A team chat that fails part way while it is made leaves nothing behind,
+  whichever step failed, so trying again makes it once.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
   whether there is work to finish.
 - `cargo test` leaves no folders behind in the temp folder.

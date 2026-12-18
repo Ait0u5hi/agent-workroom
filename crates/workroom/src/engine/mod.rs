@@ -692,19 +692,31 @@ impl Engine {
         }
         write_wall(&home)?;
         let conn = db::open(&crate::paths::db_file(&home))?;
-        // The projects of the database, besides the file's own: no account's login folder is in one, or the start is
-        // refused, as it is for a project of the file.
+        // The projects of the database, besides the file's own: an account whose login folder is in one is not used,
+        // and the settings say why. The start is not refused for it: no project is taken out of the database, so
+        // a Workroom that knew such a project before the rule would not start again, and the account could not be
+        // changed from the page.
         let projects: Vec<PathBuf> = db::rows(&conn, "SELECT path FROM projects", [])?
             .iter()
             .filter_map(|r| r["path"].as_str().map(PathBuf::from))
             .collect();
-        crate::settings::logins_outside(&cfg.agents, &projects)?;
+        let mut agents_now = cfg.agents.clone();
+        let login_problem = crate::settings::without_logins_in(&mut agents_now, &projects);
+        // A sign-in file in a project is still refused: git would take it into a commit.
+        crate::settings::logins_outside(&agents_now, &projects)?;
+        let words = crate::settings::Settings::load()
+            .ok()
+            .and_then(|s| crate::settings::word_warnings(&s));
+        let login_problem = match (login_problem, words) {
+            (Some(a), Some(b)) => Some(format!("{a} {b}")),
+            (a, b) => a.or(b),
+        };
         let store = Store::open(&crate::paths::db_file(&home))?;
         let record = Record::new(crate::paths::record_file(&home));
         let agents = (
             Seen::of(&crate::settings::file_path().into_iter().collect::<Vec<_>>()),
-            Arc::new(cfg.agents.clone()),
-            None,
+            Arc::new(agents_now),
+            login_problem,
         );
         let engine = Arc::new(Engine {
             home,
@@ -943,12 +955,12 @@ impl Engine {
             let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
             // The projects this Workroom knows, besides the file's own: no login folder is in one.
             crate::settings::logins_outside(&agents, &projects)?;
-            Ok(agents)
+            Ok((agents, crate::settings::word_warnings(&s)))
         });
         now.0 = seen;
         let mut changed_tools = Vec::new();
         match read {
-            Ok(agents) => {
+            Ok((agents, words)) => {
                 // A tool changed or gone: what was answered "always allow" for it goes (`tools_changed_by_hand`).
                 changed_tools = now
                     .1
@@ -958,11 +970,13 @@ impl Engine {
                     .map(|was| was.id.clone())
                     .collect();
                 now.1 = Arc::new(agents);
-                now.2 = None;
+                // A word that is none of its setting's is used as its narrowest, and said.
+                now.2 = words;
             }
             Err(why) => {
-                eprintln!("workroom: the settings file changed but cannot be used, so agents keep the settings from before: {why}");
-                now.2 = Some(why);
+                let said = format!("The settings file changed but cannot be used, so agents keep the settings from before: {why}");
+                eprintln!("workroom: {said}");
+                now.2 = Some(said);
             }
         }
         let agents = now.1.clone();
@@ -991,7 +1005,8 @@ impl Engine {
         port == page_port && names_the_page(host, port, started("host").as_deref())
     }
 
-    /// Why the settings file as it is now is not what agents run with, when it is not.
+    /// Why the settings file as it is now is not what agents run with, when it is not: a whole sentence, which the
+    /// page shows as it is.
     pub(crate) fn agents_problem(&self) -> Option<String> {
         self.agents();
         lock(&self.agents).2.clone()
