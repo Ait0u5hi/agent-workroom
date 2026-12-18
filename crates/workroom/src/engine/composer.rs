@@ -547,40 +547,20 @@ impl Engine {
         self.emit(task_id, 0, "agent_report", Value::Object(changed));
     }
 
-    /// What each agent offers, for a task that has no report of its own yet: what it said when Workroom started, else
-    /// the newest report of a task it worked on.
+    /// What each agent of the settings offers, for a task that has no report of its own yet: what its program, as it
+    /// is started now, last said (at Workroom's start or in a turn), by the agent's id. Read from memory: no task row.
     pub(super) fn reports_by_agent(&self) -> Value {
-        let rows = self
-            .db(|c| {
-                db::rows(
-                    c,
-                    "SELECT agent_report FROM tasks WHERE agent_report != '' ORDER BY id DESC LIMIT 200",
-                    [],
-                )
-            })
-            .unwrap_or_default();
-        let mut out: serde_json::Map<String, Value> = lock(&self.offers)
-            .iter()
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        // A task's report stands only for an agent there is now: a removed account's old program does not offer its
-        // models and modes under the id.
         let now = self.agents();
-        let known = |id: &str| {
-            std::iter::once(&now.every)
-                .chain(now.projects.values())
-                .chain(now.choices.values())
-                .any(|a| a.id == id)
-        };
-        for r in rows {
-            let Some(v) = r["agent_report"]
-                .as_str()
-                .and_then(|s| serde_json::from_str::<Value>(s).ok())
-            else {
+        let mut out = serde_json::Map::new();
+        for a in std::iter::once(&now.every)
+            .chain(now.projects.values())
+            .chain(now.choices.values())
+        {
+            if out.contains_key(&a.id) {
                 continue;
-            };
-            if let Some(agent) = v["agent"].as_str().filter(|a| known(a)) {
-                out.entry(agent.to_string()).or_insert(v);
+            }
+            if let Some(v) = self.offer_of(a) {
+                out.insert(a.id.clone(), v);
             }
         }
         Value::Object(out)
@@ -593,7 +573,11 @@ impl Engine {
         let report: Value = task["agent_report"]
             .as_str()
             .and_then(|s| serde_json::from_str(s).ok())
-            .or_else(|| lock(&self.offers).get(&self.agent_id(task_id)).cloned())
+            .or_else(|| {
+                self.agent_of_task(task_id)
+                    .ok()
+                    .and_then(|a| self.offer_of(&a))
+            })
             .unwrap_or(Value::Null);
         // A choice is said by the name the agent gave it.
         let named = |list: &str, value: &str| {

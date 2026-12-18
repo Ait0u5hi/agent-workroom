@@ -105,7 +105,9 @@ impl Engine {
         let live = lock(&self.live).get(&sid).cloned().ok_or_else(gone)?;
         let message = body["message"].as_str().unwrap_or("").trim().to_string();
         let answers = body["answers"].as_object().cloned().unwrap_or_default();
-        let (line, stdin) = {
+        // What goes to the program's input; nothing for a question asked with Workroom's own tool, whose waiting call
+        // is handed the answer.
+        let sent = {
             let mut turn = lock(&live.turn);
             let h = turn.as_mut().ok_or_else(gone)?;
             let response = match h.pending.get(&perm_id).cloned().ok_or_else(gone)? {
@@ -136,17 +138,36 @@ impl Engine {
                 }
                 // ACP version 1 has no place for a message with a refusal: the agent learns only that it was refused.
                 Pending::Acp { id, options } => acp::answer(&id, &options, decision != "deny"),
+                Pending::Workroom { to } => {
+                    let handed = if decision == "deny" {
+                        json!({"declined": if message.is_empty() { "The person declined to answer." } else { message.as_str() }})
+                    } else if answers.is_empty() {
+                        return Err(no(400, "a question needs an answer"));
+                    } else {
+                        json!({"answers": answers})
+                    };
+                    // The call stopped waiting a moment ago: nobody is there to take it.
+                    let taken = to.try_send(handed).is_ok();
+                    h.pending.remove(&perm_id);
+                    if !taken {
+                        return Err(gone());
+                    }
+                    Value::Null
+                }
             };
             // Taken out under the lock: a second answer to the same request finds nothing to answer.
             h.pending.remove(&perm_id);
-            (response.to_string(), h.stdin.clone())
+            (!response.is_null()).then(|| (response.to_string(), h.stdin.clone()))
         };
-        write_line(&stdin, &line).map_err(|e| {
-            no(
-                500,
-                format!("the answer could not be sent to the agent: {e}"),
-            )
-        })?;
+        if let Some((line, stdin)) = &sent {
+            write_line(stdin, line).map_err(|e| {
+                no(
+                    500,
+                    format!("the answer could not be sent to the agent: {e}"),
+                )
+            })?;
+        }
+        let line = sent.map(|(line, _)| line);
         let state = if decision == "deny" {
             "denied"
         } else {
@@ -171,11 +192,14 @@ impl Engine {
                 "UPDATE permissions SET state = ?1, answer = ?2, answered_ts = ?3 WHERE id = ?4",
                 params![state, stored, now(), perm_id],
             )?;
-            db::exec(
-                c,
-                "INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?1, ?2, ?3, 'out', ?4)",
-                params![now(), sid, p["turn_id"].as_i64().unwrap_or(0), line],
-            )
+            match &line {
+                Some(line) => db::exec(
+                    c,
+                    "INSERT INTO frames (ts, session_id, turn_id, dir, body) VALUES (?1, ?2, ?3, 'out', ?4)",
+                    params![now(), sid, p["turn_id"].as_i64().unwrap_or(0), line],
+                ),
+                None => Ok(0),
+            }
         })?;
         self.emit(
             task_id,
@@ -309,16 +333,22 @@ impl Engine {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
         let agent = self.task_agent(task["id"].as_i64().unwrap_or(0))?;
-        // Workroom's message tools (`messages.rs`): reached through the sandbox's proxy, so the sandbox has the proxy
-        // when they are on, with no place on its list if the agent has none.
-        let messages = self.messaging_for(task["id"].as_i64().unwrap_or(0));
+        // Workroom's own server (`messages.rs`): its message tools, and `ask_user` for an agent with no question tool
+        // of its own (`asking.rs`). Reached through the sandbox's proxy, so the sandbox has the proxy when it is
+        // given, with no place on its list if the agent has none.
+        let task_id = task["id"].as_i64().unwrap_or(0);
+        let messages = self.workroom_server_for(task_id);
+        let (with_messages, with_ask) = (self.messaging_for(task_id), self.asks_here(task_id));
         let mut built_for = if read_only {
             format!("{} with the work read-only", fence_of(&agent))
         } else {
             fence_of(&agent)
         };
-        if messages {
+        if with_messages {
             built_for.push_str(" with messages");
+        }
+        if with_ask {
+            built_for.push_str(" with questions");
         }
         let kept = lock(&self.live).get(&sid).cloned();
         if let Some(live) = kept {
@@ -723,10 +753,17 @@ impl Engine {
             })
             .collect();
         lines.extend(mcp.iter().cloned());
-        if messages {
+        if with_messages {
             lines.push(format!(
                 "messages: Workroom's own tools (list_peers, send_message, read_messages) at {}, answered by Workroom \
                  through this sandbox's proxy, which reaches no other place for them",
+                agent::mcp::WORKROOM_URL
+            ));
+        }
+        if with_ask {
+            lines.push(format!(
+                "questions: Workroom's own tool ask_user at {}, which shows the agent's question to you and gives it \
+                 your answer, answered by Workroom through this sandbox's proxy",
                 agent::mcp::WORKROOM_URL
             ));
         }

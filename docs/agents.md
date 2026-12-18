@@ -20,8 +20,18 @@ Hermes Agent is the fifth: it runs only as an [account](#accounts) on a model se
 that account in `agent.kinds`, not by `agent.kind`.
 
 A project that runs another kind than the rest gets that kind's program as it is found on `PATH`, its sign-in file and
-its network list, unless the project sets its own network list. `agent.program`, `agent.args`, `agent.login_file` and
-`agent.egress` at the top of the settings file are for the kind set there. Words of your own in `agent.args` (for
+its network list, unless the project sets its own program, words or network list (`agent.program`, `agent.args`,
+`agent.egress` of the project), so two projects can run two different ACP programs:
+
+```
+workroom config project /srv/work/site set agent.kind acp
+workroom config project /srv/work/site set agent.program /opt/my-agent/bin/my-agent
+workroom config project /srv/work/site set agent.args "acp --model fast"
+```
+
+`agent.program`, `agent.args`, `agent.login_file` and `agent.egress` at the top of the settings file are for the kind
+set there. A project's own program or words are named in "Before you start" with the project, and, as every setting
+that lets agents do more, ask it again when they change. Words of your own in `agent.args` (for
 the main agent or one a task may choose) are named in "Before you start" with the program, which asks again when they
 change, since they can take away the program's own sandbox or its questions; going back to the kind's own words asks
 nothing.
@@ -40,7 +50,8 @@ The form's Agent menu then offers them, with the project's own agent first; with
 the project runs and cannot be opened. A task that chooses another runs that kind's
 program as it is found on `PATH`, with that kind's sign-in file and network list, and the project's tool folders, other
 folders and rules. A network list or sign-in set for one kind is never given to another. `acp` cannot be named here: it
-needs a program of its own, which is set for `agent.kind` or in an account. A name that is neither a kind nor an
+needs a program of its own, which is set for `agent.kind` or in an account (a [named ACP profile](#accounts), with
+its own words, network list and sign-in file). A name that is neither a kind nor an
 account stops the start, so a typing mistake does not quietly take an agent away. The Model menu lists the models the chosen agent said
 it offers when Workroom asked it at start (`initialize`), its default named by the model it stands for, such as
 "Default (Opus 5.5)". An agent that says nothing before it is signed in (Antigravity and Copilot) offers its default
@@ -99,12 +110,33 @@ login_dir = "~/.claude-work"
 | `kind` | `claude`, `copilot`, `antigravity`, `acp` or `hermes` |
 | `label` | What you call it, shown where a task chooses its agent. Without one: the program's name and the id |
 | `login_dir` | The program's own folder for this login. Claude Code and Copilot CLI only (`claude`, `copilot`) |
-| `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it, and runs it with no words after it, no sign-in file and no network: what `agent.args`, `agent.login_file` and `agent.egress` say for `agent.kind = "acp"` is that other program's, and an account has no keys of its own for them yet |
+| `program` | The program, when it is not the kind's own as found on `PATH`. An `acp` account needs it: such an account is a named profile of a program Workroom does not know (below) |
+| `args` | For an `acp` account: the words after its program that start its ACP mode, split at spaces. Without it, none |
+| `egress` | For an `acp` account: the places it may reach, `host:port,...`, as `agent.egress`. Without it, no network at all |
+| `login_file` | For an `acp` account: the one file its program keeps its sign-in in, absolute or from your home folder (`~/NAME`), inside your home folder and outside Workroom's data folder and every project. Shown read-only as `agent.login_file` is, never opened by Workroom, and kept from every other agent's tool folders and binds. Without it, no sign-in is shown |
 | `base_url` | For a [local-model account](#local-models): the address of your own model server. Claude Code and Hermes Agent (which needs it) only (`claude`, `hermes`), and never with `login_dir` |
 | `model` | For a local-model account: the model's name as its server knows it |
 | `context_tokens` | For a local-model account: how many tokens the model takes, as a number (`context_tokens = 131072`). Optional; from 1024 to 10000000 |
 | `api` | For an [account with an API key](#api-keys): the provider, by name (`anthropic`). Never with `login_dir`, `base_url` or `key_header` |
 | `key_header` | For an account with an API key at a gateway of your own: the header that takes the key, beside `base_url` |
+
+**Named ACP profiles.** An `acp` account is a profile of an ACP program Workroom does not know: its program, its
+words, its network list and its sign-in file, under an id of its own. Several can run side by side (two local agents on
+different models, say), each offered by its id in `agent.kinds` and in New task's Agent menu, each asked what it offers
+at start under its own id, and each named with its program and words in "Before you start". An account is never given
+what `agent.args`, `agent.login_file` or `agent.egress` say for `agent.kind = "acp"`, which are another program's;
+`args`, `egress` and `login_file` are refused for any other kind, whose program Workroom starts by its own words.
+Two `acp` accounts of the same program, words, network list and sign-in file are the same login, and refused.
+
+```
+[accounts.fast]
+kind = "acp"
+label = "Fast local agent"
+program = "~/bin/my-agent"
+args = "acp --model fast"
+egress = "llm.example.com:443"
+login_file = "~/.my-agent/token.json"
+```
 
 The key itself is never one of these: a line named `key`, `api_key`, `token`, `secret` or `password` refuses the
 file, with where a key goes instead.
@@ -348,8 +380,8 @@ Accounts are listed and changed over the API, and each change is in the record, 
 
 | Request | What it does |
 |---|---|
-| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url`, `model` and `context_tokens` (a number, or null when not set) of a local-model account, `api`, `key_header` and `key` (what is told of the key, never the key) of an account with an API key, `usage` (below), whether it is a kind's default, and whether a task can choose it now. Beside them, `kinds`: what Workroom knows of each kind, as `GET /api/agent-programs` gives it too: `ways` (`signin`, `key`, `server`), `movable_login` with `login_dir_variable` and the usual `login_dir`, `needs_model_server`, and `program`, its usual name (null for `acp`) |
-| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header", "context_tokens"}`, the last a number. A `key` sent here is not taken. An id that a removed account left in use (an item not merged or discarded, or a named agent, names it) is refused, whatever the kind: a new account under it could resume the old program's conversations |
+| `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url`, `model` and `context_tokens` (a number, or null when not set) of a local-model account, `api`, `key_header` and `key` (what is told of the key, never the key) of an account with an API key, `args` and `egress` of a named ACP profile (its sign-in file is `sign_in_file`), `usage` (below), whether it is a kind's default, and whether a task can choose it now. Beside them, `kinds`: what Workroom knows of each kind, as `GET /api/agent-programs` gives it too: `ways` (`signin`, `key`, `server`), `movable_login` with `login_dir_variable` and the usual `login_dir`, `needs_model_server`, and `program`, its usual name (null for `acp`) |
+| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header", "context_tokens", "args", "egress", "login_file"}`, `context_tokens` a number. A `key` sent here is not taken. An id that a removed account left in use (an item not merged or discarded, or a named agent, names it) is refused, whatever the kind: a new account under it could resume the old program's conversations |
 | `POST /api/accounts/ID` | Change one; a key left out stays as it is. Its `kind` (and an `acp` account's `program`) is not changed while an item not merged or discarded runs as it or has a conversation of it, or a named agent names it: the new program would resume the old one's conversations. Add another account instead |
 | `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed. Refused while the environment's `WORKROOM_AGENT_KINDS` names it, which Workroom does not change |
 | `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key |
@@ -895,11 +927,17 @@ rules, sandbox and network as any other. It is held to reading only when its ste
 
 The page's model, thinking and command menus show what the task's agent said it offers, kept with the task
 (`tasks.agent_report`). An `agent_report` event of the task holds only what changed in it (after a turn, how
-full the conversation is), so the list of commands is not repeated with every turn. For a task that has not run yet they show what the agent said when Workroom started: each agent
-of the settings is asked once then, with no prompt and no sign-in, in an empty folder (see "The agent program itself,
-when Workroom starts" in [architecture.md](architecture.md)), and, if that did not work, the newest report of a task of
-the same agent. Claude Code answers without a sign-in. Antigravity CLI and Copilot CLI want their sign-in before they
-open a conversation, so for them only what `initialize` says is known before their first turn.
+full the conversation is), so the list of commands is not repeated with every turn. For a task that has not run yet they
+show what the agent offers to every task of it, kept in the database's `agent_offers` table by the agent's id, its
+program as named and the words it is started with: each agent of the settings is asked once at Workroom's start, all
+at the same time (the menus wait for the slowest, not for the sum), each with
+no prompt and no sign-in, in an empty folder (see "The agent program itself, when Workroom starts" in
+[architecture.md](architecture.md)), and each turn's report puts what it says of models, thinking levels and commands
+over that. What a program said is kept across restarts; an agent whose program or words change is another row, so the
+old program's models are never offered for the new one. The page's state reads it from memory, not from task rows.
+Claude Code answers without a sign-in. Antigravity CLI and Copilot CLI want their sign-in before they open a
+conversation, so for them only what `initialize` says is known before their first turn, and what their last turn said
+is kept beside it.
 
 - **Claude Code** answers an `initialize` control request, sent before the prompt and costing no call to the model,
   with its models (each with its effort levels) and its commands, the project's own included. Its account, which the

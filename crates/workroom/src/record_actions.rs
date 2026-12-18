@@ -275,6 +275,10 @@ pub const ACTIONS: &[Action] = &[
     a("message.deliver", "gave message #{message} to the agent"),
     a("message.release", "released held message #{message}"),
     a("message.drop", "dropped message #{message}"),
+    // Follow-up tasks an agent proposes (docs/messages.md).
+    a("proposal.make", "proposed a task: {title}"),
+    a("proposal.accept", "started proposal #{proposal} as a task"),
+    a("proposal.dismiss", "dismissed proposal #{proposal}: {title}"),
     // Team chats (docs/team-chats.md).
     a("room.make", "made the team chat {name}"),
     a("room.say", "wrote to a team chat: {text}"),

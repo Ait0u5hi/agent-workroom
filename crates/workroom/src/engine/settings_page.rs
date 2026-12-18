@@ -10,6 +10,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use agent::kinds::AgentKind;
 use serde_json::{json, Value};
 
 use super::{lock, no, Engine, R};
@@ -94,6 +95,40 @@ fn used_from(key: &str) -> &'static str {
 
 fn used_short(key: &str) -> &'static str {
     used_when(key).1
+}
+
+/// What `agent.kinds` can name, for the page's switches: each program that runs with its own default login, then each
+/// account of the file, with its program and whether that is found on this machine (on PATH, or by its own path).
+/// Looked up, not run: nothing is started to say it.
+fn agent_choices(s: &Settings, data: &std::path::Path) -> Value {
+    let found = |program: &str| agent::entry::find_program(program);
+    let mut out: Vec<Value> = AgentKind::ALL
+        .into_iter()
+        .filter(|k| AgentKind::of_default_login(k.word()).is_some() && k.program().is_some())
+        .map(|k| {
+            let program = k.program().unwrap_or_default();
+            let at = found(program);
+            json!({"word": k.word(), "name": k.name(), "kind": k.word(), "account": false,
+                   "program": at.as_ref().map_or(program.to_string(), |p| p.display().to_string()),
+                   "found": at.is_some()})
+        })
+        .collect();
+    let accounts = settings::accounts_of(s, crate::paths::user_home().as_deref(), data, &[])
+        .unwrap_or_default();
+    for a in accounts {
+        let program = a
+            .program
+            .clone()
+            .or_else(|| a.kind.program().map(str::to_string))
+            .unwrap_or_default();
+        let at = found(&program);
+        out.push(
+            json!({"word": a.id, "name": a.name(), "kind": a.kind.word(), "account": true,
+                        "program": at.as_ref().map_or(program.clone(), |p| p.display().to_string()),
+                        "found": at.is_some()}),
+        );
+    }
+    Value::Array(out)
 }
 
 /// The longest value taken from the page.
@@ -217,6 +252,7 @@ impl Engine {
             .collect();
         Ok(json!({
             "file": s.path.as_ref().map(|p| p.display().to_string()),
+            "agent_choices": agent_choices(&s, &self.home),
             "sections": SECTIONS,
             "home": self.home.display().to_string(),
             "restart": rows.iter().any(|r| r["restart"] == true),

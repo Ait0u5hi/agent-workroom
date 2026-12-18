@@ -179,7 +179,7 @@ try {
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
   await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
   // The settings of the table a project may set, and beside them its check's three boxes (`check.*`).
-  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting:not([data-key^=\"check.\"])').length") === 8
+  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting:not([data-key^=\"check.\"])').length") === 10
     && await b.evaluate("document.querySelectorAll('#project-settings #ps-check .setting[data-key^=\"check.\"]').length") === 4 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
     "a project's settings list what it may set and, where it sets nothing, what every project has", await b.text("#ps-body"));
   await b.click('#ps-body [data-key="rules.commands"] button[data-value="allow"]');

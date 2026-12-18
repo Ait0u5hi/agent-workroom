@@ -42,6 +42,24 @@ try {
   await b.until(`fetch('/api/settings').then((r) => r.json()).then((s) => s.settings.find((x) => x.key === 'intake.schedules').file_value !== null)`, "the choice to be saved", 10000);
   const saved = (await get("/api/settings")).settings.find((x) => x.key === "intake.schedules");
   ok(saved.file_value === "on" && (await b.text(`${ROW} button`)).includes("On"), "the choice picked is saved to the settings file and shown on its button", JSON.stringify(saved));
+
+  // More agents to choose for a task (agent.kinds): one switch for each program and account, each saying whether its
+  // program is installed. A program here is on no PATH, so each says it is not installed; one switched on is saved.
+  const KINDS = '[data-key="agent.kinds"]';
+  await b.click(`#settings-nav [data-section="${await b.evaluate(`document.querySelector('${KINDS}').closest('[data-section]').dataset.section`)}"]`);
+  await b.wait(`${KINDS} li[data-kind=antigravity]`, 5000);
+  const agyRow = await b.text(`${KINDS} li[data-kind=antigravity]`);
+  ok(/Antigravity CLI/.test(agyRow) && /Not installed: agy was not found/.test(agyRow) && (await b.evaluate(`document.querySelector('${KINDS} li[data-kind=antigravity]').dataset.found`)) === "false",
+    "agent.kinds lists each program with whether it is installed", agyRow);
+  ok(/offered always/.test(await b.text(`${KINDS} li[data-kind=claude]`)) && await b.evaluate(`(() => { const e = document.querySelector('[data-key=\"agent.kinds\"] li[data-kind=claude] [role=switch]'); return e.getAttribute('aria-checked') === 'true' && (e.hasAttribute('data-disabled') || e.getAttribute('aria-disabled') === 'true' || e.disabled === true); })()`),
+    "the default login's own program is offered always, its switch on and fixed");
+  await b.click(`${KINDS} li[data-kind=antigravity] [role=switch]`);
+  await b.until(`fetch('/api/settings').then((r) => r.json()).then((s) => s.settings.find((x) => x.key === 'agent.kinds').file_value === 'antigravity')`, "agent.kinds to be saved", 10000);
+  ok((await b.evaluate("document.querySelector('[data-key=\"agent.kinds\"] li[data-kind=antigravity] [role=switch]').getAttribute('aria-checked')")) === "true",
+    "a program switched on is named in agent.kinds and its switch shows it");
+  await b.click(`${KINDS} li[data-kind=antigravity] [role=switch]`);
+  await b.until(`fetch('/api/settings').then((r) => r.json()).then((s) => s.settings.find((x) => x.key === 'agent.kinds').file_value === null)`, "agent.kinds to be taken out", 10000);
+  ok(true, "switched off again, agent.kinds is taken out of the file");
   await b.click("#settings-close");
   // Letting schedules start work asks "Before you start" again; it is read and accepted here as a person would.
   await post("/api/consent", { hash: (await get("/api/consent")).hash });
