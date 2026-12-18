@@ -339,13 +339,19 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
     // layout makes (the frame settling as the page starts, a phone's column folding away) keeps it there.
     let byHand = 0;
     const hand = () => { byHand = Date.now(); };
+    // A key scrolls the conversation only where nothing takes typing: writing in the reply box is no scroll.
+    const SCROLL_KEYS = new Set(["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "]);
+    const key = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (SCROLL_KEYS.has(e.key) && !t?.closest?.("input, textarea, select, [contenteditable=true], [contenteditable='']")) hand();
+    };
     const onScroll = () => {
       if (Date.now() - byHand < 1000) atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
       else if (atEnd.current) el.scrollTop = el.scrollHeight;
     };
     const hands = ["wheel", "touchstart", "touchmove", "pointerdown"] as const;
     for (const h of hands) el.addEventListener(h, hand, { passive: true });
-    window.addEventListener("keydown", hand);
+    window.addEventListener("keydown", key);
     el.addEventListener("scroll", onScroll, { passive: true });
     // The box getting smaller, and what is in it getting taller without a new block (a reply's text laid out late, a
     // font arriving, the frame around it settling as the page starts) both keep it at its end.
@@ -357,7 +363,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
     mo.observe(el, { childList: true });
     return () => {
       el.removeEventListener("scroll", onScroll); ro.disconnect(); mo.disconnect();
-      for (const h of hands) el.removeEventListener(h, hand); window.removeEventListener("keydown", hand);
+      for (const h of hands) el.removeEventListener(h, hand); window.removeEventListener("keydown", key);
     };
   }, []);
   useLayoutEffect(() => { const el = box.current; if (el && atEnd.current) el.scrollTop = el.scrollHeight; }, [blocks]);
