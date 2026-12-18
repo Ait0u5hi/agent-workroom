@@ -4,6 +4,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- New workflow offers a second example, "Example: Bug review": one agent that only reads looks over the project as it
+  is and writes one sorted list of findings (where, what goes wrong, how to see it, how sure; grouped by cause,
+  duplicates marked, a ranked top 5), then the item waits for you. It files nothing and contacts nobody. Its files are
+  `docs/examples/workflows/bug-review.yaml`, `prompts/bug-review.md` and `agents/bug-reviewer.md`.
+- A task says when its project's base branch is behind the remote branch it follows: when its worktree is made, and
+  again at Update from the base, Workroom fetches that one branch (`origin/main` for `main`, say) on a thread of its
+  own, with a 10-second limit, and a note in the conversation names how many changes behind it is. Only the
+  remote-tracking ref is written; your branches are never moved. A fetch that fails is a quiet `task.base_fetch_failed`
+  record entry; `task.base_behind` records the note. `base.check_remote = "off"` turns it off.
 - @ a past task: typing `@` in a task's reply box lists your other tasks, of every project, under Tasks, after the
   files. One picked goes with the message as its summary (`task-N-its-title.md`), which Workroom builds from the task
   (`GET /api/tasks/N/summary`): title, project, state, first prompt, the agent's last reply and the files it changed.

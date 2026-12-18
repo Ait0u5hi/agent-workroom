@@ -101,6 +101,30 @@ def workflow_examples(base, others):
               and "tests-passed" in ran["output"] and ran["head"] == v["turns"][0]["commit_sha"] and "told" not in ran,
               "the built work is checked by the command, the reviewer is told its output and result, and the item's view keeps the last command for Review & finish",
               json.dumps({"moves": moves, "ran": ran, "review": prompts[-1][-600:] if prompts else ""})[:1200])
+        # Bug review: one agent that only reads, whose list waits for the person. It takes no check command.
+        listed = {x["id"]: x for x in h.ok("GET", "/api/workflow-examples")["examples"]}
+        bug = listed.get("bug-review", {})
+        check([x["name"] for x in h.ok("GET", "/api/workflow-examples")["examples"]] == ["Build and review", "Bug review"]
+              and bug.get("takes_check") is False and bug.get("prompts") == ["prompts/bug-review.md"]
+              and bug.get("agents") == [{"id": "bug-reviewer", "name": "Bug reviewer"}],
+              "the examples are Build and review and Bug review, the second with its one prompt and its one agent", json.dumps(listed)[:600])
+        s_check, said_check = h.call("POST", "/api/orgs/default/workflow-examples/bug-review", {"check": "make test"})
+        made = h.ok("POST", "/api/orgs/default/workflow-examples/bug-review", {})
+        got = h.ok("GET", "/api/orgs/default/workflows/bug-review")
+        steps = {x["id"]: x for x in got["workflow"]["steps"]}
+        check(s_check == 400 and "takes no check command" in said_check.get("error", "")
+              and made["agents"] == [{"id": "bug-reviewer", "made": True}] and made["prompts"] == [{"path": "prompts/bug-review.md", "made": True}]
+              and got.get("warnings", []) == [] and steps["review"]["access"] == "read" and steps["review"]["agent"] == "bug-reviewer"
+              and steps["findings"]["category"] == "waiting" and steps["review"]["outcomes"]["done"] == "findings"
+              and "Do not file issues" in (root / "prompts" / "bug-review.md").read_text(),
+              "Bug review is written whole: its agent, its prompt, and a review that only reads and waits for the person",
+              json.dumps({"made": made, "steps": steps})[:900])
+        (root / "prompts" / "bug-review.md").write_text("read README.md\nsay 1. README.md:1 says throwaway\noutcome done\n")
+        t = h.new_task(pa, "Look over the whole project.", title="Bugs", workflow="bug-review")
+        h.ok("POST", f"/api/tasks/{t}/move", {"step": "review"})
+        v = h.wait(t, lambda v: v["task"]["step"] == "findings" and rested(v), secs=120)
+        check(len(v["turns"]) == 1 and v["turns"][0]["commit_sha"] == "" and v["task"]["state"] == "idle" and v["task"]["merge_sha"] == "",
+              "on Bug review the reviewer reads, changes nothing, and its list waits for the person", json.dumps(v["turns"])[:600])
         check(h.ok("GET", "/api/record/verify")["ok"], "the record still checks")
 
         # The login the example's agents run as is one a task of this organization may choose: a project of
