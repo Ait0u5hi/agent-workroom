@@ -154,7 +154,7 @@ try {
       await fill("#wf-step-name", name);
       const id = name.toLowerCase();
       await b.wait(node(id));
-      if (agent) { await b.click("#wf-panel [aria-label='Agent']"); await choose(agent); await b.settle(); }
+      if (agent) { await b.click("#wf-panel [aria-label^='Agent:']"); await choose(agent); await b.settle(); }
       return id;
     };
     await w.open("workflows");
@@ -169,7 +169,7 @@ try {
       "picking an agent for a step with no actions turns on its start and the following of its outcome, where the person sees them");
     await add("Building", "Builder");
     await add("Done");
-    await b.click("#wf-panel [aria-label='Kind of step']");
+    await b.click("#wf-panel [aria-label^='Kind of step:']");
     await choose("Done (final)");
     await b.drag(`${node("planning")} .react-flow__handle-bottom.source:not(.wf-handle-quiet)`, `${node("building")} .react-flow__handle-top`);
     await b.until(`!!document.querySelector('[data-outcome="next"]')`, "the arrow out of Planning", 5000);

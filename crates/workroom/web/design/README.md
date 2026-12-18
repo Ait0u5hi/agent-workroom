@@ -14,7 +14,13 @@ exported again, never here.
 - `registry-item.json`: the same theme as a shadcn registry item.
 
 The shared React kit (app shell parts, picker, confirm, run list, command palette and the rest) is copied the same way
-into `web-app/src/components/workbench`, pinned in its `KIT-SOURCE`, and checked by `make design` too.
+into `web-app/src/components/workbench`, pinned in its `KIT-SOURCE`, and checked by `make design` too. The kit brings
+its own guard, `kit-guard.mjs` (pinned with it): `make design` and the page's `npm run build` run it. It refuses a kit
+file changed here (the design source's `tools/kit.py propose` turns such a change into a branch there; then install the
+kit again), and the page's own source where it breaks a lesson the kit has learned: `crypto.randomUUID` or
+`navigator.clipboard` called bare (both missing on a plain-http address that is not localhost: use `newId()` and
+`copyText()` from the kit), or a React root with no `ErrorBoundary`. A line can be let through with a comment
+`kit-allow: <lesson>` that says why.
 
 How the page uses it: `web-app/src/ui.css` builds `theme.css` into `ui.css` with Tailwind. The parts built from the kit
 and shadcn/ui are styled by Tailwind's classes; the parts not moved yet are styled by `page.css`, which sits in its own

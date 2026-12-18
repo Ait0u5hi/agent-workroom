@@ -15,6 +15,7 @@ import { $dfs } from "@lexical/utils";
 import { Brain, Check, ListTodo, Star } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { newId } from "@/components/workbench/id";
 import { StatePill } from "../task/pills";
 import { chipLetters, filesIn, readAttachment, wireOf, type Picked } from "./attach";
 
@@ -73,7 +74,7 @@ function attachments(view: () => View, bridge: Bridge): AttachmentAdapter {
         try { p = await readAttachment(file, v.images); } catch (e) { const why = (e as Error).message; bridge.toast(why, true); throw e; }
       }
       picked.set(file, p);
-      return { id: crypto.randomUUID(), type: p.url ? "image" : "document", name: p.name, contentType: file.type, file, status: { type: "requires-action", reason: "composer-send" } } satisfies PendingAttachment;
+      return { id: newId(), type: p.url ? "image" : "document", name: p.name, contentType: file.type, file, status: { type: "requires-action", reason: "composer-send" } } satisfies PendingAttachment;
     },
     async remove() {},
     async send(a: PendingAttachment): Promise<CompleteAttachment> {

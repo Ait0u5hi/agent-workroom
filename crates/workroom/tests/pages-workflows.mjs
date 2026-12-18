@@ -254,7 +254,7 @@ try {
   await b.click("#wf-new");
   await b.wait("#wf-new-name");
   await b.type("#wf-new-name", "Ship a fix");
-  await b.click("[aria-label='Start from']");
+  await b.click("[aria-label^='Start from:']");
   // Both examples are offered, each with its steps and what it is.
   await b.until("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].length > 2", "the choices of Start from");
   const offered = await b.evaluate("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].map((o) => o.innerText)");
@@ -265,8 +265,8 @@ try {
   const says = await b.text("#wf-new-example");
   ok(/Adds the agents Builder/.test(says) && /uses your Reviewer/.test(says) && says.includes("prompts/review.md"), "the dialog says what the example adds and what it uses of yours", says);
   // The agent it adds runs as a login chosen here: one offered for tasks, the ready one first.
-  await b.until("!!document.querySelector(\"[aria-label='Its agents run as']\")", "the choice of what its agents run as");
-  ok(/Claude Code/.test(await b.text("[aria-label='Its agents run as']")), "the dialog asks what its agents run as, with the login every project runs chosen", await b.text("[aria-label='Its agents run as']"));
+  await b.until("!!document.querySelector(\"[aria-label^='Its agents run as:']\")", "the choice of what its agents run as");
+  ok(/Claude Code/.test(await b.text("[aria-label^='Its agents run as:']")), "the dialog asks what its agents run as, with the login every project runs chosen", await b.text("[aria-label^='Its agents run as:']"));
   await b.click("#wf-new-make");
   await b.wait(node("review"), 10000);
   // Its graph: seven arrows, three of them back to an earlier step, and no word on one of them over another's.
@@ -305,8 +305,8 @@ try {
   // agents are one list, read again wherever one is added.
   const agentChoices = async () => {
     await b.evaluate(`document.querySelector(${JSON.stringify(node("todo"))}).click()`);
-    await b.wait("#wf-panel [aria-label='Agent']");
-    await b.click("#wf-panel [aria-label='Agent']");
+    await b.wait("#wf-panel [aria-label^='Agent:']");
+    await b.click("#wf-panel [aria-label^='Agent:']");
     await b.wait(MENU_ITEM);
     const words = await b.evaluate(`[...document.querySelectorAll(${JSON.stringify(MENU_ITEM)})].map((e) => e.innerText).join(" | ")`);
     await b.key("Escape");
@@ -351,7 +351,7 @@ try {
   await b.click("#wf-new");
   await b.wait("#wf-new-name");
   await b.type("#wf-new-name", "Checked fix");
-  await b.click("[aria-label='Start from']");
+  await b.click("[aria-label^='Start from:']");
   await choose("Example: Build and review");
   await b.wait("#wf-new-check");
   ok(/shown no test results/.test(await b.text("#wf-new-form")), "with no check command the dialog says the reviewer is shown no test results", await b.text("#wf-new-form"));
@@ -386,7 +386,7 @@ try {
     await b.click("#wf-new");
     await b.wait("#wf-new-name");
     await b.type("#wf-new-name", name);
-    await b.click("[aria-label='Start from']");
+    await b.click("[aria-label^='Start from:']");
     await choose("Example: Build and review");
     await b.wait("#wf-new-example");
   };

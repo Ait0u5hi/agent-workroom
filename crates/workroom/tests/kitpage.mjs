@@ -131,7 +131,8 @@ export function kit(b) {
   };
 }
 
-export async function startWorkroom(name) {
+// `browserArgs`: more switches for the browser (openBrowser).
+export async function startWorkroom(name, { browserArgs = [] } = {}) {
   if (!browser()) {
     console.log(`${name}: NOT RUN, there is no Chromium or Chrome on this machine`);
     process.exit(process.env.CI ? 1 : 0);
@@ -141,7 +142,7 @@ export async function startWorkroom(name) {
   const { url, base, ok } = w;
   let b;
   try {
-    b = await openBrowser(`${base}/chrome`);
+    b = await openBrowser(`${base}/chrome`, browserArgs);
     // The first-run steps are done in this browser.
     await b.goto(url);
     await b.evaluate("localStorage.setItem('workroom.setup', 'done')");

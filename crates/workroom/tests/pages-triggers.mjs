@@ -80,7 +80,7 @@ try {
   await b.click("#hook-form-save");
   ok(/lower-case letter/.test(await dialogText()), "an id that cannot be one is said before anything is sent");
   await b.type("#hook-form input[name=id]", "inbox");
-  await b.click("#hook-form button[aria-label=Workflow]"); await choose("Daily sort");
+  await b.click("#hook-form button[aria-label^='Workflow:']"); await choose("Daily sort");
   await b.type("#hook-form input[name=title]", "/issue/title");
   await w.shot("triggers-new-hook.png");
   await b.click("#hook-form-save"); await noDialog();
@@ -157,7 +157,7 @@ try {
   await b.tap("#hook-list li[data-hook=inbox] button[aria-label^='More for']");
   await b.click("#hook-edit-inbox"); await b.wait("#hook-form");
   await b.type("#hook-form input[name=title]", "");
-  await b.click("#hook-form button[aria-label=Workflow]"); await choose("The project’s usual workflow");
+  await b.click("#hook-form button[aria-label^='Workflow:']"); await choose("The project’s usual workflow");
   await b.click("#hook-form-save"); await noDialog();
   hook = (await get("/api/hooks")).hooks.find((h) => h.id === "inbox");
   ok(hook?.title === "" && hook.workflow === "" && hook.has_key, "an edit through the page is in GET /api/hooks, and the key stays", JSON.stringify(hook));
@@ -192,7 +192,7 @@ try {
   await b.evaluate(`document.querySelector("#hook-list li[data-hook=moved] button[aria-label^='More for']").scrollIntoView({ block: "center" })`);
   await b.tap("#hook-list li[data-hook=moved] button[aria-label^='More for']");
   await b.click("#hook-edit-moved"); await b.wait("#hook-form");
-  ok(/Choose a project/.test(await b.text("#hook-form button[aria-label=Project]")) && !!(await b.evaluate("!!document.querySelector('[data-hook-project-lost]')")),
+  ok(/Choose a project/.test(await b.text("#hook-form button[aria-label^='Project:']")) && !!(await b.evaluate("!!document.querySelector('[data-hook-project-lost]')")),
     "editing it leaves the project to choose, and says why", await b.text("#hook-form"));
   await b.click("#hook-form-save");
   ok(/Choose the project its items are made in/.test(await dialogText()), "Save says a project is missing, and sends nothing", await dialogText());

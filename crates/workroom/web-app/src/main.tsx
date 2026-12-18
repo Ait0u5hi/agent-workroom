@@ -3,6 +3,7 @@
 import { setNonce } from "get-nonce";
 import { createRoot } from "react-dom/client";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { ErrorBoundary } from "@/components/workbench/error-boundary";
 import { live, type LiveEvent } from "./live";
 import { messagesChanged } from "./task/Messages";
 import { getAppState, loadState, reloadSoon, setAppState } from "./lib/appState";
@@ -25,7 +26,8 @@ if (nonce && nonce !== "__CSP_NONCE__") setNonce(nonce);
 setTheme(themeChoice());
 startViewport();
 
-createRoot(document.getElementById("app")!).render(<QueryClientProvider client={queryClient}><Shell /></QueryClientProvider>);
+// A render error anywhere in the page shows a panel with Try again and Reload instead of an empty page.
+createRoot(document.getElementById("app")!).render(<ErrorBoundary name="page"><QueryClientProvider client={queryClient}><Shell /></QueryClientProvider></ErrorBoundary>);
 
 // What the live connection says that changes the page's state. The open task follows the connection itself.
 function onEvent(e: LiveEvent) {
