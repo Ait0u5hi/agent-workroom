@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An ACP agent's command sent as `bash -lc LINE` is judged by its line, part by part, as Claude Code's commands are,
+  so "always allow" works for it.
 - Security: "Always allow" no longer offers words that end at a wrapper or an interpreter (`nohup python3`, `sudo bash`,
   `timeout 10`); it looks through sudo, env, nohup, timeout and the like to the program they start.
 - Security: words that let any code through (`bash -lc`, `python3 -c`, `node -e`, `sudo bash`, `env python3`, a quoted
