@@ -1299,7 +1299,7 @@ mod tests {
         // By whole names: a folder that only starts like one is not it.
         assert!(tool_homes(&[
             bind("/tmp/home/.cargo-old/registry"),
-            bind("/tmp/home/x/.cargo")
+            bind("/tmp/home/x/.cargo") // leak-gate: allow a made-up test path under /tmp, no real home
         ])
         .is_empty());
         assert!(tool_homes(&[]).is_empty());
