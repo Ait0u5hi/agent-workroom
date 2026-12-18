@@ -55,10 +55,12 @@ jobs:
         with:
           shared-key: ci
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: make hooks public design test-checks test-web rust test-fence licences
+      - name: make hooks public design test-checks test-web rust test-fence test-install licences
         env:
           PRIVATE_NAMES: ${{ secrets.PRIVATE_NAMES }}
-        run: make hooks public design test-checks test-web rust test-fence licences
+          # The runner has a systemd user manager, so the service is installed and judged for real.
+          WORKROOM_SERVICE_TEST: required
+        run: make hooks public design test-checks test-web rust test-fence test-install licences
 
   flow:
     name: flow

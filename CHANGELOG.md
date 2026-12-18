@@ -4,6 +4,19 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Installing is one line: `scripts/install.sh` puts `workroom` and `workroom-fence` side by side in `~/.local/bin`,
+  from the newest release checked against its `SHA256SUMS`, or, while there is no release, built from the source,
+  saying first what is missing (Rust, a C compiler). It never runs `sudo` and edits no shell file; `--dry-run`,
+  `--uninstall`, `--version`, `--dir` and `--archive` are there. `make install` does the same from a clone.
+- `workroom service install` runs Workroom as a systemd user service: it checks the machine first, writes
+  `~/.config/systemd/user/workroom.service` with your PATH and `WORKROOM_*` variables, starts it, waits for the page
+  and prints its address and the `loginctl enable-linger` line when lingering is off. `status`, `logs`, `restart`,
+  `stop`, `start` and `uninstall` go with it. A crash restarts it after five seconds.
+- `workroom doctor` says when `workroom` is not on PATH (and the line to add), whether the service runs and lingers,
+  and that a port taken by the service is no problem; a missing `workroom-fence` says to keep it beside `workroom`.
+  Its names line up in one column. `workroom setup` ends with the command as you would type it, and the service.
+- The README starts with a quick start, and names everything a build from source needs (a C compiler and `make`
+  were missing).
 - An ACP agent's command sent as `bash -lc LINE` is judged by its line, part by part, as Claude Code's commands are,
   so "always allow" works for it.
 - Security: "Always allow" no longer offers words that end at a wrapper or an interpreter (`nohup python3`, `sudo bash`,

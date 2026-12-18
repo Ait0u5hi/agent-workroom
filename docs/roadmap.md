@@ -66,6 +66,9 @@ There are no dates. The order is what the next piece needs.
 - The Overview, called the Cockpit before, with its Summary and Board switch
 - A release workflow and `make dist`: an archive of both programs for each architecture, with checksums and a signed
   statement of how it was built, and README's steps to install from one
+- Installing in one line: `scripts/install.sh` puts both programs in `~/.local/bin`, from a release checked against
+  its sums or, while there is none, built from the source (`make install` in a clone); `workroom service` runs
+  Workroom as a systemd user service that starts with your login and comes back after a crash
 
 ## Next
 
@@ -75,10 +78,8 @@ There are no dates. The order is what the next piece needs.
   signatures (`v1a`), and a list of addresses a hook takes requests from.
 - **A first real project**: one feature of a real program, driven through Workroom from the task to the person's own
   push.
-- **A service**: a systemd user unit, so Workroom starts with the session and comes back after a crash. The archive
-  and the steps to install it are here; the first run itself is in [first-run.md](first-run.md).
 - **A first release**, made by the release workflow described in [publishing.md](publishing.md). There is none yet,
-  so a first run still needs Rust to build the program.
+  so a first install still builds the program, which needs Rust and a C compiler.
 
 ## Later
 
