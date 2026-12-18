@@ -270,7 +270,10 @@ pub fn machine(fence_bin: &Path, at: &Places) -> Vec<Check> {
             "sandbox",
             Status::Fail,
             format!("the sandbox program is missing: {}", fence_bin.display()),
-            vec!["Build the whole workspace: cargo build --workspace".into()],
+            vec![
+                "workroom-fence must be in the same folder as workroom. An install puts both there (scripts/install.sh);".into(),
+                "a build from source makes both: cargo build --workspace".into(),
+            ],
         )
     } else if !have_bwrap {
         check(
@@ -767,13 +770,20 @@ fn store_moved(set: &[(&str, String)]) -> Option<Check> {
 /// The checks as lines for a terminal.
 pub fn render(checks: &[Check]) -> String {
     let mut text = String::new();
+    // The names in one column, as wide as the longest of them.
+    let width = checks
+        .iter()
+        .map(|c| c.name.len())
+        .max()
+        .unwrap_or(0)
+        .max(14);
     for c in checks {
         let word = match c.status {
             Status::Pass => "ok  ",
             Status::Warn => "warn",
             Status::Fail => "FAIL",
         };
-        text.push_str(&format!("  {word}  {:<14} {}\n", c.name, c.words));
+        text.push_str(&format!("  {word}  {:<width$} {}\n", c.name, c.words));
         for line in &c.fix {
             text.push_str(&format!("          {line}\n"));
         }
@@ -797,6 +807,57 @@ pub fn all(
     let mut checks = machine(&fence_bin()?, &Places::system());
     checks.extend(configured(settings, home, port));
     Ok(checks)
+}
+
+/// How Workroom itself is installed, for `doctor` only: whether `workroom` on PATH is this program, and the service.
+/// A port that is taken is said again when the service is what holds it. Never a failure: it runs either way.
+fn install_checks(checks: &[Check]) -> Vec<Check> {
+    let mut out = Vec::new();
+    let this = std::env::current_exe()
+        .ok()
+        .and_then(|p| std::fs::canonicalize(p).ok());
+    if let Some(this) = &this {
+        let dir = this
+            .parent()
+            .map(|d| d.display().to_string())
+            .unwrap_or_default();
+        match crate::service::on_path() {
+            Some(p) if p == *this => {}
+            Some(p) => out.push(check(
+                "install",
+                Status::Warn,
+                format!("`workroom` on PATH is {}, not this one ({})", p.display(), this.display()),
+                vec!["Two copies can differ in version; keep one, or call this one by its path.".into()],
+            )),
+            None => out.push(check(
+                "install",
+                Status::Warn,
+                format!("{dir} is not on PATH, so `workroom` alone is not found"),
+                vec![
+                    format!("Add it: export PATH=\"{dir}:$PATH\"  (and the same line in ~/.profile)"),
+                    "Or install a copy of its own in ~/.local/bin: scripts/install.sh, or make install in a clone".into(),
+                ],
+            )),
+        }
+    }
+    let service = crate::service::summary("workroom");
+    if let Some(s) = &service {
+        let ours = s.words.contains(": active");
+        if ours
+            && checks
+                .iter()
+                .any(|c| c.name == "port" && c.status == Status::Warn)
+        {
+            out.push(check(
+                "port",
+                Status::Pass,
+                "taken by the Workroom service, as it should be",
+                vec![],
+            ));
+        }
+    }
+    out.extend(service);
+    out
 }
 
 /// `workroom doctor`.
@@ -826,13 +887,18 @@ pub fn main(args: &[String]) -> ExitCode {
         }
     }
     let checks = Settings::load().and_then(|s| all(&s, home.as_deref(), port));
-    let checks = match checks {
+    let mut checks = match checks {
         Ok(c) => c,
         Err(why) => {
             eprintln!("workroom doctor: {why}");
             return ExitCode::FAILURE;
         }
     };
+    let more = install_checks(&checks);
+    if more.iter().any(|c| c.name == "port") {
+        checks.retain(|c| c.name != "port");
+    }
+    checks.extend(more);
     let n = blocking(&checks);
     if json_out {
         println!("{:#}", crate::checks::list_json(&checks));
