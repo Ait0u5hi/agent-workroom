@@ -48,7 +48,8 @@ try {
   await b.wait("#t-flow", 20000);
   ok((await b.text("#t-flow-step")) === "Making", "the item's page names the step it is in", await b.text("#t-flow"));
   ok((await b.text("#t-flow-why")).length > 10, "it says why the workflow stopped", await b.text("#t-flow-why"));
-  ok(await b.evaluate("!!document.querySelector('#t-flow [data-outcome=done]')"), "the step's outcome is offered as a button");
+  // The outcome comes once the workflow has let go of the item, which can be a moment after it stopped for the person.
+  ok(await b.until("!!document.querySelector('#t-flow [data-outcome=done]')", "the step's outcome", 10000).then(() => true, () => false), "the step's outcome is offered as a button");
   await w.shot?.("flow-stopped.png");
 
   // Run this step again: the step is entered once more, by the person, and its agent runs again.
@@ -69,6 +70,7 @@ try {
 
   // While the item's agent works (here on a message the person sent it), no outcome is offered: the program would
   // refuse the choice. They come back when the turn ends.
+  await waitFor(async () => !(await flowOf(id)).busy, "the workflow to let go of the item");
   await post(`/api/tasks/${id}/prompt`, { text: "sleep 4" });
   await waitFor(async () => (await get(`/api/tasks/${id}`)).task.state === "working", "the agent to work");
   await b.until("!document.querySelector('#t-flow [data-outcome]')", "the outcomes to go while the agent works", 3000);
@@ -103,6 +105,8 @@ try {
   await b.until("!!document.querySelector('#t-flow-finish')", "Finish in the bar", 15000).catch(() => {});
   ok((await b.text("#t-state")) === "done: finish to merge" && /Done in its workflow \(Finished\): finish it to merge its work into main\./.test(await b.text("#t-note")),
     "once its workflow ends with the work not merged, the head and the note say Finish is left, and into which branch", `${await b.text("#t-state")} | ${await b.text("#t-note")}`);
+  // The bar's note can come a moment after Finish, once the workflow has let go of the item.
+  await b.until("/What is left is yours/.test(document.querySelector('#t-flow-why')?.innerText ?? '')", "the bar's note on what is left", 15000).catch(() => {});
   ok(/The workflow ended in Finished\. What is left is yours/.test(await b.text("#t-flow-why")) && /Finish: add to main/.test(await b.text("#t-flow-finish")),
     "the workflow bar says what is left, and offers Finish", await b.text("#t-flow"));
   await w.shot?.("flow-finish-left.png");
@@ -125,6 +129,7 @@ try {
   // message does not make it go on, so the group's line still says the stop, as a failure.
   const stopped = (await post("/api/tasks", { project_id: pid, title: "Stops then hears", prompt: "say hi", workflow: "make-and-look" })).id;
   await waitFor(async () => (await flowOf(stopped)).needs_person, "the second item's workflow to stop");
+  await waitFor(async () => !(await flowOf(stopped)).busy, "the workflow to let go of the second item");
   await post(`/api/tasks/${stopped}/prompt`, { text: "Have another look." });
   await waitFor(async () => (await get(`/api/tasks/${stopped}`)).events.some((e) => e.kind === "note" && /^You wrote/.test(e.data?.text ?? "")), "the message in the item");
   await b.goto(`${w.url}#task-${stopped}`);
