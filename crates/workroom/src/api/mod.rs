@@ -30,12 +30,16 @@ use crate::password;
 use crate::settings::{self, Settings};
 
 // The parts of the module, whose items are named as the module's own.
+mod conn;
+use conn::Conn;
 mod gate;
 use gate::*;
 mod http;
 use http::*;
 mod routes;
 use routes::*;
+mod secure;
+use secure::*;
 
 pub const DEFAULT_PORT: u16 = 7480;
 const MAX_HEAD: usize = 64 * 1024;
@@ -74,6 +78,8 @@ struct Request {
     query: HashMap<String, String>,
     headers: HashMap<String, String>,
     body: Vec<u8>,
+    /// It came over HTTPS, to Workroom itself.
+    secure: bool,
 }
 
 /// Is this request addressed to this machine's own loopback name, at this port?
@@ -255,7 +261,19 @@ fn hook_body_limit(known: bool) -> usize {
     }
 }
 
-fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, peer: Peer, port: u16) {
+fn handle(
+    engine: Arc<Engine>,
+    gate: Arc<Gate>,
+    tcp: TcpStream,
+    peer: Peer,
+    port: u16,
+    https: Option<Arc<crate::https::Served>>,
+) {
+    let mut stream = Conn::open(
+        tcp,
+        https.as_ref().map(|h| &h.config),
+        Duration::from_secs(30),
+    );
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     // Another account on this machine is refused before it says anything, as it always was, unless a password lets
     // it sign in. Where there are hooks its request is read first: a sender on this
@@ -296,6 +314,43 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, peer: Pee
             (405, json!({"error": "a hook takes POST"}))
         };
         return respond_json(&mut stream, status, &said);
+    }
+    if let Some(https) = &https {
+        // What a device needs to trust Workroom's local authority, to anyone, over plain HTTP too: it is fetched
+        // before the device can trust the HTTPS page.
+        if req.method == "GET" {
+            match req.path.as_str() {
+                "/https" => return respond_https_page(&mut stream, &req, https, port),
+                "/workroom-ca.crt" => {
+                    return match &https.source {
+                        crate::https::Source::Local { authority, .. } => respond_with(
+                            &mut stream,
+                            200,
+                            "application/x-x509-ca-cert",
+                            authority,
+                            "Content-Disposition: attachment; filename=\"workroom-ca.crt\"\r\n",
+                        ),
+                        crate::https::Source::Own { .. } => respond(
+                            &mut stream,
+                            404,
+                            "text/plain; charset=utf-8",
+                            b"this Workroom serves a certificate of its own, not one of its local authority\n",
+                        ),
+                    };
+                }
+                "/signin.css" | "/design/theme.css" if !stream.secure() => {
+                    if let Some((kind, text)) = asset(&req.path) {
+                        return respond(&mut stream, 200, kind, text.as_bytes());
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Plain HTTP is for this machine's own browser at its own address, which the browser counts as secure. Any
+        // other plain request is sent to the same address over HTTPS, before anything else is read from it.
+        if !stream.secure() && !addressed_here(&req.headers, port) {
+            return to_https(&mut stream, &req);
+        }
     }
     if !own(peer, &req, port) {
         let Some(hash) = gate.password() else {
@@ -367,7 +422,7 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, peer: Pee
     }
 }
 
-fn stream_peer(stream: &TcpStream) -> String {
+fn stream_peer(stream: &Conn) -> String {
     stream
         .peer_addr()
         .map(|a| a.ip().to_canonical().to_string())
@@ -383,6 +438,7 @@ impl Request {
             query: HashMap::new(),
             headers: HashMap::new(),
             body: Vec::new(),
+            secure: false,
         }
     }
 
@@ -454,6 +510,7 @@ fn restart(engine: &Arc<Engine>) -> R<Value> {
     settings::check_all(&s, None).map_err(|e| no(409, format!("Not restarted: {e}")))?;
     let host = settings::host(given.host.clone(), &s)
         .map_err(|e| no(409, format!("Not restarted: {e}")))?;
+    crate::https::load(&s, host).map_err(|e| no(409, format!("Not restarted: https: {e}")))?;
     // A start on any free port (`--port 0`) comes back on the port it has now, so the page finds it again.
     let mut words = words;
     if given.port == Some(0) {
@@ -541,6 +598,9 @@ fn start(words: &[String]) -> Result<(), String> {
     for why in &agents.left_out {
         eprintln!("workroom: warning: {why}");
     }
+    let https = crate::https::load(&settings, host)
+        .map_err(|e| format!("https: {e}"))?
+        .map(Arc::new);
     let listener = TcpListener::bind((host, port)).map_err(|e| {
         format!(
             "cannot listen on {}: {e} (is another Workroom running? try --port)",
@@ -571,6 +631,8 @@ fn start(words: &[String]) -> Result<(), String> {
         shown_at(here, port)
     );
     let gate = Arc::new(Gate::new(settings.path.clone()));
+    let scheme = if https.is_some() { "https" } else { "http" };
+    let at = outward(host).map_or("THIS-MACHINE".to_string(), |ip| shown_at(ip, port));
     if !host.is_loopback() {
         println!(
             "  open to other machines on {}: a browser there signs in with the page password",
@@ -578,13 +640,30 @@ fn start(words: &[String]) -> Result<(), String> {
         );
         if gate.password().is_none() {
             let code = gate.open_setup()?;
-            let at = outward(host).map_or("THIS-MACHINE".to_string(), |ip| shown_at(ip, port));
             println!("  no page password yet: open this link once, in the browser you will use, to choose one");
             println!(
                 "  (it works until it is used or Workroom stops; only this terminal shows it):"
             );
-            println!("  http://{at}/#setup={code}");
+            println!("  {scheme}://{at}/#setup={code}");
         }
+    }
+    match https.as_deref().map(|h| &h.source) {
+        Some(crate::https::Source::Local {
+            name, fingerprint, ..
+        }) => {
+            println!("  https: signed by Workroom's local authority \"{name}\"");
+            println!("    SHA-256 {fingerprint}");
+            println!(
+                "    to trust it on a phone or another computer, open http://{at}/https there"
+            );
+        }
+        Some(crate::https::Source::Own { cert }) => {
+            println!("  https: with your certificate {}", cert.display());
+        }
+        None if !host.is_loopback() => {
+            println!("  https: off, so browsers elsewhere keep the microphone and the clipboard from the page");
+        }
+        None => {}
     }
     println!("  home:  {}", home.display());
     println!("  agent: {program} (in a bubblewrap sandbox)");
@@ -611,12 +690,12 @@ fn start(words: &[String]) -> Result<(), String> {
         let Some(slot) = open.take(from.as_deref()) else {
             continue;
         };
-        let (engine, gate) = (engine.clone(), gate.clone());
+        let (engine, gate, https) = (engine.clone(), gate.clone(), https.clone());
         let _ = std::thread::Builder::new()
             .name("http".into())
             .spawn(move || {
                 let _slot = slot;
-                handle(engine, gate, stream, peer, port)
+                handle(engine, gate, stream, peer, port, https)
             });
     }
     Ok(())
