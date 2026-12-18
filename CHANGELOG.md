@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Finishing a task of the project Workroom itself was built from (the running program lies in its folder) says that
+  the running program and page are not changed by the merge, and what to do: build it again, then Restart Workroom.
 - A project's check command, prepare step and carried folders are changed in the project's settings, under Check
   after each turn, beside the rest it sets of its own; the Projects table under Tasks shows the check in short, with
   Change.
