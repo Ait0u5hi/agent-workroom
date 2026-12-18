@@ -911,11 +911,16 @@ rules, sandbox and network as any other. It is held to reading only when its ste
 
 The page's model, thinking and command menus show what the task's agent said it offers, kept with the task
 (`tasks.agent_report`). An `agent_report` event of the task holds only what changed in it (after a turn, how
-full the conversation is), so the list of commands is not repeated with every turn. For a task that has not run yet they show what the agent said when Workroom started: each agent
-of the settings is asked once then, with no prompt and no sign-in, in an empty folder (see "The agent program itself,
-when Workroom starts" in [architecture.md](architecture.md)), and, if that did not work, the newest report of a task of
-the same agent. Claude Code answers without a sign-in. Antigravity CLI and Copilot CLI want their sign-in before they
-open a conversation, so for them only what `initialize` says is known before their first turn.
+full the conversation is), so the list of commands is not repeated with every turn. For a task that has not run yet they
+show what the agent offers to every task of it, kept in the database's `agent_offers` table by the agent's id, its
+program as named and the words it is started with: each agent of the settings is asked once at Workroom's start, with
+no prompt and no sign-in, in an empty folder (see "The agent program itself, when Workroom starts" in
+[architecture.md](architecture.md)), and each turn's report puts what it says of models, thinking levels and commands
+over that. What a program said is kept across restarts; an agent whose program or words change is another row, so the
+old program's models are never offered for the new one. The page's state reads it from memory, not from task rows.
+Claude Code answers without a sign-in. Antigravity CLI and Copilot CLI want their sign-in before they open a
+conversation, so for them only what `initialize` says is known before their first turn, and what their last turn said
+is kept beside it.
 
 - **Claude Code** answers an `initialize` control request, sent before the prompt and costing no call to the model,
   with its models (each with its effort levels) and its commands, the project's own included. Its account, which the

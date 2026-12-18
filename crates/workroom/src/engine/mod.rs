@@ -602,8 +602,9 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<String>>>,
-    /// What each agent said it offers when Workroom started, by the agent's name (see `probe`).
-    offers: Mutex<HashMap<String, Value>>,
+    /// What each agent said it offers, at Workroom's start or in a turn, by the agent's name, program and words, as
+    /// the `agent_offers` table keeps it (see `probe`).
+    offers: Mutex<probe::Offers>,
     /// The agents as the settings file says now, the file as it was when they were read, and why the file as it is
     /// now could not be used, when it could not (the agents before it stay).
     agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
@@ -736,7 +737,7 @@ impl Engine {
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
-            offers: Mutex::new(HashMap::new()),
+            offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),
             flowing: Mutex::new(HashSet::new()),
             commands: Mutex::new(HashMap::new()),
@@ -770,6 +771,7 @@ impl Engine {
         engine.rooms_after_restart();
         engine.drop_open_grants();
         engine.news_sync();
+        engine.load_offers();
         engine.probe_agents();
         engine.start_schedules();
         Ok(engine)

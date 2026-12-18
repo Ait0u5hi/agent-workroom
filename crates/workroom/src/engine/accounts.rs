@@ -419,7 +419,7 @@ impl Engine {
         // became another program or is gone: what its old program offered is forgotten first, as the asking skips
         // an id it has an answer for.
         if let Some(id) = changed {
-            lock(&self.offers).remove(id);
+            self.forget_offers(id);
         }
         self.probe_agents();
         Ok(file)

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- What each agent offers (models, thinking levels, commands) is kept in an `agent_offers` table by the agent's id,
+  program and start words, so it survives a restart (an Antigravity or Copilot agent's models stay in New task's menu
+  after its last turn), is never shown for a changed program, and `GET /api/state` no longer reads 200 task rows (#219).
 - Named ACP profiles: an account of an open ACP agent (`kind = "acp"`) can now name its own start words (`args`),
   network list (`egress`) and sign-in file (`login_file`), so several ACP programs, or one program on different models,
   run side by side, each under its own id in `agent.kinds` and New task's Agent menu, asked at start under that id, and

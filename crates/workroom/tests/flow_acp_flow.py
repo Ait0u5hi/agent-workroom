@@ -359,6 +359,19 @@ def acp_flow(base, others):
               "the profile that names a sign-in file is shown it as its conversation opens, and the other none", str(said)[:600])
         check("fast.example.com:443" in said["fast"][1] and "Network: none" in said["slow"][1],
               "each profile's sandbox reaches its own network list and nothing of the other's", str(said)[:600])
+        # What a profile offered in its turn is kept in the agent_offers table, by its program and words (#219): after a
+        # restart, whose ask cannot open a conversation without the sign-in, its models are still offered.
+        w.kill(signal.SIGTERM); w.start()
+        kept = until(lambda: [r for r in [w.ok("GET", "/api/state")["agent_reports"].get("fast")] if r and r.get("why")], "the fast profile asked again", 30)
+        check(kept and [m["value"] for m in kept[0].get("models", [])] == ["fast", "smart"],
+              "what a profile's turn offered is kept across a restart, though the ask at start could not open a conversation", str(kept)[:400])
+        # Its words changed while Workroom was stopped: another program as far as offers go, so the old models are not shown.
+        w.kill(signal.SIGTERM)
+        cfg.write_text(cfg.read_text().replace("--profile fast ", "--profile faster "))
+        w.start()
+        fresh = until(lambda: [r for r in [w.ok("GET", "/api/state")["agent_reports"].get("fast")] if r and r.get("why")], "the changed profile asked", 30)
+        check(fresh and "models" not in fresh[0],
+              "a profile whose words changed does not offer what its old words offered", str(fresh)[:400])
         w.kill(signal.SIGTERM)
 
     for fn in (probed, one, four, notes, caches, two, quota, script, three, asked, profiles):
