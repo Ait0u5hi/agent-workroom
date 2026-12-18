@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- New task takes attachments as the reply box does (Attach files, a paste, a drop), and they go with the task's
+  prompt. A file that is neither text nor a picture (a PDF, a spreadsheet) is no longer refused: it is saved in the
+  agent's work copy as `.workroom/attachments/NAME`, kept out of commits, and the message tells the agent its path.
 - An agent can propose a follow-up task with Workroom's `propose_task` tool: it waits in Needs you until you start
   it or dismiss it, and nothing starts by itself (#256).
 - An ACP agent (Antigravity CLI, Copilot CLI, Hermes Agent, any other) can ask you a question mid-turn with Workroom's

@@ -518,9 +518,10 @@ try {
   await b.until(chip("notes-to-attach.txt"), "the attached file's chip", 5000).catch(() => {});
   ok(await b.evaluate(chip("notes-to-attach.txt")) && await b.evaluate("!document.querySelector('#cm-chips').hidden") && chooserMode === "selectMultiple",
     "Attach files or images in + opens the file chooser (for one file or more), and the file picked there is attached as a chip after the menu has closed", `${chooserMode} ${await b.text("#cm-chips")}`);
+  // One that is neither words nor a picture goes too: the server saves it in the work copy for the agent (issue 250).
   await choose(`${base}/not-words.bin`);
-  await b.until("/not a text file/.test(document.querySelector('#toast')?.innerText ?? '')", "the refusal", 5000).catch(() => {});
-  ok(/not-words\.bin is not a text file/.test(await b.text("#toast")) && !(await b.evaluate(chip("not-words.bin"))), "a picked file that is neither words nor a picture is refused, and the toast says why", await b.text("#toast"));
+  await b.until(chip("not-words.bin"), "the binary file's chip", 5000).catch(() => {});
+  ok(await b.evaluate(chip("not-words.bin")), "a picked file that is neither words nor a picture is attached, as a file for the work copy", await b.text("#cm-chips"));
   await b.send("Page.setInterceptFileChooserDialog", { enabled: false });
   // A picture pasted into the box (Ctrl+V of a screenshot) is attached too, and the box gets no words from it.
   const wordsBefore = await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).textContent`);

@@ -16,6 +16,7 @@ import { Brain, Check, ListTodo, Star } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { StatePill } from "../task/pills";
+import { chipLetters, filesIn, readAttachment, wireOf, type Picked } from "./attach";
 
 // ---- what the page hands over
 export type Choice = { value: string; name: string; sub?: string; on?: boolean; inUse?: boolean; disabled?: boolean; ico?: string };
@@ -54,20 +55,10 @@ export type Bridge = {
   toast(text: string, bad?: boolean): void;
 };
 
-// ---- attachments: text files go as text, pictures as base64 made no larger than models read. A past task's summary is
-// a text file that names its task: the server builds the summary again from the task as the message is taken.
-type Picked = { name: string; text?: string; type?: string; data?: string; url?: string; size: number; task?: number };
+// ---- attachments: read as attach.ts says (shared with New task). A past task's summary is a text file that names its
+// task: the server builds the summary again from the task as the message is taken.
 const picked = new WeakMap<File, Picked>();
 const summaries = new WeakMap<File, number>();
-async function shrink(file: File): Promise<string> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, 1568 / Math.max(bitmap.width, bitmap.height));
-  if (scale === 1 && file.size < 900_000) return new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.readAsDataURL(file); });
-  const c = document.createElement("canvas");
-  c.width = Math.round(bitmap.width * scale); c.height = Math.round(bitmap.height * scale);
-  c.getContext("2d")!.drawImage(bitmap, 0, 0, c.width, c.height);
-  return c.toDataURL("image/jpeg", 0.85);
-}
 function attachments(view: () => View, bridge: Bridge): AttachmentAdapter {
   return {
     // Every file comes to `add`, which says what it refuses. assistant-ui reads "*" as any file; "*/*" matches no type
@@ -75,20 +66,13 @@ function attachments(view: () => View, bridge: Bridge): AttachmentAdapter {
     accept: "*",
     async add({ file }) {
       const v = view();
-      const refuse = (why: string): never => { bridge.toast(why, true); throw new Error(why); };
-      if (/^image\/(png|jpeg|gif|webp)$/.test(file.type)) {
-        if (!v.images) refuse("This agent does not take images. Describe it in words, or attach a text file.");
-        const url = await shrink(file);
-        const data = url.split(",")[1] ?? "";
-        if (data.length > 1_400_000) refuse(`${file.name} is too large, even made smaller.`);
-        picked.set(file, { name: file.name || "pasted-image.png", type: url.slice(5, url.indexOf(";")), data, url, size: data.length * 0.75 });
-      } else {
-        if (file.size > 200 * 1024) refuse(`${file.name} is larger than 200 KB. Point at it with @ if it is in the project.`);
-        const text = await file.text();
-        if (text.includes("\0")) refuse(`${file.name} is not a text file. Only text files and images can be attached.`);
-        picked.set(file, { name: file.name, text, size: file.size, task: summaries.get(file) });
+      const task = summaries.get(file);
+      let p: Picked;
+      if (task != null) p = { name: file.name, text: await file.text(), size: file.size, task };
+      else {
+        try { p = await readAttachment(file, v.images); } catch (e) { const why = (e as Error).message; bridge.toast(why, true); throw e; }
       }
-      const p = picked.get(file)!;
+      picked.set(file, p);
       return { id: crypto.randomUUID(), type: p.url ? "image" : "document", name: p.name, contentType: file.type, file, status: { type: "requires-action", reason: "composer-send" } } satisfies PendingAttachment;
     },
     async remove() {},
@@ -103,8 +87,7 @@ function body(m: AppendMessage): [string, unknown[]] {
   const text = m.content.map((p) => (p.type === "text" ? p.text : "")).join("");
   const files = (m.attachments ?? []).map((a) => {
     const p = a.file ? picked.get(a.file) : undefined;
-    if (p?.task != null) return { name: p.name, task: p.task };
-    return p?.text != null ? { name: p.name, text: p.text } : { name: p?.name ?? a.name, type: p?.type, data: p?.data };
+    return p ? wireOf(p) : { name: a.name };
   });
   return [text, files];
 }
@@ -358,8 +341,7 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
   // A paste that holds files (a screenshot, a copied picture) attaches them; one of words alone is left to the input.
   const pasted = (e: ClipboardEvent) => {
     if (v.plusDisabled) return;
-    const cd = e.clipboardData;
-    const files = cd?.files?.length ? [...cd.files] : [...(cd?.items ?? [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter((f): f is File => !!f);
+    const files = filesIn(e.clipboardData);
     if (!files.length) return;
     e.preventDefault(); e.stopPropagation();
     take(files);
@@ -385,7 +367,7 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
                 <AttachmentPrimitive.Root className="cm-chip" title={attachment.name} data-task={attachment.file ? summaries.get(attachment.file) : undefined}>
                   {attachment.file && picked.get(attachment.file)?.url ? <img src={picked.get(attachment.file)!.url} alt="" />
                     : attachment.file && summaries.has(attachment.file) ? <span className="ic" title="A task's summary"><ListTodo className="size-3.5" aria-hidden="true" /></span>
-                    : <span className="ic">{(attachment.name.split(".").pop() ?? "").slice(0, 3)}</span>}
+                    : <span className="ic">{chipLetters(attachment.name)}</span>}
                   <span className="nm"><AttachmentPrimitive.Name /></span>
                   <AttachmentPrimitive.Remove aria-label={`Take ${attachment.name} off the message`}>×</AttachmentPrimitive.Remove>
                 </AttachmentPrimitive.Root>
@@ -420,7 +402,7 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
             </DropdownMenuItem>
             <Opt c={{ value: "at", ico: "@", name: "Point at a file in the work copy", sub: "The agent is told where it is; nothing is copied" }} attr={{ "data-point": "" }}
               onClick={() => { const t = aui.composer().getState().text; aui.composer().setText(`${t}${t && !/\s$/.test(t) ? " " : ""}@`); }} />
-            <Foot>You can also paste or drop a picture into the box.</Foot>
+            <Foot>You can also paste or drop files into the box.</Foot>
           </Menu>
           <Menu kind="mode" open={open} setOpen={setOpen} trigger={
             <DropdownMenuTrigger id="cm-mode" className={`cm-tb ${v.mode.cls}${v.mode.short ? " has-short" : ""}`} disabled={v.closed} title={v.mode.title}><Label ico={v.mode.ico} main={v.mode.words} short={v.mode.short} /></DropdownMenuTrigger>}>
