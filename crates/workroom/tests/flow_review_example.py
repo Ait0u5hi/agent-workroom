@@ -97,7 +97,7 @@ def review_example(base, others):
         check(to == {"agent": "", "name": "", "account": "claude", "of": "item", "access": "write", "step": "approval", "by": "message"}
               and (v["task"]["named_agent"], v["task"]["agent_name"]) == ("", ""),
               "after a review the item's agent is still the one it was made with, and its view says a message goes to that agent, not to the reviewer", json.dumps([to, v["task"].get("agent_on")]))
-        h.ok("POST", f"/api/tasks/{a}/prompt", {"text": "writenow mine.txt asked\nsay the item's own agent answered"})
+        h.prompt(a, "writenow mine.txt asked\nsay the item's own agent answered")
         v = h.wait(a, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
         told = [e["data"] for e in v["events"] if e["kind"] == "prompt"][-1]
         took = h.entries("task.agent", task=a)
@@ -124,7 +124,7 @@ def review_example(base, others):
         # (the last one it was in whose agent changes the work: not the reviewer's, which only reads), so the steps
         # after that one run again on the new change; and the new commit is named after the new work.
         n_moves = len(h.entries("task.move", task=a))
-        h.ok("POST", f"/api/tasks/{a}/prompt", {"text": "Add the notes file\nwritenow notes.txt more"})
+        h.prompt(a, "Add the notes file\nwritenow notes.txt more")
         v = h.wait(a, at("approval"), secs=120)
         mv = [(e["actor"], e["detail"]["from"], e["detail"]["to"], e["detail"].get("by", "")) for e in h.entries("task.move", task=a)][n_moves:]
         starts = [e["detail"]["agent"] for e in h.acted(a, "start_agent")][2:]
@@ -143,7 +143,7 @@ def review_example(base, others):
         h.ok("POST", f"/api/tasks/{a}/outcome", {"word": "approve"})
         merged = h.finish(a)
         n_moves, n_starts = len(h.entries("task.move", task=a)), len(h.acted(a, "start_agent"))
-        h.ok("POST", f"/api/tasks/{a}/prompt", {"text": "say there is nothing to change"})
+        h.prompt(a, "say there is nothing to change")
         v = h.wait(a, lambda v: v["task"]["state"] == "merged" and len(v["turns"]) == 6 and rested(v), secs=60)
         time.sleep(0.5)
         v = h.task(a)
@@ -163,7 +163,7 @@ def review_example(base, others):
         v = h.wait(c, lambda v: v["task"]["step"] == "review" and rested(v) and v["workflow"]["needs_person"], secs=90)
         to = v["workflow"]["reply_to"]
         reviewers = v["sessions"][0]["agent_session"]
-        h.ok("POST", f"/api/tasks/{c}/prompt", {"text": "writenow sneak.txt x\nsay the reviewer answered"})
+        h.prompt(c, "writenow sneak.txt x\nsay the reviewer answered")
         v = h.wait(c, lambda v: idle(v) and len(v["turns"]) == 3, secs=60)
         check(to == {"agent": "reviewer", "name": "Reviewer", "account": "claude", "of": "step", "access": "read", "step": "review", "by": "message"}
               and v["sessions"][0]["agent_session"] == reviewers and h.entries("task.agent", task=c) == [] and "could not write sneak.txt" in " ".join(says(v))
