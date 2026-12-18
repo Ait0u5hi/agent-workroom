@@ -156,7 +156,7 @@ impl Engine {
     /// Why `dir` may not be a project, when an account's login folder is in it or it is in one: git would take the
     /// sign-in into a commit, and a task's work copy would show it to the agent.
     pub(crate) fn login_in(&self, dir: &Path) -> Result<(), String> {
-        settings::logins_outside(&self.agents().accounts, &[dir.to_path_buf()])
+        settings::logins_outside(&self.agents(), &[dir.to_path_buf()])
     }
 
     /// Each kind's default login and every account of the settings file. The programs are asked at the same time.

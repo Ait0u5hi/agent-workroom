@@ -693,7 +693,7 @@ impl Engine {
             .iter()
             .filter_map(|r| r["path"].as_str().map(PathBuf::from))
             .collect();
-        crate::settings::logins_outside(&cfg.agents.accounts, &projects)?;
+        crate::settings::logins_outside(&cfg.agents, &projects)?;
         let store = Store::open(&crate::paths::db_file(&home))?;
         let record = Record::new(crate::paths::record_file(&home));
         let agents = (
@@ -936,7 +936,7 @@ impl Engine {
             crate::settings::check_all(&s, None)?;
             let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
             // The projects this Workroom knows, besides the file's own: no login folder is in one.
-            crate::settings::logins_outside(&agents.accounts, &projects)?;
+            crate::settings::logins_outside(&agents, &projects)?;
             Ok(agents)
         });
         now.0 = seen;

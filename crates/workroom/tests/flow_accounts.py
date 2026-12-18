@@ -57,6 +57,21 @@ def accounts(base, others):
               "a folder that holds an account's login folder, or lies in one, is not made a project, nor a repository",
               str(said) + str(said2) + str(seen["checks"][:1]))
         shutil.rmtree(under)
+        # The same for a sign-in file set by hand (agent.login_file), and for a kind's default sign-in: a folder that
+        # holds it is not made a project.
+        held = new_repo(base / "repo-holds-sign-in")
+        (held / "keep").mkdir(); (held / "keep" / "credentials.json").write_text("custom sign-in\n")
+        hl = Workroom(base / "h-acct-login-file", {"WORKROOM_CONFIG": str(base / "no-acct-settings.toml"), "HOME": str(me),
+                                                   "WORKROOM_AGENT_LOGIN_FILE": str(held / "keep" / "credentials.json")})
+        hl.start(); others.append(hl)
+        status, said = hl.call("POST", "/api/projects", {"path": str(held)})
+        claude_dir = me / ".claude"
+        subprocess.run(["git", "init", "-q", str(claude_dir)], check=True)
+        status2, said2 = hl.call("POST", "/api/projects", {"path": str(claude_dir)})
+        shutil.rmtree(claude_dir / ".git")
+        hl.kill(signal.SIGTERM)
+        check(status == 400 and "sign-in" in said.get("error", "") and status2 == 400 and "sign-in" in said2.get("error", ""),
+              "a folder that holds the agent's sign-in file, or a kind's default one, is not made a project", str(said) + str(said2))
         # An account written by hand with its login folder in a project of the database: the file is not used.
         kept = cfg.read_text()
         cfg.write_text(kept + '\n[accounts.d]\nkind = "claude"\nlogin_dir = "~/site/.d"\n')

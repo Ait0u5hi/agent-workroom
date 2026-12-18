@@ -121,8 +121,11 @@ pub fn accounts_of(
 
 /// Refuses an account whose login folder meets one of `projects`, the project folders a running Workroom knows
 /// (its database's), besides those of the file that [`accounts_of`] looks at: a login is kept outside every project,
-/// where git would take the sign-in into a commit and a task's work copy would show it to the agent.
-pub fn logins_outside(accounts: &[Account], projects: &[PathBuf]) -> Result<(), String> {
+/// where git would take the sign-in into a commit and a task's work copy would show it to the agent. The same holds
+/// for every sign-in file of `agents`: each account's, the one set by hand (`agent.login_file`, for every project or
+/// one), and each kind's default one in the home folder.
+pub fn logins_outside(agents: &Agents, projects: &[PathBuf]) -> Result<(), String> {
+    let accounts = &agents.accounts;
     for account in accounts {
         let Some(login) = &account.login_dir else {
             continue;
@@ -135,6 +138,34 @@ pub fn logins_outside(accounts: &[Account], projects: &[PathBuf]) -> Result<(), 
                 "[{ACCOUNTS}.{}]: its login folder {} meets the project {}; a login is kept outside every project",
                 account.id,
                 login.display(),
+                project.display()
+            ));
+        }
+    }
+    let mut files: Vec<PathBuf> = accounts.iter().filter_map(Account::login_file).collect();
+    files.extend(
+        std::iter::once(&agents.every)
+            .chain(agents.projects.values())
+            .chain(agents.choices.values())
+            .filter_map(|a| a.login_file.clone()),
+    );
+    if let Some(home) = &agents.every.user_home {
+        files.extend(
+            AgentKind::ALL
+                .iter()
+                .filter_map(|k| k.sign_in())
+                .map(|f| home.join(f)),
+        );
+    }
+    for file in &files {
+        if let Some(project) = projects
+            .iter()
+            .find(|p| agent::accounts::folders_meet(file, p))
+        {
+            return Err(format!(
+                "the sign-in file {} lies in the project {}; a sign-in is kept outside every project, where git \
+                 would take it into a commit",
+                file.display(),
                 project.display()
             ));
         }
