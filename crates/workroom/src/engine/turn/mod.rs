@@ -395,6 +395,8 @@ impl Engine {
                         if let Err(e) = me.begin_turn_with(ctx.sid, &again, "workroom", extra) {
                             me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
                             me.set_task(ctx.task_id, TaskState::Idle, &e.text);
+                            // A team chat waiting for this agent's answer is told none comes, and goes on.
+                            me.room_turn_lost(ctx.task_id, ctx.turn_id, &format!("it could not be started again: {}", e.text));
                         }
                     } else if me.waits_for_reset(ctx.sid) {
                         // Cut by the account's usage limit: the turn starts again once the limit resets, and what
@@ -417,6 +419,7 @@ impl Engine {
                 }));
                 if ran.is_err() {
                     me.abandon_turn(&live, &ctx, "Workroom hit a fault of its own in this turn");
+                    me.room_turn_lost(ctx.task_id, ctx.turn_id, "Workroom hit a fault of its own in this turn");
                 }
             });
         if let Err(e) = started {

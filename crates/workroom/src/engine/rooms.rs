@@ -537,6 +537,46 @@ impl Engine {
             return;
         }
         let next = queue[0];
+        // A member whose chat was discarded (or merged) answers no more: it leaves the line, and the room says so,
+        // before anything is made for a turn it cannot take.
+        let task = self.row("tasks", next).unwrap_or(Value::Null);
+        if TaskState::is_closed(&task) {
+            queue.remove(0);
+            let name = members
+                .iter()
+                .find(|m| m["task_id"] == next)
+                .and_then(|m| m["name"].as_str())
+                .unwrap_or("The agent");
+            let _ = self.room_line(
+                id,
+                "workroom",
+                next,
+                &format!(
+                    "{name}'s own chat was {}, so it does not answer in this team chat any more.",
+                    task["state"].as_str().unwrap_or("closed")
+                ),
+                json!({"kind": "left"}),
+            );
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE rooms SET queue = ?1 WHERE id = ?2",
+                    params![serde_json::to_string(&queue).unwrap_or_default(), id],
+                )
+            });
+            if queue.is_empty() {
+                let _ = self.room_line(
+                    id,
+                    "workroom",
+                    0,
+                    "Settled: nobody else was asked.",
+                    json!({"kind": "settled"}),
+                );
+            }
+            drop(_one);
+            self.room_changed(id);
+            return self.room_next(id);
+        }
         if matches!(self.running_session(next), Ok(Some(_))) {
             return;
         }
@@ -680,6 +720,23 @@ impl Engine {
     /// and the next one in the line speaks. A turn the room did not start (the person wrote to the agent's own chat)
     /// adds nothing to the room, but frees the agent to answer.
     pub(super) fn room_turn_end(self: &Arc<Self>, task_id: i64, turn_id: i64, said: &str) {
+        self.room_turn_over(task_id, turn_id, said, None);
+    }
+
+    /// A turn of a room's agent ended where nothing follows a turn: the retry Workroom starts after a lost sign-in
+    /// could not start, or Workroom gave the turn up. The room is told the agent could not answer and goes on with
+    /// the next in line, so it does not wait for an answer that never comes.
+    pub(super) fn room_turn_lost(self: &Arc<Self>, task_id: i64, turn_id: i64, why: &str) {
+        self.room_turn_over(task_id, turn_id, "", Some(why));
+    }
+
+    fn room_turn_over(
+        self: &Arc<Self>,
+        task_id: i64,
+        turn_id: i64,
+        said: &str,
+        lost: Option<&str>,
+    ) {
         let Ok(task) = self.row("tasks", task_id) else {
             return;
         };
@@ -698,10 +755,11 @@ impl Engine {
             if room["current"].as_i64() == Some(task_id) {
                 let turn = self.row("turns", turn_id).unwrap_or(Value::Null);
                 let text = said.trim();
-                if turn["state"] == "failed" || text.is_empty() {
-                    let why = turn["outcome"]
-                        .as_str()
-                        .filter(|o| !o.is_empty())
+                // Only a turn that finished is an answer: one stopped from the agent's own chat, cut or failed
+                // holds part of one at most, and asks no teammate.
+                if lost.is_some() || turn["state"] != "done" || text.is_empty() {
+                    let why = lost
+                        .or(turn["outcome"].as_str().filter(|o| !o.is_empty()))
                         .unwrap_or("it ended with nothing said");
                     let _ = self.room_line(
                         id,
@@ -749,7 +807,8 @@ impl Engine {
                     )
                 });
                 let _ = self.rec("workroom", "room.turn", &format!("room/{id}"),
-                    json!({"task": task_id, "turn": turn_id, "state": turn["state"], "chars": text.chars().count()}));
+                    json!({"task": task_id, "turn": turn_id, "state": if lost.is_some() { json!("failed") } else { turn["state"].clone() },
+                        "chars": if lost.is_some() { 0 } else { text.chars().count() }}));
                 let after = self.room_row(id).unwrap_or(Value::Null);
                 if Self::room_queue(&after).is_empty() {
                     let _ = self.room_line(
@@ -792,6 +851,20 @@ impl Engine {
                 )
             });
             self.room_next(id);
+        }
+        // A room that waited for an agent busy in its own chat when Workroom stopped: that turn is gone now, and the
+        // line goes on.
+        let waiting = self
+            .db(|c| {
+                db::rows(
+                    c,
+                    "SELECT id FROM rooms WHERE current = 0 AND queue != '[]' AND queue != ''",
+                    [],
+                )
+            })
+            .unwrap_or_default();
+        for r in waiting {
+            self.room_next(r["id"].as_i64().unwrap_or(0));
         }
     }
 }

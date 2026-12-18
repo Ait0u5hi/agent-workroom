@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A team chat no longer waits forever for an agent whose answer cannot come: a turn whose retry after a lost sign-in
+  cannot start, or that Workroom gave up, is said to have ended without an answer, and the next in line goes on. A
+  turn stopped from the agent's own chat is no answer and asks no teammate. An agent whose own chat was discarded
+  leaves the line (nothing is made for it), and a team chat waiting for an agent busy in its own chat goes on after
+  a restart.
 - A team chat message is refused when any @handle in it names nobody in the team chat, and the refusal names each
   one (`@writer and @nobdy` no longer goes to the writer alone). An @word that goes on as a path or a dotted name
   (`@types/node`, `@example.org`), or that is in `code`, is no handle and is sent as it is. `@qa-` names an agent

@@ -17,7 +17,10 @@ do with each other's words is up to them and to you.
 2. The first agent in line answers. It is told who is in the team chat, everything said since it last spoke (by you
    and by its teammates; the newest 24,000 characters when that is more), and that it can ask a teammate by
    @mentioning it. Its answer goes into the team chat.
-3. Each teammate its answer @mentions joins the end of the line, once. The next in line answers, and so on.
+3. Each teammate its answer @mentions joins the end of the line, once. The next in line answers, and so on. Only
+   an answer that finished counts: a turn that failed, or that was stopped in the agent's own chat, is said in the
+   team chat to have ended without an answer, and asks nobody. An agent whose own chat was discarded leaves the line,
+   and the team chat says so.
 4. The round ends when nobody else was asked ("Settled"), when you press **Stop** (the answer being written is
    stopped, and nobody else is asked), or after 12 answers to one message of yours. Write again to go on.
 
@@ -37,7 +40,7 @@ A team chat is made with agents that can be used now: one whose file has a probl
 does not have, is refused, and nothing is made.
 
 If Workroom stops while an agent answers, the team chat says that answer was lost when Workroom starts again, and
-goes on with the next in line.
+goes on with the next in line. A team chat that was waiting for an agent busy in its own chat goes on too.
 
 ## The record
 
