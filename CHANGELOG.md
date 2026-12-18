@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A project that names a workflow for its new tasks can be moved to another organization from the Organizations page:
+  the move asks which of that organization's workflows its new tasks get, or none (its default), instead of being
+  refused with a command to type.
 - A turn cut by a restart of Workroom or by a Stop no longer reads "ready for you": the item's head, its note and its
   Needs you card say "interrupted by a restart" or "stopped", and that a follow-up goes on. Finish is still offered,
   but not as the main button, with a line that the last turn did not finish. The bell tells of a turn a restart cut

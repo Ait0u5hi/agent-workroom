@@ -40,12 +40,25 @@ try {
   await b.until(`fetch('/api/orgs').then((r) => r.json()).then((v) => v.orgs.find((o) => o.id === '${ORG}')?.about === 'Keeps the notes of every visit')`, "the edit to be saved");
   ok(true, "Edit changes its line about it");
 
-  // Put the project in it, from the project's menu.
+  // Put the project in it, from the project's menu. The project names a workflow of the built-in organization for its
+  // new tasks, which the new one has not got: the move asks which of the new one's workflows they get, or none (its
+  // default), instead of being refused with a command to type.
   const pid = w.project.id;
+  await post("/api/orgs/default/workflows", { text: ["schema: 1", "id: check-by-me", "name: Check by me", "start: todo", "", "steps:",
+    "  - id: todo", "    name: To do", "    category: backlog", "  - id: done", "    name: Done", "    category: done", ""].join("\n") });
+  await post(`/api/projects/${pid}/settings`, { key: "workflow", value: "check-by-me" });
   await b.wait(`[data-project="${pid}"] .project-org button`, 5000);
   await pick(`[data-project="${pid}"] .project-org`, "Field notes desk");
+  await b.wait("#org-move-go", 10000); await b.until("/None/.test(document.querySelector('#org-move')?.innerText ?? '')", "its workflows", 10000).catch(() => {});
+  const asked = await b.text("#org-move");
+  ok(/Move .* to Field notes desk/.test(asked) && /check-by-me/.test(asked) && /None/.test(asked) && (await get("/api/state")).projects.find((p) => p.id === pid)?.org !== ORG,
+    "moving a project that names a workflow asks which of the new organization's workflows it gets first, and moves nothing yet", asked);
+  await b.click("#org-move-go");
   await b.until(`fetch('/api/state').then((r) => r.json()).then((s) => s.projects.find((p) => p.id === ${pid})?.org === '${ORG}')`, "the project to be in it");
-  ok((await orgOf(ORG)).projects.includes(pid), "a project's menu puts it in the organization", JSON.stringify(await orgOf(ORG)));
+  await b.gone("#org-move", 10000).catch(() => {});
+  const moved = await get(`/api/projects/${pid}/settings`);
+  ok((await orgOf(ORG)).projects.includes(pid) && moved.workflow === null && moved.org === ORG && !(await b.evaluate("!!document.querySelector('#org-move')")),
+    "Move it puts the project in the organization, its new tasks on that organization's default workflow", JSON.stringify({ org: moved.org, workflow: moved.workflow, now: moved.workflow_now }));
 
   // Open switches to it and goes to its agents.
   await b.click(`[data-org=${ORG}] .org-open`);
