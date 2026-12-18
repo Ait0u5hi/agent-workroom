@@ -527,7 +527,7 @@ fn a_tool_folder_that_holds_a_second_accounts_sign_in_stops_the_settings() {
 }
 
 /// The settings that say `login_file = "none"` are a person's word, not a sign-in file that went missing;
-/// "Before you start" says the two apart (`consent.rs`).
+/// "Before you start" says the two apart (`consent/`).
 #[test]
 fn a_sign_in_the_settings_say_none_is_not_read_as_one_that_is_missing() {
     let me = accounts_home("sign-in-none");
