@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `workroom doctor` and the checks of a new project's folder no longer leave out a tool they found but cannot show
+  to agents (a Node.js inside a private folder such as one holding an agent's sign-in): they say it was found, why the
+  sandbox cannot be shown it, and how to install it in a folder of its own instead.
 - A task that started on an old copy is brought up to date where it is, without stopping it or starting a new task:
   Update from main is offered while a turn runs too, waits for the turn to end and is made then, before a message
   written meanwhile goes (also after a restart of Workroom). Update main on the "behind" note does the same for a task
