@@ -187,10 +187,12 @@ function FollowSteps({ ids, box }: { ids: string; box: RefObject<HTMLDivElement 
     if (!ready || fitted.current === ids) return;
     const initial = fitted.current === null;
     const duration = initial ? 0 : 200;
-    fitted.current = ids;
+    // Marked fitted only when the fit is made: a timer cleared first (the new box was not measured yet, so `ready`
+    // went false and back) leaves the steps unfitted, and the next run fits them.
     const t = setTimeout(() => {
       const el = box.current, nodes = rf.getNodes();
       if (!el || !nodes.length) return;
+      fitted.current = ids;
       const b = rf.getNodesBounds(nodes.map((n) => n.id));
       const [w, h] = [el.clientWidth, el.clientHeight];
       const zoom = Math.min(FIT.maxZoom, Math.max(FIT.minZoom, Math.min(w / (b.width * (1 + 2 * FIT.padding)), h / (b.height * (1 + 2 * FIT.padding)))));

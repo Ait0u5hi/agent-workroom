@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The workflow graph fits a changed set of steps in view even when the change lands while the graph's box is being
+  measured, instead of leaving the new steps out of view until the next change.
 - A browser that has chosen no organization works out where the work is once when the page opens: a turn that ends in
   another organization's project no longer switches the organization pages under you and closes a half-written new
   agent (or workflow, schedule or team chat).
