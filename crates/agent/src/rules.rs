@@ -347,7 +347,8 @@ fn each_part_covered(
 }
 
 /// The prefix to offer for "always allow" on a request to use `tool` to run `command`: its program and, when the next
-/// word is a plain word (a subcommand such as `test` in `cargo test`), that word too. On a line of several commands
+/// word is a plain word (a subcommand such as `test` in `cargo test`), that word too; a program that only starts
+/// another (`sudo`, `nohup`, `timeout 10`) is offered with the one it starts, never alone. On a line of several commands
 /// joined by pipes, `;`, `&&` or `||`, it is the one command in it that the `grants` already given do not cover and
 /// that does more than read, or reads where `rules` ask about that (`cd x && cargo test 2>&1 | tail` offers `cargo
 /// test`). None when no prefix could cover the line: a line this check cannot read through, or with more than one
@@ -383,9 +384,15 @@ pub fn suggest_prefix(
         None if is_simple(command) => command.split_whitespace().collect(),
         None => return None,
     };
-    let mut words = words.into_iter();
-    let program = words.next()?;
-    // A command that starts by setting a variable (`A=1 make`) is offered no prefix: the variable is the point of it.
+    // A program that only starts another (`sudo`, `nohup`, `env`, `timeout 10` ...) is looked through, with its
+    // options, to the one it starts: that one is offered as it would be alone, after them (`timeout 10 cargo test`).
+    let start = past_starters(&words)?;
+    // A command that sets a variable (`A=1 make`, `env A=1 make`) is offered no prefix: the variable is the point of it.
+    if words[..start].iter().any(|w| sets_variable(w)) {
+        return None;
+    }
+    let mut rest = words[start..].iter().copied();
+    let program = rest.next()?;
     if program.contains('=') {
         return None;
     }
@@ -397,20 +404,14 @@ pub fn suggest_prefix(
     // A program that runs whatever code it is handed (python3, node, bash ...) is never offered alone: "python3" would
     // let every script and every `python3 -c` through. It is offered with the one thing it runs: a module
     // (`python3 -m unittest`) or a script (`python3 scripts/x.py`); code given on the line itself gets no prefix.
-    let path = |w: &str| {
-        !w.starts_with('-')
-            && w.chars().all(|c| {
-                c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@')
-            })
-    };
-    let prefix = if runs_any_code(program) {
-        match words.next()? {
-            "-m" => format!("{program} -m {}", words.next().filter(|m| path(m))?),
-            w if path(w) => format!("{program} {w}"),
+    let tail = if runs_any_code(program) {
+        match rest.next()? {
+            "-m" => format!("{program} -m {}", rest.next().filter(|m| names_a_file(m))?),
+            w if names_a_file(w) => format!("{program} {w}"),
             _ => return None,
         }
     } else {
-        match words.next() {
+        match rest.next() {
             Some(sub) if plain(sub) => format!("{program} {sub}"),
             // An option before the subcommand can change what the program runs (`git -c alias.x=!sh`, `make -f`,
             // `cargo --config`, `npm --prefix`): the program alone would let them all through. Only a command that
@@ -421,6 +422,12 @@ pub fn suggest_prefix(
             _ => program.to_string(),
         }
     };
+    let prefix = words[..start]
+        .iter()
+        .copied()
+        .chain([tail.as_str()])
+        .collect::<Vec<_>>()
+        .join(" ");
     // Asked as `decide` would be once the words are granted, with the rule on commands at "ask" (the only rule under
     // which a command is put to the person): a grant must be what lets the line through, and this one must be needed.
     let asked = Rules {
@@ -489,6 +496,191 @@ pub fn runs_any_code(program: &str) -> bool {
         "doas",
     ]
     .contains(&base.to_ascii_lowercase().as_str())
+}
+
+/// A word that could be a script or a module's name: no option, nothing the shell would make more of.
+fn names_a_file(w: &str) -> bool {
+    !w.starts_with('-')
+        && w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '@'))
+}
+
+/// Does `word` set a variable for the program after it (`A=1`), as the shell, `env` and `sudo` read it?
+fn sets_variable(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        name.chars()
+            .next()
+            .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// A program that does nothing but start the program named after it, with its own options before that one: the
+/// options that stand alone (`flags`), those that take the word after them (`with_word`, also written joined: `-n5`,
+/// `-oL`, `--signal=KILL`), and how many words come after the options and before the program (`timeout`'s
+/// duration). An option not listed here is one this check does not know: it might take the next word, or have the
+/// starter run a shell itself (`sudo -s`, `flock -c`, `env -S`).
+struct Starter {
+    name: &'static str,
+    flags: &'static [&'static str],
+    with_word: &'static [&'static str],
+    leading: usize,
+}
+
+const fn starter(name: &'static str) -> Starter {
+    Starter {
+        name,
+        flags: &[],
+        with_word: &[],
+        leading: 0,
+    }
+}
+
+const STARTERS: &[Starter] = &[
+    starter("env"),
+    starter("sudo"),
+    starter("doas"),
+    starter("nohup"),
+    Starter {
+        flags: &["-c", "-l"],
+        with_word: &["-a"],
+        ..starter("exec")
+    },
+    Starter {
+        with_word: &["-n", "--adjustment"],
+        ..starter("nice")
+    },
+    Starter {
+        flags: &["--preserve-status", "--foreground", "-v", "--verbose"],
+        with_word: &["-s", "--signal", "-k", "--kill-after"],
+        leading: 1,
+        ..starter("timeout")
+    },
+    Starter {
+        with_word: &["-i", "-o", "-e", "--input", "--output", "--error"],
+        ..starter("stdbuf")
+    },
+    Starter {
+        flags: &["-c", "--ctty", "-f", "--fork", "-w", "--wait"],
+        ..starter("setsid")
+    },
+    Starter {
+        flags: &["-t", "--ignore"],
+        with_word: &["-c", "--class", "-n", "--classdata"],
+        ..starter("ionice")
+    },
+    Starter {
+        flags: &["-c", "--cpu-list", "-a", "--all-tasks"],
+        leading: 1,
+        ..starter("taskset")
+    },
+    Starter {
+        flags: &[
+            "-s",
+            "--shared",
+            "-x",
+            "-e",
+            "--exclusive",
+            "-n",
+            "--nb",
+            "--nonblock",
+            "-u",
+            "--unlock",
+            "-o",
+            "--close",
+            "-F",
+            "--no-fork",
+            "--verbose",
+        ],
+        with_word: &["-w", "--wait", "--timeout", "-E", "--conflict-exit-code"],
+        leading: 1,
+        ..starter("flock")
+    },
+    Starter {
+        flags: &[
+            "-0",
+            "--null",
+            "-r",
+            "--no-run-if-empty",
+            "-t",
+            "--verbose",
+            "-p",
+            "--interactive",
+            "-x",
+            "--exit",
+        ],
+        with_word: &[
+            "-n",
+            "--max-args",
+            "-L",
+            "--max-lines",
+            "-P",
+            "--max-procs",
+            "-d",
+            "--delimiter",
+            "-E",
+            "-s",
+            "--max-chars",
+            "-a",
+            "--arg-file",
+        ],
+        ..starter("xargs")
+    },
+];
+
+/// Programs whose words are shell code, whatever they are: nothing after them names one program.
+const SHELL_CODE: [&str; 3] = ["eval", "watch", "script"];
+
+/// Where the program of a command's `words` is, past the programs that only start the next one (`STARTERS`), their
+/// options, and the variables set for it (`A=1`, `env A=1`): the index of its first word, or the number of words
+/// when they end before one. None when a starter's words could not be read through: an option this check does not
+/// know, or words that are shell code (`eval`, `watch`, `script`).
+fn past_starters(words: &[&str]) -> Option<usize> {
+    let mut i = 0;
+    loop {
+        while words.get(i).is_some_and(|w| sets_variable(w)) {
+            i += 1;
+        }
+        let Some(word) = words.get(i) else {
+            return Some(words.len());
+        };
+        let name = word.rsplit('/').next().unwrap_or(word);
+        if SHELL_CODE.contains(&name) {
+            return None;
+        }
+        let Some(s) = STARTERS.iter().find(|s| s.name == name) else {
+            return Some(i);
+        };
+        i += 1;
+        while let Some(w) = words.get(i) {
+            if *w == "--" {
+                i += 1;
+                break;
+            }
+            if !w.starts_with('-') || *w == "-" {
+                break;
+            }
+            let joined = |o: &&str| {
+                if o.starts_with("--") {
+                    w.strip_prefix(*o).is_some_and(|r| r.starts_with('='))
+                } else {
+                    w.len() > o.len() && w.starts_with(*o)
+                }
+            };
+            if s.flags.contains(w)
+                || (s.name == "nice" && w[1..].bytes().all(|b| b.is_ascii_digit()))
+            {
+                i += 1;
+            } else if s.with_word.contains(w) {
+                i += 2;
+            } else if s.with_word.iter().any(joined) {
+                i += 1;
+            } else {
+                return None;
+            }
+        }
+        i = (i + s.leading).min(words.len());
+    }
 }
 
 /// How Claude Code names Workroom's own message tools (`mcp::WORKROOM`).
@@ -937,7 +1129,7 @@ mod tests {
             ("make -C sub test", None),
             ("npm --prefix web run build", None),
             ("cargo +nightly test", None),
-            ("stdbuf -oL make", None),
+            ("stdbuf -oL make", Some("stdbuf -oL make")),
             ("setsid make", Some("setsid make")),
             (
                 "cd a && python3 -m unittest 2>&1 | tail",
@@ -966,6 +1158,61 @@ mod tests {
             None
         );
         assert_eq!(suggest_prefix("Bash", "  ", &[], &Rules::default()), None);
+    }
+
+    #[test]
+    fn a_program_that_starts_another_is_looked_through_to_the_one_it_starts() {
+        // Each line, and the words offered for it: the starters and their options, then the program they start as
+        // it would be offered alone. Never words that end at a starter or at a program that runs any code.
+        for (line, offered) in [
+            (
+                "nohup python3 scripts/x.py",
+                Some("nohup python3 scripts/x.py"),
+            ),
+            ("nohup python3 -c 'import os'", None),
+            ("nohup python3", None),
+            ("sudo bash", None),
+            ("sudo bash -c 'rm -rf x'", None),
+            ("sudo make install", Some("sudo make install")),
+            ("env python3", None),
+            ("env python3 -c 'x'", None),
+            ("env python3 scripts/x.py", Some("env python3 scripts/x.py")),
+            ("env FOO=1 python3 scripts/x.py", None),
+            ("timeout 10", None),
+            ("timeout 10 sh -c 'x'", None),
+            ("timeout 10 cargo test -p x", Some("timeout 10 cargo test")),
+            (
+                "timeout -s KILL 10 cargo test",
+                Some("timeout -s KILL 10 cargo test"),
+            ),
+            ("nice -n 5 make", Some("nice -n 5 make")),
+            ("nice -n 5 perl -e 'x'", None),
+            ("exec bash", None),
+            ("exec node scripts/run.js", Some("exec node scripts/run.js")),
+            ("xargs sh -c 'x'", None),
+            ("xargs -n 1 rm", Some("xargs -n 1 rm")),
+            ("stdbuf -oL make", Some("stdbuf -oL make")),
+            ("setsid nohup bash -c 'x'", None),
+            ("ionice -c 3 cargo build", Some("ionice -c 3 cargo build")),
+            ("taskset -c 0 python3 -c 'x'", None),
+            ("flock -c 'sh x' lockfile", None),
+            ("flock /tmp/l make", Some("flock /tmp/l make")),
+            // A starter with an option this check does not know may take the next word, or run a shell itself.
+            ("sudo -u x make", None),
+            ("sudo -s make", None),
+            ("env -S 'python3 -c x'", None),
+            ("xargs -I{} sh -c 'echo {}'", None),
+            // Words that are shell code, whatever comes after them.
+            ("eval make", None),
+            ("watch make", None),
+            ("script -c make", None),
+        ] {
+            assert_eq!(
+                suggest_prefix("Bash", line, &[], &Rules::default()).as_deref(),
+                offered,
+                "{line}"
+            );
+        }
     }
 
     #[test]
