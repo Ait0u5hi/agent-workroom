@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type Compon
 import { createPortal } from "react-dom";
 import {
   Bot, Building2, Check, ChevronsUpDown, Columns3, Gauge, KeyRound, Settings2, Timer, Workflow, Wrench, FolderGit2, FolderPlus, Inbox, LayoutDashboard, ListChecks, Menu, MessageSquare,
-  LogOut, Moon, MoreHorizontal, Plus, Megaphone, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Users, Wand2,
+  LogOut, Moon, MoreHorizontal, Plus, Megaphone, Search, Settings as SettingsIcon, ShieldCheck, ShieldAlert, ScrollText, Sun, Target, Users, Wand2,
 } from "lucide-react";
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupAction, SidebarGroupLabel, SidebarHeader,
@@ -471,6 +471,7 @@ function Side({ st, view, openId }: { st: any; view: View; openId: number | null
           <SidebarGroup>
             <SidebarGroupLabel className="font-mono text-[11px]">Organization</SidebarGroupLabel>
             <SidebarMenu>
+              <NavItem view="goals" now={view} icon={Target} words="Goals" />
               <NavItem view="agents" now={view} icon={Bot} words="Agents" />
               <NavItem view="workflows" now={view} icon={Workflow} words="Workflows" />
               <NavItem view="triggers" now={view} icon={Timer} words="Schedules and webhooks" />

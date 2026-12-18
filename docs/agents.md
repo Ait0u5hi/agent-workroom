@@ -479,11 +479,13 @@ config.toml              this machine: accounts, rules, network, folders, and wh
 org.md                   the built-in organization `default` (optional)
 agents/                  its named agents: the folder named agents were always in
 workflows/               its workflows, one YAML file each (workflows.md)
+goals/                   its goals, one file each (goals.md)
 orgs/
   newsroom/
     org.md               the organization: a header, then its standing notes
     agents/              its named agents, one file each, in the format below
     workflows/           its workflows
+    goals/               its goals
 ```
 
 The settings folder itself is the organization `default`. A setup from before there were organizations is that
