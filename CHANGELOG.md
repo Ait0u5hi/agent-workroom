@@ -12,6 +12,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   browser first. Workroom sends the sound nowhere. Browsers give the microphone only to an https page or one at this
   computer's own address, so on a plain-http address the button says so. A page check (`pages-dictation.mjs`) uses it
   with a stand-in speech engine.
+- Accounts and Agents say that GitHub Copilot CLI is signed in when `copilot login` kept its token in Copilot's own
+  `config.json` (a machine with no keyring); before, the row said "Sign-in not known" whatever the file held. Only the
+  file's shape is read: whether it names a signed-in account and whether a token entry for it is there. The token is
+  skipped over, never kept, and the account's name is dropped. A file that names the account but keeps no token says
+  the token is in the system keyring, which a task's sandbox cannot reach.
+- Accounts opens at once: what each program said (its version, its sign-in, `agy usage --json`, a model server's
+  `/v1/models`) is kept a short while and asked again in the background, where every visit waited some 2 seconds for
+  the programs. "Check again" on Accounts and Agents asks every program again now.
+
 - The page works when it is opened at a plain-http address that is not this machine's own name (another computer on
   the network, a Tailscale name, a host name, after the page password). There the browser leaves out
   `crypto.randomUUID` and the Clipboard API, and attaching a file in New task or the reply box blanked the whole page;
