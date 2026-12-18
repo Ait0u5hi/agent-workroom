@@ -8,6 +8,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   stops the command with exit 70 and says why, instead of starting it with no way out to the places it may reach.
 - `scripts/check_licences.py` reads `cargo metadata` offline first, so `make licences` runs without a network when
   the registry is cached, and asks online only when the cache lacks something.
+- A scan for repositories no longer takes a `.git` link to a folder elsewhere for a repository; the folders note says
+  what is followed (a listing follows a link to a folder, a scan never does).
 - Installing is one line: `scripts/install.sh` puts `workroom` and `workroom-fence` side by side in `~/.local/bin`,
   from the newest release checked against its `SHA256SUMS`, or, while there is no release, built from the source,
   saying first what is missing (Rust, a C compiler). It never runs `sudo` and edits no shell file; `--dry-run`,
