@@ -36,6 +36,8 @@ def backups(base, others):
         check(not (folder / "keys").exists() and not (folder / "hooks").exists() and (folder / "settings" / "config.toml").read_text() == "# mine\n" and not (folder / "settings" / "big.bin").exists()
               and (folder / "README.txt").exists() and not list((home / "backups").glob(".partial-*")),
               "it holds the settings folder (without a file far too large for one) and no key, and says how to go back to it")
+        check(first.get("left_out") == ["settings/big.bin: larger than 16 MiB"],
+              "the record says what was left out of the backup, and why", str(first.get("left_out")))
         modes = {stat.S_IMODE(os.stat(p).st_mode) for p in [folder, folder / "workroom.db", folder / "record", folder / "settings" / "config.toml"]}
         check(modes <= {0o700, 0o600}, "a backup is readable by its owner only", str(sorted(oct(m) for m in modes)))
 

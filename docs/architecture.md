@@ -127,11 +127,14 @@ moment, and appends are not held up for the database's copy. With them goes the 
 is promised to be in one file only. The settings folder and the data folder are compared by their real paths, so a
 settings folder that holds the data folder leaves it out however it is named (a relative `WORKROOM_CONFIG`, a link), and
 when the settings file is in the data folder itself only it and the organizations, named agents, workflows and prompts
-beside it are copied. A backup is written as `.partial-NAME` and renamed when whole, into `backups/` of the data folder,
-folders and files readable by their owner only; it is a data folder of its own, which `workroom record verify --home`
-checks. The newest `backup.keep` (7) are kept, the one just made always among them; a backup dated later than now (made
-while the clock was wrong) neither puts off the next one nor counts as recent in `GET /api/health`. Projects are not in
-it: they are the person's repositories and hold every task's branch.
+beside it are copied. Links are not followed, and a settings file over 16 MiB or a settings entry that cannot be read is
+left out, the rest still backed up; the `workroom.backup` entry names what was left out and why. No backup is begun
+without room on the disk for the database's copy. A backup is written as `.partial-NAME` (any left by a stop is removed
+by the next) and renamed when whole, into `backups/` of the data folder, folders and files readable by their owner only;
+it is a data folder of its own, which `workroom record verify --home` checks. The newest `backup.keep` (7) are kept, the
+one just made always among them; a backup dated later than now (made while the clock was wrong) neither puts off the
+next one nor counts as recent in `GET /api/health`. Projects are not in it: they are the person's repositories and hold
+every task's branch.
 
 The page checks the record every 20 seconds while it is open. That check goes on from the last one that found the
 record intact (`report::verify_since`): when every byte that check read is still there unchanged (a SHA-256 of them,

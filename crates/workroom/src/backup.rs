@@ -9,7 +9,8 @@
 //! is copied after, without the lock, with SQLite's `VACUUM INTO` (a consistent copy of a database in use), and the
 //! anchor rows of entries appended meanwhile are taken out of the copy. So the two agree: the backup folder is a data
 //! folder of its own, and `workroom record verify --home` that folder checks it. It is written as `.partial-NAME` and renamed when whole, so
-//! a backup that is there is whole. The newest `backup.keep` are kept (7 by default; 0 makes none).
+//! a backup that is there is whole. The newest `backup.keep` are kept (7 by default; 0 makes none). What is left out
+//! (a link, a file too large, a settings entry that cannot be read) is said in what `make` gives, for the record.
 //!
 //! What it does not do: keep a copy anywhere else. A backup on the same disk guards against a mistake, a bad upgrade
 //! or a damaged file, not against losing the disk; copy the backups folder elsewhere for that, or make it a link to
@@ -38,6 +39,9 @@ pub struct Made {
     pub bytes: u64,
     /// The older backups removed to keep `keep`.
     pub removed: Vec<String>,
+    /// What was left out of it, and why (a link, a file too large, an entry of the settings folder that could not be
+    /// copied).
+    pub left_out: Vec<String>,
 }
 
 /// The name of a backup made at `ts`.
@@ -85,38 +89,139 @@ pub fn newest_by(home: &Path, now: i64) -> Option<i64> {
         .max()
 }
 
-/// Copy a folder's folders and plain files, readable by their owner only; no link is followed or copied, nothing
-/// under any of `skip` is copied, and a file larger than `most` is left out. Gives the bytes copied.
-fn copy_tree(from: &Path, to: &Path, skip: &[PathBuf], most: u64) -> Result<u64, String> {
-    private_dir(to)?;
-    let mut bytes = 0;
-    let entries =
-        fs::read_dir(from).map_err(|e| format!("{} could not be read: {e}", from.display()))?;
-    for e in entries.flatten() {
-        let path = e.path();
-        if skip.iter().any(|s| path.starts_with(s)) {
-            continue;
-        }
-        bytes += copy_entry(&path, &to.join(e.file_name()), skip, most)?;
-    }
-    Ok(bytes)
+/// How a folder is copied into a backup: its folders and plain files, readable by their owner only; no link is
+/// followed or copied, nothing under any of `skip` is copied, and a file larger than `most` is left out. What is left
+/// out is said in `left_out`, by its path from `base` after `label`. With `go_on`, an entry that cannot be read or
+/// copied is left out and said too (the settings folder: one bad entry does not cost the whole backup); without it,
+/// it fails the copy (the record).
+struct Copier {
+    label: &'static str,
+    base: PathBuf,
+    skip: Vec<PathBuf>,
+    most: u64,
+    go_on: bool,
+    left_out: Vec<String>,
 }
 
-/// Copy one folder or plain file as `copy_tree` does; anything else, or a file larger than `most`, is left out.
-fn copy_entry(path: &Path, target: &Path, skip: &[PathBuf], most: u64) -> Result<u64, String> {
-    let Ok(meta) = fs::symlink_metadata(path) else {
-        return Ok(0);
-    };
-    if meta.is_dir() {
-        return copy_tree(path, target, skip, most);
+/// At most this many entries left out are named, so that one folder of many does not make the entry large.
+const MOST_NAMED: usize = 20;
+
+impl Copier {
+    fn new(label: &'static str, base: &Path, skip: Vec<PathBuf>, most: u64, go_on: bool) -> Copier {
+        Copier {
+            label,
+            base: base.to_path_buf(),
+            skip,
+            most,
+            go_on,
+            left_out: Vec::new(),
+        }
     }
-    if !meta.is_file() || meta.len() > most {
-        return Ok(0);
+
+    fn leave_out(&mut self, path: &Path, why: &str) {
+        if self.left_out.len() < MOST_NAMED {
+            let rel = path.strip_prefix(&self.base).unwrap_or(path);
+            let named = format!("{}/{}: {why}", self.label, rel.display());
+            self.left_out.push(crate::engine::clip(&named, 300));
+        } else if self.left_out.len() == MOST_NAMED {
+            self.left_out.push("and more".into());
+        }
     }
-    fs::copy(path, target).map_err(|e| format!("{} could not be copied: {e}", path.display()))?;
-    fs::set_permissions(target, fs::Permissions::from_mode(0o600))
-        .map_err(|e| format!("{} could not be made private: {e}", target.display()))?;
-    Ok(meta.len())
+
+    /// An error of one entry: left out and said with `go_on`, else the copy's error.
+    fn failed(&mut self, path: &Path, e: String) -> Result<u64, String> {
+        if self.go_on {
+            self.leave_out(path, &e);
+            Ok(0)
+        } else {
+            Err(e)
+        }
+    }
+
+    /// Copy the folder `from` to `to`. Gives the bytes copied.
+    fn tree(&mut self, from: &Path, to: &Path) -> Result<u64, String> {
+        if let Err(e) = private_dir(to) {
+            return self.failed(from, e);
+        }
+        let entries = match fs::read_dir(from) {
+            Ok(entries) => entries,
+            Err(e) => return self.failed(from, format!("could not be read: {e}")),
+        };
+        let mut bytes = 0;
+        for e in entries {
+            let e = match e {
+                Ok(e) => e,
+                Err(e) => {
+                    bytes += self.failed(from, format!("could not be read: {e}"))?;
+                    continue;
+                }
+            };
+            let path = e.path();
+            if self.skip.iter().any(|s| path.starts_with(s)) {
+                continue;
+            }
+            bytes += self.entry(&path, &to.join(e.file_name()))?;
+        }
+        Ok(bytes)
+    }
+
+    /// Copy one folder or plain file to `target`; anything else, or a file larger than `most`, is left out and said.
+    fn entry(&mut self, path: &Path, target: &Path) -> Result<u64, String> {
+        let meta = match fs::symlink_metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return self.failed(path, format!("could not be read: {e}")),
+        };
+        if meta.is_dir() {
+            return self.tree(path, target);
+        }
+        if meta.is_symlink() {
+            self.leave_out(path, "a link, which is not followed");
+            return Ok(0);
+        }
+        if !meta.is_file() {
+            self.leave_out(path, "not a file or a folder");
+            return Ok(0);
+        }
+        if meta.len() > self.most {
+            self.leave_out(path, &format!("larger than {} MiB", self.most >> 20));
+            return Ok(0);
+        }
+        let copied = fs::copy(path, target)
+            .map_err(|e| format!("could not be copied: {e}"))
+            .and_then(|_| {
+                fs::set_permissions(target, fs::Permissions::from_mode(0o600))
+                    .map_err(|e| format!("could not be made private: {e}"))
+            });
+        match copied {
+            Ok(()) => Ok(meta.len()),
+            Err(e) => self.failed(path, e),
+        }
+    }
+}
+
+/// Refuse to copy the database `db` into `dir` when the disk has not room for it: a copy that fills the disk stops
+/// Workroom's own writes (the database's and the record's) as well as the backup's.
+fn room_for_copy(db: &Path, dir: &Path) -> Result<(), String> {
+    let size = |p: PathBuf| fs::metadata(p).map(|m| m.len()).unwrap_or(0);
+    let mut wal = db.as_os_str().to_os_string();
+    wal.push("-wal");
+    let needed = size(db.to_path_buf()) + size(PathBuf::from(wal));
+    room_for(needed, crate::doctor::free_bytes(dir))
+}
+
+/// Whether `needed` bytes and a margin (a tenth, and 64 MiB at least) fit in `free`; an unknown free space does not
+/// stop the copy.
+fn room_for(needed: u64, free: Option<u64>) -> Result<(), String> {
+    let want = needed.saturating_add((needed / 10).max(64 << 20));
+    match free {
+        Some(free) if free < want => Err(format!(
+            "there is not room on the disk for a copy of the database: {} MiB needed, {} MiB free",
+            want >> 20,
+            free >> 20
+        )),
+        _ => Ok(()),
+    }
 }
 
 /// The anchor copy's last entry number, and the entry being written (number, hash, line) if any.
@@ -159,8 +264,14 @@ const SETTINGS_ENTRIES: &[&str] = &["org.md", "orgs", "agents", "workflows", "pr
 
 /// Copy the settings folder of the settings file `file` into `to`, without the data folder `home` (a real path). Both
 /// are compared by their real paths, so a settings folder named another way (a relative `WORKROOM_CONFIG`, a link,
-/// `..`) is still known as holding the data folder or being in it.
-fn copy_settings(file: &Path, home: &Path, to: &Path) -> Result<u64, String> {
+/// `..`) is still known as holding the data folder or being in it. An entry that cannot be copied is left out and
+/// said in `left_out`, with what else was left out.
+fn copy_settings(
+    file: &Path,
+    home: &Path,
+    to: &Path,
+    left_out: &mut Vec<String>,
+) -> Result<u64, String> {
     let dir = match file.parent() {
         Some(d) if !d.as_os_str().is_empty() => d,
         _ => Path::new("."),
@@ -171,7 +282,8 @@ fn copy_settings(file: &Path, home: &Path, to: &Path) -> Result<u64, String> {
     if !dir.is_dir() {
         return Ok(0);
     }
-    if dir == home {
+    let bytes = if dir == home {
+        let mut c = Copier::new("settings", &dir, Vec::new(), MOST_FILE, true);
         private_dir(to)?;
         let mut bytes = 0;
         let names = file
@@ -179,18 +291,24 @@ fn copy_settings(file: &Path, home: &Path, to: &Path) -> Result<u64, String> {
             .into_iter()
             .chain(SETTINGS_ENTRIES.iter().map(std::ffi::OsStr::new));
         for name in names {
-            bytes += copy_entry(&dir.join(name), &to.join(name), &[], MOST_FILE)?;
+            bytes += c.entry(&dir.join(name), &to.join(name))?;
         }
-        return Ok(bytes);
-    }
-    // A folder in the data folder holds none of the data folder's own, unless it is one of them; one that holds the
-    // data folder leaves it out.
-    let skip = if dir.starts_with(home) {
-        vec![home.join(FOLDER), home.join("keys"), home.join("hooks")]
+        left_out.append(&mut c.left_out);
+        bytes
     } else {
-        vec![home.to_path_buf()]
+        // A folder in the data folder holds none of the data folder's own, unless it is one of them; one that holds
+        // the data folder leaves it out.
+        let skip = if dir.starts_with(home) {
+            vec![home.join(FOLDER), home.join("keys"), home.join("hooks")]
+        } else {
+            vec![home.to_path_buf()]
+        };
+        let mut c = Copier::new("settings", &dir, skip, MOST_FILE, true);
+        let bytes = c.tree(&dir, to)?;
+        left_out.append(&mut c.left_out);
+        bytes
     };
-    copy_tree(&dir, to, &skip, MOST_FILE)
+    Ok(bytes)
 }
 
 const README: &str = "A backup of Workroom's own data, made by Workroom.\n\n\
@@ -221,9 +339,15 @@ fn make_with(
     if name.is_empty() {
         return Err(format!("no name for a backup at {now}"));
     }
+    // A backup is made one at a time: any half-made one is left from a stop in the middle of one, whatever its name.
+    for e in fs::read_dir(&root).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with(".partial-") {
+            let _ = fs::remove_dir_all(e.path());
+        }
+    }
     let partial = root.join(format!(".partial-{name}"));
-    let _ = fs::remove_dir_all(&partial);
     private_dir(&partial)?;
+    let mut left_out = Vec::new();
     let made = (|| -> Result<u64, String> {
         let record = home.join("record");
         let db = crate::paths::db_file(home);
@@ -243,16 +367,14 @@ fn make_with(
             let anchored = anchored_now(&conn)?;
             let mut bytes = 0;
             if record.is_dir() {
-                bytes += copy_tree(
-                    &record,
-                    &partial.join("record"),
-                    std::slice::from_ref(&root),
-                    u64::MAX,
-                )?;
+                let mut c = Copier::new("record", &record, vec![root.clone()], u64::MAX, false);
+                bytes += c.tree(&record, &partial.join("record"))?;
+                left_out.append(&mut c.left_out);
             }
             (bytes, anchored)
         };
         between();
+        room_for_copy(&db, &root)?;
         conn.execute("VACUUM INTO ?1", [into.to_string_lossy()])
             .map_err(|e| format!("the database could not be copied: {e}"))?;
         drop(conn);
@@ -279,7 +401,7 @@ fn make_with(
         fs::set_permissions(&into, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
         bytes += fs::metadata(&into).map(|m| m.len()).unwrap_or(0);
         if let Some(s) = settings {
-            bytes += copy_settings(s, home, &partial.join("settings"))?;
+            bytes += copy_settings(s, home, &partial.join("settings"), &mut left_out)?;
         }
         fs::write(partial.join("README.txt"), README).map_err(|e| e.to_string())?;
         Ok(bytes)
@@ -310,6 +432,7 @@ fn make_with(
         name,
         bytes,
         removed,
+        left_out,
     })
 }
 
@@ -425,6 +548,88 @@ mod tests {
             std::slice::from_ref(&made.name)
         );
         assert_eq!(made.removed, ["20200101-000000", "20991231-000000"]);
+    }
+
+    #[test]
+    fn a_settings_entry_that_cannot_be_copied_is_left_out_and_the_backup_is_made() {
+        // A folder nested so deep that its path in the backup is longer than a path can be: that one entry cannot be
+        // copied (as an unreadable one cannot), and the rest of the backup is still made.
+        let t = testdir::TestDir::new("wr-backup", "settings-cannot-copy");
+        let home = data_folder(t.path());
+        let settings = t.path().join("settings");
+        let mut deep = settings.join("deep");
+        while deep.as_os_str().len() < 4000 {
+            deep = deep.join("d".repeat(100));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(settings.join("config.toml"), "# mine\n").unwrap();
+        let made = make(
+            &home,
+            Some(&settings.join("config.toml")),
+            7,
+            crate::cron::utc(2026, 12, 17, 9, 5),
+        )
+        .unwrap();
+        let folder = home.join(FOLDER).join(&made.name);
+        assert_eq!(
+            fs::read_to_string(folder.join("settings/config.toml")).unwrap(),
+            "# mine\n"
+        );
+        assert!(
+            made.left_out.len() == 1 && made.left_out[0].starts_with("settings/deep"),
+            "{:?}",
+            made.left_out
+        );
+    }
+
+    #[test]
+    fn what_is_left_out_of_a_backup_is_said() {
+        let t = testdir::TestDir::new("wr-backup", "left-out");
+        let home = data_folder(t.path());
+        let settings = t.path().join("settings");
+        fs::create_dir_all(&settings).unwrap();
+        fs::write(t.path().join("mine.toml"), "# mine\n").unwrap();
+        std::os::unix::fs::symlink(t.path().join("mine.toml"), settings.join("config.toml"))
+            .unwrap();
+        fs::File::create(settings.join("big.bin"))
+            .unwrap()
+            .set_len(MOST_FILE + 1)
+            .unwrap();
+        let made = make(
+            &home,
+            Some(&settings.join("config.toml")),
+            7,
+            crate::cron::utc(2026, 12, 17, 9, 5),
+        )
+        .unwrap();
+        let mut said = made.left_out.clone();
+        said.sort();
+        assert_eq!(
+            said,
+            [
+                "settings/big.bin: larger than 16 MiB",
+                "settings/config.toml: a link, which is not followed"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_database_copy_that_would_fill_the_disk_is_refused() {
+        assert!(room_for(1 << 30, Some(2 << 30)).is_ok());
+        assert!(room_for(1 << 30, None).is_ok());
+        let e = room_for(1 << 30, Some((1 << 30) + (1 << 20))).unwrap_err();
+        assert!(e.contains("not room on the disk"), "{e}");
+        assert!(room_for(0, Some(1 << 20)).is_err());
+    }
+
+    #[test]
+    fn a_backup_left_half_made_is_removed_by_the_next() {
+        let t = testdir::TestDir::new("wr-backup", "stale-partial");
+        let home = data_folder(t.path());
+        let stale = home.join(FOLDER).join(".partial-20261201-000000");
+        fs::create_dir_all(&stale).unwrap();
+        make(&home, None, 7, crate::cron::utc(2026, 12, 17, 9, 5)).unwrap();
+        assert!(!stale.exists());
     }
 
     #[test]

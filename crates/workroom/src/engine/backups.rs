@@ -36,7 +36,7 @@ impl Engine {
                             "workroom.backup",
                             "workroom",
                             json!({"name": made.name, "folder": me.home.join(backup::FOLDER).join(&made.name),
-                                "bytes": made.bytes, "keep": keep, "removed": made.removed}),
+                                "bytes": made.bytes, "keep": keep, "removed": made.removed, "left_out": made.left_out}),
                         );
                     }
                     Err(e) => {
