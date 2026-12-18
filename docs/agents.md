@@ -916,6 +916,16 @@ last `assistant` message, subagents left out) of the model's window (`modelUsage
 `result`). An ACP agent's number is its `usage_update` (`used` of `size`). An agent that reports neither shows no
 ring.
 
+### @ files and tasks
+
+`@` in the reply box lists the files of the work copy, found by a part of their name: one picked goes as a chip,
+`@path`, and the agent is told where it is; nothing is copied. Under them, **Tasks** lists your other tasks, of every
+project and your quick chats (not the chats of a team chat's agents), newest first, each with its project and where
+it stands; a word after `@` finds one by its title (`@find-where` finds "Find where…"). One picked goes with the
+message as a text file, `task-N-its-title.md`: its summary, which Workroom builds from the task. That is how what one
+task found reaches another, of any project, by your own pick and never by an agent's; what goes in it, and what the
+record keeps, is in [messages.md](messages.md#what-crosses-projects-only-your-own-pick).
+
 ## Messages written while the agent works
 
 They wait above the box, in an order the person can change, and can be changed in place, sent now or taken back.

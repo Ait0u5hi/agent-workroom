@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- @ a past task: typing `@` in a task's reply box lists your other tasks, of every project, under Tasks, after the
+  files. One picked goes with the message as its summary (`task-N-its-title.md`), which Workroom builds from the task
+  (`GET /api/tasks/N/summary`): title, project, state, first prompt, the agent's last reply and the files it changed.
+  Agents still never reach another project; the record says you referred to the task (`task.referred`).
 - A read-only bind of cargo's packages at `/tmp/home/.cargo/...` (`agent.extra_ro`) now reaches Antigravity's,
   Copilot's and any other ACP agent's commands: their `HOME` is their own folder, so Workroom sets
   `CARGO_HOME=/tmp/home/.cargo` (and `RUSTUP_HOME` for a bind in `/tmp/home/.rustup`) when such a bind is there (#260).
