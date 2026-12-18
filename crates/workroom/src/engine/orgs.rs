@@ -88,7 +88,7 @@ impl Engine {
     }
 
     /// The person's projects that are in an organization, by their ids.
-    fn projects_in(&self, org: &str) -> R<Vec<Value>> {
+    pub(super) fn projects_in(&self, org: &str) -> R<Vec<Value>> {
         let all = self.db(|c| db::rows(c, "SELECT * FROM projects ORDER BY id", []))?;
         Ok(all
             .into_iter()

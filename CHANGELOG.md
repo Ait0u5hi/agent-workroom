@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An example workflow's agents run only as a login a task of its organization may choose: a login that only a
+  project of another organization runs is refused, as the example's own words say.
 - New workflow > Copy of a workflow whose `schedules:` list is written at the key's own column, or as a flow list
   over several lines, comments the whole list out; before, only part of it was, and the copy was refused.
 - The Usage page shows the usage when the machine's time zone database does not know the browser's zone: `GET

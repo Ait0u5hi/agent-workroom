@@ -208,7 +208,7 @@ impl Engine {
             .filter(|s| !s.is_empty())
         {
             None => None,
-            Some(word) => Some(self.login_for_agents(word)?),
+            Some(word) => Some(self.login_for_agents(org, word)?),
         };
         let mut text = renamed(e.workflow, e, id, name);
         // The person's check command, when one is given: a step that runs it before the review, so the reviewer
@@ -349,13 +349,19 @@ impl Engine {
 
 impl Engine {
     /// A login an example's agents may run as: `(kind, account)` for a named agent's file. A kind's word is that kind's
-    /// own login (no account); an account's id is that account, of its kind. Only one a task may choose now is taken,
-    /// the agent every project runs or one `agent.kinds` offers, so an example cannot widen what runs.
-    fn login_for_agents(&self, word: &str) -> R<(String, String)> {
+    /// own login (no account); an account's id is that account, of its kind. Only one a task of the organization may
+    /// choose now is taken: the agent every project runs, one `agent.kinds` offers, or the one a project of this
+    /// organization runs by its own settings (not one of another organization's), so an example cannot widen what
+    /// runs.
+    fn login_for_agents(&self, org: &str, word: &str) -> R<(String, String)> {
         let now = self.agents();
         let offered = now.every.id == word
-            || now.projects.values().any(|a| a.id == word)
-            || now.choices.keys().any(|(_, k)| k == word);
+            || now.choices.keys().any(|(_, k)| k == word)
+            || self.projects_in(org)?.iter().any(|p| {
+                now.projects
+                    .get(p["path"].as_str().unwrap_or(""))
+                    .is_some_and(|a| a.id == word)
+            });
         if !offered {
             return Err(no(
                 400,
