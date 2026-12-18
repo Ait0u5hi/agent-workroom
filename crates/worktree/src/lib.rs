@@ -340,7 +340,9 @@ pub fn branch_exists(repo: &Path, branch: &str) -> bool {
 ///
 /// What this does not promise: that the ignored files an earlier check left are sound. A check runs the project's
 /// own commands on the agent's code, and that code can write there; the copy is the task's alone, so what one check
-/// leaves reaches only later checks of the same task.
+/// leaves reaches only later checks of the same task, and, once the person has merged the task's work, the first
+/// check of a later task of the project (Workroom seeds a new copy with the build output of the last merged task's;
+/// the code that made it is then in the base that task starts from).
 pub fn check_copy(worktree: &Path, commit: &str, copy: &Path, index: &Path) -> Result<(), String> {
     if !copy.is_absolute() || !index.is_absolute() {
         return Err("the check's copy and its index need absolute paths".into());
@@ -373,6 +375,45 @@ pub fn check_copy(worktree: &Path, commit: &str, copy: &Path, index: &Path) -> R
     in_copy(&["read-tree", "--reset", "-u", &commit])?;
     // Everything else that is not ignored goes, empty folders and other repositories inside included.
     in_copy(&["clean", "-ffdq"])
+}
+
+/// The ignored entries of a check's copy (as [`check_copy`] made it, with its `index`): what the ignore rules of its
+/// files leave out, each a path below the copy, a folder that is ignored whole given once with a `/` at its end.
+/// These are what an earlier check left there, its build output.
+pub fn ignored_in_copy(worktree: &Path, copy: &Path, index: &Path) -> Result<Vec<String>, String> {
+    let git_dir = one_line(worktree, &["rev-parse", "--absolute-git-dir"])?;
+    let copy_s = copy.to_string_lossy();
+    // Run in the copy, so the paths are said from its top.
+    let out = command(
+        copy,
+        &[
+            "--git-dir",
+            &git_dir,
+            "--work-tree",
+            &copy_s,
+            "ls-files",
+            "-z",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+        ],
+    )
+    .env("GIT_INDEX_FILE", index)
+    .output()
+    .map_err(|e| format!("git could not be started: {e}"))?;
+    if !out.status.success() {
+        return Err(format!(
+            "git ls-files failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).into_owned())
+        .collect())
 }
 
 /// Take a task's worktree out of the repository again. The branch stays.
@@ -1857,6 +1898,13 @@ mod tests {
         );
         assert!(check_copy(&wt, "no-such-commit", &copy, &index).is_err());
         assert!(check_copy(&wt, &first, Path::new("copy"), &index).is_err());
+        // What the copy holds beside the commit's files: its build output, a folder ignored whole said once.
+        std::fs::create_dir_all(copy.join("src/target")).unwrap();
+        std::fs::write(copy.join("src/target/x"), "nested\n").unwrap();
+        std::fs::write(copy.join("untracked.txt"), "not ignored\n").unwrap();
+        let mut ignored = ignored_in_copy(&wt, &copy, &index).unwrap();
+        ignored.sort();
+        assert_eq!(ignored, ["src/target/", "target/"]);
     }
 
     #[test]

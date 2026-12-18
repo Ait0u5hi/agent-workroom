@@ -741,7 +741,41 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         v = h.wait(t5, lambda v: len(record_of(h, t5, "check.run")) > n_runs and v["check"]["state"] != "running" and ended(v))
         check(v["check"]["state"] == "error" and v["check"]["exit_code"] == 127 and "not there" in v["check"]["why"],
               "a check whose program is not there could not run; it did not fail", str(v["check"]))
-        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat deps/lib.txt", "prepare": ""})
+        # A project whose check runs only when asked: a turn that commits is not checked; Run the check still runs it.
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat ok.txt", "prepare": "", "when": "asked"})
+        status, d = h.call("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat ok.txt", "when": "sometimes"})
+        check(status == 400 and "turn, asked" in d.get("error", ""), "when the check runs is turn or asked, nothing else", str(d))
+        t6 = new("Checked when asked", "writenow ok.txt fine", proj=p22)
+        h.ok("POST", f"/api/tasks/{t6}/start"); v = h.wait(t6, idle); time.sleep(1.0)
+        check(v["task"]["head_sha"] and not record_of(h, t6, "check.run") and v.get("check") is None
+              and any(e["action"] == "project.check_when" and e["detail"]["when"] == "asked" for e in h.entries()),
+              "a project whose check runs only when asked is not checked after a turn that commits", str(v.get("check")))
+        h.ok("POST", f"/api/tasks/{t6}/check")
+        v = h.wait(t6, lambda v: len(record_of(h, t6, "check.run")) == 1 and v["check"]["state"] != "running" and ended(v))
+        check(v["check"]["state"] == "passed" and v["check"]["by"] == "person", "and Run the check still runs it", str(v["check"]))
+        # A new task's first check starts from the build output of the project's last merged task: that task's check
+        # copy is kept at its merge as the project's seed, and a new copy is given its ignored files (not what the
+        # check carries in) as second names. What a later check writes does not reach the seed.
+        (repo24 / ".gitignore").write_text("deps/\nout/\n"); git(repo24, "add", "-A"); git(repo24, "commit", "-q", "-m", "ignore out")
+        stamp = "if [ -f out/stamp ]; then echo seeded-from-$(cat out/stamp); fi; mkdir -p out && cat who.txt > out/stamp"
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": stamp, "prepare": "", "when": "turn", "carry": "deps"})
+        ta = new("Seed", "writenow who.txt A\nwritenow deps/pkg.txt A's package", proj=p22)
+        h.ok("POST", f"/api/tasks/{ta}/start"); v = h.wait(ta, done)
+        check(v["check"]["state"] == "passed" and "seeded-from" not in v["check"]["output"] and "carried in deps" in v["check"]["output"],
+              "a project's first check starts from nothing", str(v["check"]))
+        status, d = h.finish(ta)
+        seed = home / "check-copies" / f"s{p22['id']}"
+        check(status == 200 and (seed / "out" / "stamp").read_text() == "A\n" and (seed / "deps" / "pkg.txt").is_file()
+              and not (home / "check-copies" / f"t{ta}").exists(),
+              "a merged task's check copy is kept as its project's seed", f"{status} {sorted(x.name for x in (home / 'check-copies').iterdir())}")
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "test ! -e deps/pkg.txt; " + stamp})
+        tb = new("Seeded", "writenow who.txt B", proj=p22)
+        h.ok("POST", f"/api/tasks/{tb}/start"); v = h.wait(tb, done)
+        check(v["check"]["state"] == "passed" and "seeded-from-A" in v["check"]["output"] and (seed / "out" / "stamp").read_text() == "A\n"
+              and (home / "check-copies" / f"t{tb}" / "out" / "stamp").read_text() == "B\n",
+              "a new task's first check starts from the seed's build output, without what was carried in, and its own build does not change the seed",
+              f"{v['check']} {(seed / 'out' / 'stamp').read_text()!r}")
+        h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": "cat deps/lib.txt", "prepare": "", "when": "turn", "carry": ""})
         h.ok("POST", f"/api/projects/{p22['id']}/check-command", {"command": ""})
         status, d = h.call("POST", f"/api/tasks/{t2}/check")
         check(status == 409 and "no check command" in d.get("error", ""), "with no command there is no check", str(d))

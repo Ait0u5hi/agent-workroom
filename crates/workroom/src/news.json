@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-check-when-asked",
+    "date": "2026-12-18",
+    "title": "Run a project's check only when you ask",
+    "body": "Beside a project's check command, Only when asked leaves the check to Run the check on a task, for a check that takes long. A task's first check now starts from the build output of the project's last merged task, not from nothing.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-sandbox-tools",
     "date": "2026-12-18",
     "title": "Tools for the sandbox, found for you",

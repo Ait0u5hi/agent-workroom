@@ -144,6 +144,15 @@ try {
   await b.type("#project-table .check-carry", "node_modules, web/vendor/"); await b.click("#project-table .check-save");
   await b.until("document.querySelector('#project-table .check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
   ok(true, "beside it, the folders the check carries in from the work are kept, tidied");
+  // When the check runs by itself: after each turn, or only when asked (Run the check on a task).
+  await b.click("#project-table .check-asked"); await b.click("#project-table .check-save");
+  await b.until("/runs it when you ask/.test(document.querySelector('#toast').textContent)", "the check to be set to run when asked");
+  ok(await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_when)") === "asked"
+    && /project\.check_when/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")),
+    "the check can be set to run only when asked, beside the command, and the record says so");
+  await b.click("#project-table .check-asked"); await b.click("#project-table .check-save");
+  await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_when === 'turn')", "the check to run after each turn again");
+  ok(true, "and back to after each turn");
   ok(!/Check main|not checked yet/.test(await b.text("#project-table")), "the project's base branch is not checked: there is no result and no button beside the project", await b.text("#project-table"));
   await shot("project-check.png");
   await b.click("#record-pill"); await b.until("document.querySelector('#record-pop').matches(':popover-open') && /entries, each chained/.test(document.querySelector('#record-pop').textContent)", "the record popover");

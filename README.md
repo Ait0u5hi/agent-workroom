@@ -296,7 +296,8 @@ typo) leaves agents with the settings from before, and the panel says why.
    (below) can let a kind of request through or refuse it without asking you.
 4. **Read the diff** in the Changes tab. You can send a follow-up. If you gave the project a check command, such as
    `make test`, the task also shows whether it passed on that commit: the program runs it after each turn on the
-   commit's files alone, in a sandbox with no network. Workroom has no review of its own: a second agent that
+   commit's files alone, in a sandbox with no network (or, set beside the command, only when you ask with Run the
+   check). Workroom has no review of its own: a second agent that
    reviews the work is a step of a workflow you write
    ([an example](docs/examples/workflows/build-and-review.yaml)).
 5. **Merge it or discard it.** The merge is a local `git merge` into the branch that is checked out in your project

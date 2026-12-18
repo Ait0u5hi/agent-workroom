@@ -155,6 +155,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("projects", "check_carry"),
         // a command the check runs first (an install, a build): when it fails the work was not checked
         ("projects", "check_prepare"),
+        // when the check runs by itself: empty or `turn`, after each turn that moved the task's commit; `asked`, only
+        // when the person asks for it
+        ("projects", "check_when"),
         // what the agent's conversation said it had cost so far, at the end of its last turn; empty is unknown
         ("sessions", "agent_cost"),
         // for a command tool: the words a command must start with for an "always allow" to cover it; empty is all

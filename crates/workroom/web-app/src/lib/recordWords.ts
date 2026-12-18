@@ -46,6 +46,7 @@ const ACTION_WORDS: Record<string, (d: any) => string> = {
   "named_agent.add": (d) => `added the agent ${d.name ?? d.id ?? ""}`, "named_agent.change": (d) => `changed the agent ${d.name ?? d.id ?? ""}`,
   "project.check_command": (d) => (d.command ? `set the check command to ${d.command}` : "took the check command away"),
   "project.check_prepare": (d) => (d.prepare ? `set the check's prepare step to ${d.prepare}` : "took the check's prepare step away"),
+  "project.check_when": (d) => (d.when === "asked" ? "let the check run only when asked" : "let the check run after each turn"),
   "project.check_carry": (d) => (d.carry ? `let the check carry in ${String(d.carry).split(",").join(", ")}` : "let the check carry nothing in"),
   "project.clone": (d) => `cloned ${d.url ?? "a repository"}`, "project.new_folder": (d) => `made a new folder ${folderName(d.path ?? d.folder)}`,
   "project.org": (d) => `put ${folderName(d.project)} in the organization ${d.org ?? ""}`,

@@ -675,7 +675,8 @@ impl Engine {
             )
         })?;
         self.drop_task_lives(task_id);
-        self.drop_task_copies(task_id);
+        // Its check copy's build output seeds the first check of the project's next tasks.
+        self.keep_as_seed(task_id);
         let tidied = self.tidy_merged(
             &task,
             Path::new(project["path"].as_str().unwrap_or("")),

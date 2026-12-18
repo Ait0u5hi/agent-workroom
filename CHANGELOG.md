@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A project's check can run only when you ask (Run the check on a task) instead of after each turn that commits:
+  the "only when asked" switch beside the check command (`project.check_when` in the record). A task's first check
+  no longer builds from nothing: it starts from the build output of the project's last merged task's check, kept at
+  that merge, linked and never copied or written through (#236).
 - `workroom doctor`, the Setup page and adding a project name the toolchains and package caches this machine has that
   agents and checks are not shown (rustup's toolchain, cargo's packages, Node.js, npm's cache, Playwright's browsers;
   a browser that is a snap is said not to start in the sandbox), with the exact `workroom config set` line that shows

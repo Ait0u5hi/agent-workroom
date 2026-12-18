@@ -49,10 +49,14 @@ copy of your files. What it wrote comes back through one checked path, and you r
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
    output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
    a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its
-   own with no network and no sign-in, and shows you the result. The check gets the commit's files, not the worktree:
-   nothing the agent or a tool left there and did not commit, and none of the agent's build output. Only the build
-   output of the task's earlier checks is kept beside them, so a build need not start from nothing each time. A
-   prepare step that fails, or a program that is not there, means the check could not run: that is not a failure.
+   own with no network and no sign-in, and shows you the result (or only when you ask, if the project says so). The
+   check gets the commit's files, not the worktree: nothing the agent or a tool left there and did not commit, and
+   none of the agent's build output. Only the build output of the task's earlier checks is kept beside them, so a
+   build need not start from nothing each time; a task's first check starts from the build output of the check copy
+   of the project's task you merged last (kept at that merge, given as second names of its files, never written
+   through: whatever made it is code you merged, which the new task starts from). What the check carries in from a
+   worktree is never passed on. A prepare step that fails, or a program that is not there, means the check could
+   not run: that is not a failure.
    The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
    its result.
 7. You read the diff, and merge it or discard it. Workroom runs no review of its own: an agent that reviews is a step
