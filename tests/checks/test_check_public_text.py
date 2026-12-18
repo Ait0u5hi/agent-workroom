@@ -380,6 +380,159 @@ class TestPrePushHook(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stderr)
         self.assertIn("[phrase]", r.stdout + r.stderr)
 
+    def git_out(self, *args):
+        return subprocess.run(["git", "-C", str(self.work), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def push_ref(self, *args):
+        return subprocess.run(["git", "-C", str(self.work), "push", "-q", "origin", *args],
+                              capture_output=True, text=True)
+
+    def commit(self, name, text, message="Edit"):
+        (self.work / name).write_text(text, encoding="utf-8")
+        git(self.work, "add", "-A")
+        git(self.work, "commit", "-q", "-m", message)
+
+    def branch_behind_a_main_with_an_old_finding(self, branch):
+        """`branch` is on the remote; main there has since gained a commit that the check refuses today (pushed before
+        a rule existed) and one that mends it. Both are on the remote, so neither is news."""
+        self.assertEqual(self.push().returncode, 0)
+        git(self.work, "checkout", "-q", "-b", branch)
+        self.commit("a.md", "one\n")
+        self.assertEqual(self.push_ref(branch).returncode, 0)
+        git(self.work, "checkout", "-q", "main")
+        self.commit("old.md", f"By {OWNER}.\n")
+        self.commit("old.md", "fine\n")
+        git(self.work, "push", "-q", "--no-verify", "origin", "main")
+        git(self.work, "checkout", "-q", branch)
+
+    def test_a_branch_updated_from_main_is_not_refused_for_commits_the_remote_has(self):
+        self.branch_behind_a_main_with_an_old_finding("side")
+        git(self.work, "merge", "-q", "-m", "Merge main", "main")
+        self.gate_log.write_text("")
+        r = self.push_ref("side")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        # The leak gate gets the same range: the merge is new, main's two commits are not.
+        ranges = [ln.split()[1:] for ln in self.gate_log.read_text().splitlines() if ln.startswith("--range")]
+        self.assertEqual(len(ranges), 1, ranges)
+        self.assertIn("--remotes=origin", ranges[0])
+
+    def test_a_new_commit_on_an_updated_branch_is_still_checked(self):
+        self.branch_behind_a_main_with_an_old_finding("side")
+        git(self.work, "merge", "-q", "-m", "Merge main", "main")
+        self.commit("b.md", f"By {OWNER}.\n")
+        self.commit("b.md", "fine\n")
+        r = self.push_ref("side")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("b.md:1: [phrase]", r.stdout + r.stderr)
+        self.assertNotIn("old.md", r.stdout + r.stderr)
+
+    def test_a_secret_in_a_new_commit_of_an_updated_branch_is_refused(self):
+        """The leak gate here looks for a planted key in what each commit of its range adds, as the real one does."""
+        secret = "ghp_" + "x7Kq9ZbT2mVw4RnY8sLd1HfJ6cPa3GuE5oXi"  # made up
+        gate = self.work.parent / "gate.sh"
+        gate.write_text("#!/bin/sh\n[ \"$1\" = --range ] || exit 0\nshift\n"
+                        "if git log -p --format= \"$@\" | grep -q '^+.*ghp_'; then echo '[credential]' >&2; exit 1; fi\n",
+                        encoding="utf-8")
+        self.branch_behind_a_main_with_an_old_finding("side")
+        git(self.work, "merge", "-q", "-m", "Merge main", "main")
+        self.commit("key.txt", f"{secret}\n")
+        self.commit("key.txt", "none\n")
+        before = self.git_out("ls-remote", "origin", "refs/heads/side")
+        r = self.push_ref("side")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("[credential]", r.stderr)
+        self.assertEqual(self.git_out("ls-remote", "origin", "refs/heads/side"), before)
+
+    def rewritten(self, branch):
+        """`branch` is on the remote, and its last commit is another one here."""
+        self.assertEqual(self.push().returncode, 0)
+        if branch != "main":
+            git(self.work, "checkout", "-q", "-b", branch)
+        self.commit("a.md", "one\n")
+        self.assertEqual(self.push_ref(branch).returncode, 0)
+        (self.work / "a.md").write_text("two\n", encoding="utf-8")
+        git(self.work, "commit", "-q", "-a", "--amend", "-m", "Reword")
+
+    def test_a_forced_push_to_the_default_branch_is_refused(self):
+        self.rewritten("main")
+        before = self.git_out("ls-remote", "origin", "refs/heads/main")
+        for how in (["--force", "main"], ["+HEAD:main"], ["--force-with-lease", "HEAD:refs/heads/main"]):
+            r = self.push_ref(*how)
+            self.assertNotEqual(r.returncode, 0, how)
+            self.assertIn("default branch", r.stderr, how)
+        self.assertEqual(self.git_out("ls-remote", "origin", "refs/heads/main"), before)
+
+    def test_the_default_branch_is_the_one_the_remote_names_too(self):
+        self.rewritten("claude/trunk")
+        git(self.work, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/claude/trunk")
+        r = self.push_ref("--force", "claude/trunk")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("default branch", r.stderr)
+
+    def test_an_agents_branch_may_be_rewritten(self):
+        for branch in ("claude/fix", "workroom/t1-fix"):
+            with self.subTest(branch):
+                git(self.work, "checkout", "-q", "main")
+                self.rewritten(branch)
+                r = self.push_ref("--force-with-lease", branch)
+                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_rewritten_agents_branch_is_still_checked(self):
+        self.rewritten("claude/fix")
+        self.commit("b.md", f"By {OWNER}.\n")
+        r = self.push_ref("--force", "claude/fix")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("b.md:1: [phrase]", r.stdout + r.stderr)
+
+    def test_another_branch_may_not_be_rewritten(self):
+        for branch in ("side", "not-claude/fix"):
+            with self.subTest(branch):
+                git(self.work, "checkout", "-q", "main")
+                self.rewritten(branch)
+                r = self.push_ref("--force", branch)
+                self.assertNotEqual(r.returncode, 0)
+                self.assertIn("rewrite", r.stderr)
+
+    def test_a_forced_push_over_commits_this_clone_has_not_seen_is_refused(self):
+        self.rewritten("claude/fix")
+        other = self.work.parent / "other"
+        subprocess.run(["git", "clone", "-q", "-b", "claude/fix", str(self.remote), str(other)], check=True)
+        (other / "c.md").write_text("theirs\n", encoding="utf-8")
+        git(other, "add", "-A")
+        git(other, "commit", "-q", "-m", "Theirs")
+        git(other, "push", "-q", "origin", "claude/fix")
+        r = self.push_ref("--force", "claude/fix")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("git fetch", r.stderr)
+
+    def global_hooks(self, line):
+        """One global hooks folder, as the shared push check installs it: its own check, then this clone's hook."""
+        hooks = self.work.parent / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text(f"#!/bin/sh\nrefs=$(cat)\n{line}\n"
+                                        "printf '%s\\n' \"$refs\" | .githooks/pre-push \"$@\"\n", encoding="utf-8")
+        (hooks / "pre-push").chmod(0o755)
+        git(self.work, "config", "core.hooksPath", str(hooks))
+
+    def test_the_shared_push_check_is_not_repeated(self):
+        check = self.work.parent / "push-check.py"
+        check.write_text("import sys\nsys.exit('REFUSED' in sys.stdin.read())\n", encoding="utf-8")
+        self.global_hooks(f"printf '%s\\n' \"$refs\" | python3 {check} hook \"$@\" || exit 1")
+        self.commit("b.md", f"By {OWNER}.\n")
+        r = self.push()  # the stand-in lets it pass, so a refusal could only be this repository's own text check
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("--range", self.gate_log.read_text())  # a configured leak gate has rules of its own: it runs
+        self.rewritten("side")
+        self.assertIn("rewrite", self.push_ref("--force", "side").stderr)  # and so does the rule on rewriting
+
+    def test_a_global_hook_that_is_not_the_shared_push_check_replaces_nothing(self):
+        self.global_hooks("# python3 push-check.py hook is not installed here")
+        self.commit("b.md", f"By {OWNER}.\n")
+        r = self.push()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("[phrase]", r.stdout + r.stderr)
+
     def test_no_leak_gate_configured_refuses(self):
         git(self.work, "config", "--unset", "leakgate.path")
         r = self.push()
