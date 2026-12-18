@@ -4,6 +4,11 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The tidy of merged tasks loses nothing it did not mean to: a worktree that holds a file the ignore rules leave
+  out of every commit (a `.env` copied in by hand) stays, and the task names the file; build output and the folders
+  the project's check carries in do not keep it. The daily look forgets only the missing worktrees in Workroom's
+  own folder, no longer a worktree of yours whose disk is not plugged in. A task merged before Workroom kept its
+  last commit still shows its change after its branch is deleted.
 - New workflow > Example: Build and review starts its test command field from a project's check command only when
   that is one line, and takes a command with a tab; before, a project's command of several lines showed as one
   line and "Make it" was refused.

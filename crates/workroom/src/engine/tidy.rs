@@ -3,9 +3,11 @@
 //! A merged task's work is in its project's base branch. Its worktree, with whatever build output the agent made in
 //! it, and its branch are of no more use then, and a Workroom that runs for months would keep every one. So at the
 //! merge, and once a day (from the start on) for tasks merged before:
-//! - the worktree is removed, unless something in it is not committed (a file a person wrote there by hand, say) or
-//!   a merge is in progress in it: then it stays, and the task says why. Build output that a task's commits leave out
-//!   (`worktree::BUILD_OUTPUT`: the `__pycache__` a test run wrote, say) is nobody's work and does not keep it;
+//! - the worktree is removed, unless something in it is not committed (a file a person wrote there by hand, say, or
+//!   one the ignore rules leave out of every commit, such as a `.env` copied in) or a merge is in progress in it:
+//!   then it stays, and the task says why. Build output that a task's commits leave out (`worktree::BUILD_OUTPUT`:
+//!   the `__pycache__` a test run wrote, say) is nobody's work and does not keep it, nor do the folders the project's
+//!   check carries in (installed packages);
 //! - the task's branch is deleted, but only when the base branch holds its last commit and no worktree has it
 //!   checked out.
 //!
@@ -39,6 +41,26 @@ pub(super) struct Tidied {
     pub kept: Option<String>,
 }
 
+/// Why a worktree stays that holds files the ignore rules leave out: the first few of them.
+fn ignored_words(paths: &[String]) -> String {
+    const SHOWN: usize = 3;
+    let list = paths
+        .iter()
+        .take(SHOWN)
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .join(", ");
+    let more = match paths.len().saturating_sub(SHOWN) {
+        0 => String::new(),
+        n => format!(" and {n} more"),
+    };
+    format!(
+        "{list}{more} in it {} left out of every commit by the ignore rules; move {} out, and the next daily look removes it",
+        if paths.len() == 1 { "is" } else { "are" },
+        if paths.len() == 1 { "it" } else { "them" },
+    )
+}
+
 impl Tidied {
     /// The words for the task's conversation.
     pub(super) fn words(&self, branch: &str, base: &str) -> String {
@@ -70,9 +92,13 @@ impl Engine {
                 Ok(0) if worktree::merge_head(wt).is_some() => {
                     t.kept = Some("a merge is in progress in it".to_string());
                 }
-                Ok(0) => match worktree::worktree_remove(repo, wt) {
-                    Ok(()) => t.worktree_removed = true,
-                    Err(e) => t.kept = Some(format!("it could not be removed: {e}")),
+                Ok(0) => match worktree::ignored_work(wt, &self.carried_folders(task)) {
+                    Ok(left) if !left.is_empty() => t.kept = Some(ignored_words(&left)),
+                    Ok(_) => match worktree::worktree_remove(repo, wt) {
+                        Ok(()) => t.worktree_removed = true,
+                        Err(e) => t.kept = Some(format!("it could not be removed: {e}")),
+                    },
+                    Err(e) => t.kept = Some(format!("what is in it could not be read: {e}")),
                 },
                 Ok(1) => t.kept = Some("a file in it is not committed".to_string()),
                 Ok(n) => t.kept = Some(format!("{n} files in it are not committed")),
@@ -80,9 +106,32 @@ impl Engine {
             }
         }
         if t.kept.is_none() && !branch.is_empty() {
+            // A task merged before its last commit was kept (`head_sha`) shows its change from the branch: the commit
+            // is kept now, so the change is still shown once the branch is gone.
+            if task["head_sha"].as_str().unwrap_or("").is_empty() {
+                if let Ok(tip) = worktree::head_of(repo, branch) {
+                    let id = task["id"].as_i64().unwrap_or(0);
+                    let _ = self.db(|c| {
+                        db::exec(
+                            c,
+                            "UPDATE tasks SET head_sha = ?1 WHERE id = ?2 AND head_sha = ''",
+                            params![tip, id],
+                        )
+                    });
+                }
+            }
             t.branch_removed = worktree::remove_branch_if_held(repo, branch, base).unwrap_or(false);
         }
         t
+    }
+
+    /// The folders the task's project's check carries in from the worktree (installed packages): what the check
+    /// needs, made again by an install, so they do not keep a worktree.
+    fn carried_folders(&self, task: &Value) -> Vec<String> {
+        self.row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .ok()
+            .and_then(|p| check::carry_paths(p["check_carry"].as_str().unwrap_or("")).ok())
+            .unwrap_or_default()
     }
 
     /// Once a day, and at the first look after a start: the merged tasks whose worktree or branch is still there
@@ -139,8 +188,10 @@ impl Engine {
                 self.emit(task_id, 0, "note", json!({"text": text.trim()}));
             }
         }
+        // Only the worktrees in Workroom's own folder whose folder is gone: the person's others stay listed.
+        let ours = self.home.join("worktrees");
         for repo in &repos {
-            worktree::prune(repo);
+            worktree::prune_under(repo, &ours);
         }
         if !done.is_empty() || frames > 0 {
             let _ = self.rec(
