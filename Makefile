@@ -82,9 +82,10 @@ rust:
 	cargo clippy --locked --workspace --all-targets -- -D warnings
 	cargo test --locked --workspace
 
-# The sandbox, started for real and judged from outside it. Needs bubblewrap.
+# The sandbox, started for real and judged from outside it. Needs bubblewrap. Built with the workspace's features (one
+# build of the libraries both programs share, which `-p fence` alone would build a second time with fewer).
 test-fence:
-	cargo build --locked -p fence
+	cargo build --locked --workspace --bin workroom-fence
 	$(PYTHON) crates/fence/tests/live.py target/debug/workroom-fence
 
 # What a person does with a task, from the start to the merge, with a stand-in for the agent program. Needs bubblewrap and
