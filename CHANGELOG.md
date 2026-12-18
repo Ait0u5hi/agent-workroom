@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A task's details show its work copy's folder with a Copy button. Review & finish says in one line what Update from
+  the base and Finish each do, and Finish says when files edited by hand in the work copy are not part of it. For a
+  project with a remote, Push branch and Open draft PR show their exact `git push` / `gh pr create --draft` command,
+  run it only when pressed (in the project folder, with your own sign-in and hooks), and write it to the record.
 - `docs/finding-bugs.md` sets how bugs are looked for and handed on: reviews read the newest `main`, agents write one
   sorted list and never open issues, page tests do what a person does, stand-in agents learn real agents' habits, and a
   real agent drives the page before a deploy. `AGENTS.md` points at it.

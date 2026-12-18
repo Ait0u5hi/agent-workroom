@@ -42,6 +42,7 @@ The person actions covered so far, and their tests:
 | Pick a model from the reply box for a local account | `crates/workroom/tests/pages-local-models.mjs` |
 | Hand a past task on with @ | `crates/workroom/tests/pages-past-task.mjs` |
 | Switch tasks quickly from the side column | `crates/workroom/tests/pages-task.mjs` |
+| Copy a task's work copy folder; push its branch or open a draft PR | `crates/workroom/tests/pages-task.mjs` |
 
 Add a row when you add such a test.
 

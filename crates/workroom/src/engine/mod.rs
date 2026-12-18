@@ -58,6 +58,7 @@ mod org_files;
 mod orgs;
 mod probe;
 mod prompts;
+mod publish;
 mod recover;
 mod referred;
 mod rest;
@@ -1695,7 +1696,11 @@ impl Engine {
         // Where the base branch is now, for an open task: it may have moved on since the task started, and a finish
         // merges onto where it is then, not onto `base`.
         let mut base_tip = String::new();
+        // Files in the worktree that no commit holds (edited there by hand since the last turn): a finish does not
+        // take them, and its confirm says so.
+        let mut uncommitted = None;
         let (d, head, dir) = if wt.is_dir() && worktree::is_worktree(wt) {
+            uncommitted = worktree::uncommitted_work(wt).ok();
             let d = worktree::diff(wt, base, max_patch).map_err(|e| no(500, e))?;
             if !TaskState::is_closed(&task) {
                 let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
@@ -1737,6 +1742,7 @@ impl Engine {
             "files": d.files.iter().map(|(s, f)| json!({"status": s, "path": f})).collect::<Vec<_>>(),
             "patch": d.patch,
             "cut": d.cut,
+            "uncommitted": uncommitted,
         }))
     }
 

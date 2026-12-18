@@ -304,6 +304,9 @@ typo) leaves agents with the settings from before, and the panel says why.
    merge the task's worktree is removed and its branch deleted, since the base branch holds the work (a worktree
    with anything in it that is not committed stays; build output such as `__pycache__` does not count); a message to
    the task makes them again. A discarded task's branch stays.
+   For a project whose remote takes work by pull request, Push branch and Open draft PR hand the branch on there
+   instead: each shows its exact command (`git push`, `gh pr create --draft`) before it runs with your own sign-in,
+   and the record keeps what ran. A task's details show its work copy's folder, to open in an editor or a terminal.
 
 You can run several tasks at once. If the program is stopped or killed, its agents end with it. At the next start, what
 they had written is brought back, and a follow-up resumes the conversation.

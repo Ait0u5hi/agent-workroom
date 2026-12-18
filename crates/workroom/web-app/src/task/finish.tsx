@@ -19,7 +19,10 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
   return {
     title: `Merge ${diff?.branch || "the task's branch"} into ${base}?`,
     body: `${diff?.branch || "The task's branch"} at ${short(diff?.head).slice(0, 7)} goes into ${base} in the project folder: ${commits}${plural(files, "file")} changed, `
-      + `with a merge commit on ${base}. Workroom does not take a merge back; git can revert it.`,
+      + `with a merge commit on ${base}. Workroom does not take a merge back; git can revert it.`
+      // Edited in the work copy by hand since the agent's last turn: not in any commit, so not in the finish.
+      + (diff?.uncommitted ? ` ${plural(diff.uncommitted, "file")} in its work copy ${diff.uncommitted === 1 ? "is" : "are"} not committed and ${diff.uncommitted === 1 ? "is" : "are"} not part of this: `
+        + "send a follow-up first (the end of the agent's turn commits them), or they stay behind in the work copy." : ""),
     yes: `Merge into ${base}`,
   };
 }

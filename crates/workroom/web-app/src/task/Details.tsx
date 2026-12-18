@@ -9,6 +9,7 @@ import { CHAT_WORDS } from "../lib/chats";
 import { runsAsName, taskAgentName } from "./chatView";
 import type { DiffFile } from "./Review";
 import { spentWords, timeSpent } from "../lib/time";
+import { CopyText } from "@/components/app/copy";
 
 // What passes without a question in this task: the person's rules, the choice made with the task, and every "always
 // allow" since.
@@ -59,6 +60,11 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
         ["State", pill],
         ["Project", chat ? CHAT_WORDS : project.name],
         !chat && task.branch ? ["Branch", task.branch, "mono small"] : null,
+        // Where the task's work is on this machine, to open in an editor or a terminal: its git worktree. Gone once the
+        // task is finished or discarded.
+        !chat && task.worktree && !["merged", "discarded"].includes(task.state) ? ["Work copy",
+          <span className="grid gap-1"><CopyText id="d-worktree" text={task.worktree} what="work copy's folder" className="mt-0.5" />
+            <span className="dim small" title="In git words: the task's worktree, its branch checked out in a folder of its own">Open it in your editor or a terminal. What you change there is committed at the end of the agent's next turn; a finish takes only what is committed.</span></span>] : null,
         !chat && ["Base", `${project.base_branch}${task.base_sha ? ` @ ${short(task.base_sha).slice(0, 7)}` : ""}`, "mono small"],
         ["Agent", `${taskAgentName(st, task) ?? "the project's"}${task.kind ? " (chosen for this task)" : ""}`],
         task.agent_name ? ["Started as", task.agent_name] : null,

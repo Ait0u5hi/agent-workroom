@@ -636,6 +636,9 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
         ("POST", ["api", "tasks", id, "merge"]) => engine.merge(id_of(id)?, body["head"].as_str()),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
+        // Push branch and Open draft PR (`engine::publish`): what would run, then what the person read and pressed.
+        ("GET", ["api", "tasks", id, "publish"]) => engine.publish_view(id_of(id)?),
+        ("POST", ["api", "tasks", id, "publish"]) => engine.publish(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "discard"]) => engine.discard(id_of(id)?),
         ("POST", ["api", "tasks", id, "check"]) => engine.run_check(id_of(id)?),
         ("POST", ["api", "permissions", id, "answer"]) => engine.answer(id_of(id)?, &body),

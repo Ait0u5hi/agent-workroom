@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-push-and-draft-pr",
+    "date": "2026-12-18",
+    "title": "Push a task's branch or open a draft PR",
+    "body": "Review & finish offers Push branch and Open draft PR for a project with a remote: each shows its exact command first and runs it with your own sign-in when you press it. A task's details show its work copy's folder, with a Copy button.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-bug-review-example",
     "date": "2026-12-18",
     "title": "A Bug review example to start a workflow from",

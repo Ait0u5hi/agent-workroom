@@ -949,6 +949,21 @@ pub fn fetch_upstream(
     }
 }
 
+/// The remote a task's branch would be pushed to, and its address with any sign-in taken out ([`shown_url`]): the
+/// remote the base follows ([`upstream_of`]), else `origin` when the repository has one. None for a repository with
+/// no remote, or a remote name that could be taken for an option.
+pub fn push_remote(repo: &Path, base: &str) -> Option<(String, String)> {
+    let remote = match upstream_of(repo, base) {
+        Some(up) => up.remote,
+        None => "origin".to_string(),
+    };
+    if remote.is_empty() || remote.starts_with('-') || remote.chars().any(char::is_control) {
+        return None;
+    }
+    let url = one_line(repo, &["config", "--get", &format!("remote.{remote}.url")]).ok()?;
+    (!url.is_empty()).then(|| (remote, shown_url(&url)))
+}
+
 /// How many commits the remote-tracking ref of `up` has that `base` does not: how far the base is behind it.
 pub fn behind_upstream(repo: &Path, base: &str, up: &Upstream) -> Result<u64, String> {
     commits_between(repo, &format!("refs/heads/{base}"), &up.tracking)
@@ -1608,6 +1623,39 @@ mod tests {
         commit_all(&dir, "first", "test").unwrap().unwrap();
         let wt = temp.join("t1");
         (temp, dir, wt)
+    }
+
+    #[test]
+    fn a_branch_is_pushed_to_the_remote_the_base_follows_else_origin_and_its_sign_in_is_not_shown()
+    {
+        let (_temp, dir, _wt) = repo("pushremote");
+        assert_eq!(
+            push_remote(&dir, "main"),
+            None,
+            "no remote: nothing to push to"
+        );
+        git(
+            &dir,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://someone:secret@example.invalid/o/r.git",
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            push_remote(&dir, "main"),
+            Some(("origin".into(), "https://example.invalid/o/r.git".into()))
+        );
+        git(&dir, &["remote", "add", "up", "/srv/elsewhere.git"]).unwrap();
+        git(&dir, &["config", "branch.main.remote", "up"]).unwrap();
+        git(&dir, &["config", "branch.main.merge", "refs/heads/main"]).unwrap();
+        git(&dir, &["update-ref", "refs/remotes/up/main", "HEAD"]).unwrap();
+        assert_eq!(
+            push_remote(&dir, "main"),
+            Some(("up".into(), "/srv/elsewhere.git".into()))
+        );
     }
 
     #[test]
