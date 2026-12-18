@@ -31,7 +31,7 @@ impl Engine {
     ) -> Result<(), String> {
         let task_id = at.task_id;
         let items: Vec<Value> = value.as_array().cloned().unwrap_or_default();
-        let task = self.row("tasks", task_id).map_err(|r| r.text)?;
+        let task = self.task(task_id).map_err(|r| r.text)?;
         let have = self
             .db(|c| {
                 db::one(
@@ -76,7 +76,7 @@ impl Engine {
         for item in &items {
             let title = item["title"].as_str().unwrap_or("").to_string();
             let mut body = json!({
-                "project_id": task["project_id"],
+                "project_id": task.project_id,
                 "title": title,
                 "prompt": item["prompt"].as_str().filter(|p| !p.trim().is_empty()).unwrap_or(&title),
             });

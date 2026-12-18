@@ -124,18 +124,18 @@ impl Engine {
         if matches!(self.running_session(task_id), Ok(Some(_))) {
             return;
         }
-        let turn = self.row("turns", turn_id).unwrap_or(Value::Null);
+        let turn = self.turn(turn_id).ok();
         let title = task["title"].as_str().unwrap_or("An item").to_string();
-        match turn["state"].as_str() {
-            Some("failed") => self.notice(Notice {
+        match &turn {
+            Some(turn) if turn.state == "failed" => self.notice(Notice {
                 key: format!("failed-{turn_id}"),
                 kind: "failed",
                 task_id,
                 room_id: 0,
                 title: format!("{title}: the turn failed"),
-                body: turn["outcome"].as_str().unwrap_or("").to_string(),
+                body: turn.outcome.clone(),
             }),
-            Some("done") => {
+            Some(turn) if turn.state == "done" => {
                 let chat = self.is_chat(task_id);
                 // A step that waits for the person says why; that is what they need to read first.
                 let why = actions::Flow::of(&task).why();
@@ -174,13 +174,13 @@ impl Engine {
     /// A turn was running when Workroom last ended, and was cut there: the item waits for a follow-up, not as one
     /// whose turn ended. A team chat's agent tells of nothing of its own.
     pub(super) fn notice_interrupted(&self, task_id: i64, turn_id: i64, read_only: bool) {
-        let Ok(task) = self.row("tasks", task_id) else {
+        let Ok(task) = self.task(task_id) else {
             return;
         };
-        if task["room"].as_str().is_some_and(|r| !r.is_empty()) {
+        if !task.room.is_empty() {
             return;
         }
-        let title = task["title"].as_str().unwrap_or("An item").to_string();
+        let title = task.title;
         self.notice(Notice {
             key: format!("interrupted-{turn_id}"),
             kind: "interrupted",

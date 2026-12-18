@@ -62,11 +62,11 @@ fn pr_body(task_id: i64) -> String {
 impl Engine {
     fn publish_plan(&self, task_id: i64) -> R<Plan> {
         self.not_for_a_chat(task_id, "push")?;
-        let task = self.row("tasks", task_id)?;
-        let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
+        let task = self.task(task_id)?;
+        let project = self.row("projects", task.project_id)?;
         let dir = PathBuf::from(project["path"].as_str().unwrap_or(""));
         let base = project["base_branch"].as_str().unwrap_or("").to_string();
-        let branch = task["branch"].as_str().unwrap_or("").to_string();
+        let branch = task.branch.clone();
         if branch.is_empty() || !worktree::branch_exists(&dir, &branch) {
             return Err(no(
                 409,
@@ -86,7 +86,7 @@ impl Engine {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        let title = task["title"].as_str().unwrap_or("").trim();
+        let title = task.title.trim();
         let title = if title.is_empty() {
             format!("Workroom task T{task_id}")
         } else {

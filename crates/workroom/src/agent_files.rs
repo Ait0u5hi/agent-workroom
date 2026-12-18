@@ -34,7 +34,7 @@
 //! machine. Each must be there ([`NamedAgent::check_tools`]): a file that names a tool this machine does not have
 //! is shown with that said and not used. An agent with no `tools` is given no MCP server at all.
 //!
-//! And `messages`, what it may do with messages between agents (`engine/messages.rs`), where the machine's
+//! And `messages`, what it may do with messages between agents (`engine/messages/`), where the machine's
 //! `messages.reach` lets agents message at all: `both` (the default: it sends and is messaged), `send` (it sends and
 //! no agent messages it), `receive` (it is messaged and sends none) or `off` (neither, and it is given no message
 //! tools). It can only narrow what the machine allows.

@@ -46,10 +46,10 @@ pub(super) struct Extra {
     /// What Workroom tells the agent before the person's words, and does not show as theirs: that the task was
     /// reopened, say.
     pub preface: String,
-    /// Messages from other agents that are given with this turn (`messages.rs`), as the agent is told them. They
+    /// Messages from other agents that are given with this turn (`messages/`), as the agent is told them. They
     /// come first, and are not shown as the person's.
     pub messages: String,
-    /// The messages from other agents a wake took for this turn (`messages.rs`), as their rows. The turn takes their
+    /// The messages from other agents a wake took for this turn (`messages/`), as their rows. The turn takes their
     /// chain on before it can run, so a message it sends at once is one hop further along it.
     pub woken: Vec<Value>,
     /// The waiting message this turn sends, by its id in `queued`. It leaves the line in the same step that writes

@@ -311,7 +311,7 @@ fn base_prefix(env: &Path) -> Result<PathBuf, String> {
 
 /// Why `folder` may not be shown to the agent, or `None`. `hermes_data` is Hermes' own folder (`~/.hermes`): a
 /// folder in it is shown only in its install places ([`INSTALL_PLACES`]), and never that folder itself or one that
-/// holds it. `private` is every other place the rules on tool folders keep out (`entry.rs`): the home folder, the
+/// holds it. `private` is every other place the rules on tool folders keep out (`entry/`): the home folder, the
 /// well-known private folders in it, Workroom's data folder, and every sign-in. A folder that holds a `.env` or an
 /// `auth.json`, at any depth, is refused too ([`private_file_in`]).
 pub fn folder_problem(

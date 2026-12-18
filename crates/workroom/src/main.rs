@@ -23,6 +23,7 @@ mod password;
 mod paths;
 mod record;
 mod record_actions;
+mod rows;
 mod sandbox_tools;
 mod service;
 mod settings;

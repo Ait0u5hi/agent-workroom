@@ -123,7 +123,7 @@ The top of each source file says what it promises and what it does not.
 
 ### The HTTP API's answers
 
-The page's HTTP API (`crates/workroom/src/api.rs`, which hands each request to the engine) answers JSON. A request
+The page's HTTP API (`crates/workroom/src/api/`, which hands each request to the engine) answers JSON. A request
 that is carried out answers 200; a change answers `ok: true` beside what it changed (the settings requests, with the
 whole settings view). A refusal answers `{"error": WORDS}`, words for a person, sometimes with `api` beside them for
 a program, and its status says what was wrong (`engine::not_found`, `bad_input`, `conflict`):
@@ -139,7 +139,7 @@ a program, and its status says what was wrong (`engine::not_found`, `bad_input`,
 Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so
 a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
 
-Who the page answers without its password (`api.rs`, `own`): a program of the user who started Workroom, by the
+Who the page answers without its password (`api/mod.rs`, `own`): a program of the user who started Workroom, by the
 kernel's table of sockets, whose request is addressed to `127.0.0.1` or `localhost` at the page's port and carries
 no header a proxy adds (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`). Every other request signs
 in with the page password, or is refused when there is none. What holds the door before a request is let in:
@@ -147,14 +147,14 @@ in with the page password, or is refused when there is none. What holds the door
 - **A large body is for a request let in alone.** A request's body is read before it is answered, so one that is
   not this user's own by that same rule, and comes from no browser signed in now, may send at most 16 KB (a
   password or a setup code). A proxy of this user's, or a name made to point at 127.0.0.1, gets no more. A test in
-  `api.rs` holds it on the function `handle` uses.
+  `api/tests.rs` holds it on the function `handle` uses.
 - **No one address holds every connection.** At most 256 connections are served at once; one more is closed
   unanswered. An address other than this user's own programs on this machine holds at most 32 of them (an IPv6
   address is counted by its /64, the block one network is given), and all such addresses together at most 224, so
   32 are kept for the page on this machine. A request's head must arrive within 10 seconds and its body at a
   steady pace (the 408 above), so a slow sender gives its connection back. What this does not hold: a proxy in
   front of Workroom that runs as this user on this machine is counted as this user, so whoever it serves shares
-  the room kept for this user; the proxy's own limits are what hold them apart. A test in `api.rs` holds the
+  the room kept for this user; the proxy's own limits are what hold them apart. A test in `api/tests.rs` holds the
   shares.
 - **Wrong passwords are checked only so often.** Each address gets 5 tries a minute and 30 an hour, all addresses
   together 300 an hour; past that a sign-in (or a setup code) is answered 429 unchecked. An IPv6 address is counted
@@ -163,7 +163,7 @@ in with the page password, or is refused when there is none. What holds the door
   the page there (or run `workroom password set`). What this does not hold: behind a reverse proxy on this machine
   every browser it serves comes from the proxy's address, so they share one address's tries, and one stranger's
   wrong guesses make the others wait too. Workroom does not take the proxy's `X-Forwarded-For` as the address: it
-  has no way to know which proxy to believe. Tests in `api.rs` hold it.
+  has no way to know which proxy to believe. Tests in `api/tests.rs` hold it.
 - **A signed-in browser holds its key in a cookie the page's scripts cannot read** (`HttpOnly`, `SameSite=Strict`,
   for 7 days). What this does not hold: browsers keep cookies by host, not by port, so the browser also sends that
   cookie to any other web server on the same host name or address, at any port, and one run by someone else could
@@ -262,7 +262,7 @@ agents, has the organization's id as `detail.org`; an agent at work outside the 
 machine. (Each entry's own top-level `org`, which the record has had from its first entry, is still `local` for
 every entry of this machine: it names the installation, not one of the person's organizations.)
 
-A workflow (`workflows.rs`, `engine/workflows.rs`, [workflows.md](workflows.md)) is one YAML file in the
+A workflow (`workflows/`, `engine/workflows.rs`, [workflows.md](workflows.md)) is one YAML file in the
 `workflows/` folder of an organization: the steps a task goes through, written by the person. Workroom has no steps
 of its own to add; with no file a task is on the built-in workflow `simple`, whose steps follow the task's state as
 it was before. What is promised of them:
@@ -384,7 +384,7 @@ above. What is promised of it:
   (`WORKROOM_TEST_CLOCK_FILE`); a release build is compiled without that code (`cfg(debug_assertions)`), and
   `make dist` refuses a release program that holds the variable's name.
 - **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
-  asked for (`api.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
+  asked for (`api/mod.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
   no route of `/api/`, no file of the page. What guards it, in order: a body over 256 KB is refused before it is
   kept, and for an id that is no hook's, a body over 16 KB (what a browser that has not signed in may send); each hook takes at most 30 signed requests a minute (unsigned ones are only counted, so they cannot lock the sender out); its time must be
   within five minutes of this machine's; it must carry a Standard Webhooks signature (HMAC-SHA256 under the
@@ -457,7 +457,7 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
   program does not see a file of the host.
 
-Messages between agents (`engine/messages.rs`, [messages.md](messages.md)) are tools Workroom serves itself, as an
+Messages between agents (`engine/messages/`, [messages.md](messages.md)) are tools Workroom serves itself, as an
 MCP server named `workroom`, to the agent of every item while `messages.reach` is not `off`. The same server gives an
 agent of another program than Claude Code, which has no question tool of its own, `ask_user` (`engine/asking.rs`)
 whether messages are on or off, and every agent given the server `propose_task`; "messages on" below means a
@@ -612,7 +612,7 @@ left of a key without spending from it, and the key is sent only with a task's o
 nothing of it is stored. No sign-in file or token is read for it, and nothing acts on it: Workroom does not move a
 task to another account because one is used up.
 
-What each turn used is kept (`budgets.rs`, the table `meter`): the tokens and the cost in US dollars that the agent
+What each turn used is kept (`budgets/`, the table `meter`): the tokens and the cost in US dollars that the agent
 program itself reported at the turn's end, with the item, organization, workflow, step and account. Workroom has no
 price list; a number a program did not report is stored as unknown with the reason, not as 0. A person's budgets
 (`[budgets.ID]` in the settings file, [budgets.md](budgets.md)) are checked against it in the one place every turn

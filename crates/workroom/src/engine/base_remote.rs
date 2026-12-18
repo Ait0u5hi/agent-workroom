@@ -50,10 +50,10 @@ impl Engine {
         let Some(me) = self.me.get().and_then(std::sync::Weak::upgrade) else {
             return;
         };
-        let Ok(task) = self.row("tasks", task_id) else {
+        let Ok(task) = self.task(task_id) else {
             return;
         };
-        let Ok(project) = self.row("projects", task["project_id"].as_i64().unwrap_or(0)) else {
+        let Ok(project) = self.row("projects", task.project_id) else {
             return;
         };
         if project["kind"] == chats::CHATS {
