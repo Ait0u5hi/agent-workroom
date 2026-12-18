@@ -894,6 +894,9 @@ impl Engine {
             built_for,
             held: agent.held_places(),
             handed_from: Mutex::new(handed_from),
+            warm: Mutex::new(None),
+            may_park: AtomicI64::new(0),
+            park: AtomicI64::new(0),
         });
         lock(&self.live).insert(sid, live.clone());
         Ok(live)
@@ -966,13 +969,17 @@ impl Engine {
     /// Each removal is written to the record. The person is warned only of a file that held something: Antigravity
     /// writes an empty `mcp_config.json` each time it starts, which allows nothing, and a red note before every turn
     /// for it would teach the person to pass over the one that matters ([`holds_nothing`]).
+    ///
+    /// Says whether a file that held something was removed: a program kept ready since the last turn
+    /// (`warm.rs`) may have read it, so it is not kept on.
     pub(super) fn drop_agent_settings(
         &self,
         login: &Path,
         agent: &AgentEntry,
         task_id: i64,
         sid: i64,
-    ) {
+    ) -> bool {
+        let mut held = false;
         for name in agent.kind.own_settings() {
             // Found and removed without following a link on the way, as for the sign-in's link above.
             let Ok(Some((dir, last))) = login_place(login, name, false) else {
@@ -990,6 +997,7 @@ impl Engine {
                 continue;
             }
             if !empty {
+                held = true;
                 self.emit(task_id, sid, "note", json!({"text": format!("A settings file the agent had written for itself ({name}) was removed before this turn."), "error": true}));
             }
             self.note(
@@ -999,6 +1007,7 @@ impl Engine {
                 json!({"session": sid, "file": name, "empty": empty}),
             );
         }
+        held
     }
 }
 

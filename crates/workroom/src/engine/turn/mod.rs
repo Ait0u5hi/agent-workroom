@@ -327,7 +327,11 @@ impl Engine {
         live.plan_approved.store(false, Ordering::SeqCst);
         let login = self.home.join("login").join(format!("s{sid}"));
         self.keep_login_link(&login, &agent);
-        self.drop_agent_settings(&login, &agent, task_id, sid);
+        if self.drop_agent_settings(&login, &agent, task_id, sid) {
+            // A program kept ready since the last turn may have read the settings file the agent wrote: it ends,
+            // and this turn starts the program afresh without it.
+            super::warm::end_kept(&live);
+        }
         // The commit the turn starts on: the one its work copy holds, which is what the agent sees. What the turn
         // says at its end is about the work from here on.
         let head = lock(&live.handed_from).clone();

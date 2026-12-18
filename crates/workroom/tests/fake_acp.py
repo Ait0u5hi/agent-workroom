@@ -5,6 +5,8 @@ output. It calls no model and needs no network; it needs a sign-in only when tol
 
 What it does is written in the prompt, one command a line; other lines are ignored:
   say TEXT                 an answer in words, sent in two parts
+  pid                      say a name made for this run and how many prompts it has answered (more than one when
+                           Workroom keeps it ready between turns, `agent.warm_minutes`)
   think TEXT               a thought
   write PATH TEXT          ask to edit, and write the file if allowed
   writenow PATH TEXT       write the file without asking (as an agent in an "accept edits" mode would)
@@ -57,6 +59,8 @@ if "--empty-mcp-config" in args:
     os.makedirs(os.path.join(home, ".gemini", "config"), exist_ok=True)
     open(os.path.join(home, ".gemini", "config", "mcp_config.json"), "w").close()
 offered = {}
+# What this run has done, apart from its conversations: the prompts it answered.
+run = {"prompts": 0, "id": uuid.uuid4().hex[:8]}
 old_lists = "--old-lists" in args
 config = {"model": "fast", "think": "low", "mode": "default"}
 conversation = None
@@ -207,6 +211,7 @@ def run_prompt(msg):
     blocks = msg["params"]["prompt"]
     prompt = "".join(p.get("text", "") for p in blocks if p.get("type") == "text")
     conversation["turns"] += 1
+    run["prompts"] += 1
     conversation["prompts"].append(prompt)
     save()
     if any(l.strip() == "silent" for l in prompt.split("\n")):
@@ -228,6 +233,8 @@ def run_prompt(msg):
         verb, _, rest = line.partition(" ")
         if verb == "say":
             last = rest; say(sid, rest)
+        elif verb == "pid":
+            last = f"process {run['id']}, prompt {run['prompts']} of this run"; say(sid, last)
         elif verb == "think":
             update(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": rest}})
         elif verb in ("write", "writenow"):

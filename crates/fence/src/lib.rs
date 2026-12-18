@@ -11,6 +11,7 @@ pub mod bwrap;
 pub mod copy;
 pub mod env;
 pub mod none;
+pub mod pause;
 pub mod remove;
 pub mod session;
 pub mod sys;

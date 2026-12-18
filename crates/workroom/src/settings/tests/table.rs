@@ -79,6 +79,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
             "agent.kind",
             "agent.program",
             "agent.quiet_minutes",
+            "agent.warm_minutes",
             "backup.keep",
             "base.check_remote",
             "home",

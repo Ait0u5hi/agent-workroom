@@ -1135,6 +1135,8 @@ impl Engine {
     pub(super) fn drop_live(&self, sid: i64, empty: bool) {
         let live = lock(&self.live).remove(&sid);
         if let Some(live) = live {
+            // A program kept ready for its next turn ends with its sandbox.
+            warm::end_kept(&live);
             lock(&live.fence).stop();
         }
         if empty {

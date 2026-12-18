@@ -4,6 +4,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Agents can be kept ready between turns: `agent.warm_minutes` (Settings, Agent, "Keep agents ready between turns
+  for"; off by default, an hour at most) keeps the program of a turn that went well for the task's next message, so a
+  follow-up no longer waits for the sandbox's program to start, Claude Code to resume or an ACP agent's `initialize`
+  and `session/load`. Between turns every process of its sandbox is held still with `SIGSTOP` (`fence::pause`), so
+  nothing runs, writes or reaches the network while the work is read back, checked and committed, or while it waits.
+  It is ended when the next turn would start it differently (model, thinking level, mode, rules, account, sandbox
+  settings, conversation), with its sandbox (`Update from main`, Finish, discard, a restart, the branch moved by hand),
+  when its turn failed after all, after the minutes set unused, and past four kept at once. The record has
+  `agent.kept_ready`, and `turn.end` says `kept_ready`.
 - Links between tasks in any projects: one blocks another, uses it, or relates to it (docs/links.md). A task's
   Details list its links and make new ones; the Overview lists what waits on other tasks and the board marks it. A
   blocked task is told as each blocker ends, and workflows get the trigger `unblocked`, which runs once every task
