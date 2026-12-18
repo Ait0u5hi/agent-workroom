@@ -439,6 +439,8 @@ impl Engine {
                         if let Err(e) = me.begin_turn_with(ctx.sid, &again, "workroom", extra) {
                             me.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn could not be started again: {}", e.text), "error": true}));
                             me.set_task(ctx.task_id, TaskState::Idle, &e.text);
+                            // No turn runs now, and none ends to look: the items it made may have ended meanwhile.
+                            me.children_soon(ctx.task_id);
                         }
                     } else if me.waits_for_reset(ctx.sid) {
                         // Cut by the account's usage limit: the turn starts again once the limit resets, and what
@@ -525,6 +527,9 @@ impl Engine {
                 "usage": reported.json()}),
         );
         self.set_task(ctx.task_id, TaskState::Idle, why);
+        // What waited for this turn to end (`children_done`, which does not run over a turn) looks again: no turn's end
+        // (`flow_turn_end`) will.
+        self.children_soon(ctx.task_id);
     }
 }
 

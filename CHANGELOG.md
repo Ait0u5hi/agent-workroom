@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item whose made items all ended during its turn runs its `children_done` list when that turn fails on a fault of
+  Workroom's own or its second try is refused, instead of waiting for good.
 - Writing to an item its workflow stopped or asked you about, in a step with no `comment` list, ends the wait for you:
   a message you queue during that turn is sent when it ends, instead of staying in the line for good.
 - A message that woke an item whose turn then could not start is not given twice when another turn took it meanwhile.

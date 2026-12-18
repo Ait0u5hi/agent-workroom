@@ -184,7 +184,7 @@ impl Engine {
 
     /// When a task's `children_done` is due, carry it out in a thread of its own: whoever asks (the end of an
     /// item, a move into the step) does not wait for the task's actions.
-    pub(super) fn children_soon(&self, task_id: i64) {
+    pub(in crate::engine) fn children_soon(&self, task_id: i64) {
         let Some(me) = self.me() else {
             return;
         };
@@ -208,7 +208,8 @@ impl Engine {
             return false;
         }
         // Not while a turn runs in the task: the list's agent would not start over it, and its command would run
-        // while the agent writes. The end of that turn looks again (`flow_turn_end`, through `flow_done`).
+        // while the agent writes. The end of that turn looks again (`flow_turn_end`, through `flow_done`), and so
+        // does one that ends without it: abandoned, or its second try refused (`children_soon`).
         if !matches!(self.running_session(task_id), Ok(None)) {
             return false;
         }

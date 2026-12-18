@@ -1,7 +1,7 @@
 """The flow check's `account_fallback` part, in a Workroom of its own: `flow.py WORKROOM --only account_fallback` runs it alone.
 What the parts share is in flowlib.py."""
 import signal
-from flowlib import check, idle, new_repo, record_of, says, Workroom
+from flowlib import check, idle, new_repo, record_of, says, step_yaml, workflow_yaml, Workroom
 
 
 def account_fallback(base, others):
@@ -9,7 +9,8 @@ def account_fallback(base, others):
     list, in a new conversation in the same work; without it, it waits for the reset."""
     try:
         me = base / "fallback-home"
-        for file, text in ((me / ".claude" / ".credentials.json", "default sign-in\n"), (me / "logins" / "b" / ".credentials.json", "sign-in of b\n")):
+        for file, text in ((me / ".claude" / ".credentials.json", "default sign-in\n"), (me / "logins" / "b" / ".credentials.json", "sign-in of b\n"),
+                           (me / "logins" / "c" / ".credentials.json", "sign-in of c\n")):
             file.parent.mkdir(parents=True); file.write_text(text)
         home, repo, cfg = base / "h-fallback", new_repo(base / "repo-fallback"), base / "fallback-settings" / "config.toml"
         h = Workroom(home, {"WORKROOM_CONFIG": str(cfg), "HOME": str(me)})
@@ -36,6 +37,28 @@ def account_fallback(base, others):
         v2 = h.wait(t2, lambda v: idle(v) and v["turns"])
         check(v2["turns"][-1]["state"] == "done" and v2["task"]["kind"] == "b",
               "a new item on the resting account starts on the next account of the list instead of being refused", str(v2["task"].get("kind")))
+
+        # The items an item made end while its turn runs; the turn is cut by a limit and its second try, on the next
+        # account, is refused (a budget): no turn's end looks at the items then, so the refusal does.
+        h.ok("POST", "/api/accounts", {"id": "c", "kind": "claude", "label": "Third plan", "login_dir": "~/logins/c", "offer": True})
+        h.ok("POST", "/api/settings", {"key": "agent.fallback", "value": "claude,b,c"})
+        add = lambda text: h.ok("POST", "/api/orgs/default/workflows", {"text": text})
+        add(workflow_yaml("piece", "open", step_yaml("open", "Open", "backlog"), step_yaml("closed", "Closed", "done")))
+        add(workflow_yaml("maker", "split",
+            step_yaml("split", "Splitting", "active", on={"enter": ["create_items: [{title: Piece, workflow: piece}]", "start_agent"],
+                                                           "children_done": ["move_to: end"]}),
+            step_yaml("end", "End", "done")))
+        h.ok("POST", "/api/budgets", {"id": "one-turn", "scope": "item", "measure": "turns", "limit": 1, "period": "day"})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        mk = h.new_task(project, "sleep 4\nlimit 600 sign-in of b\nsay after", title="Maker", workflow="maker")
+        v = h.wait(mk, lambda v: v["task"]["state"] == "working" and v["workflow"]["children"])
+        h.ok("POST", f"/api/tasks/{v['workflow']['children'][0]['id']}/move", {"step": "closed"})
+        v = h.wait(mk, lambda v: v["task"]["step"] == "end", secs=40)
+        notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
+        check([t["state"] for t in v["turns"]] == ["failed"] and any("could not be started again" in n and "one-turn" in n for n in notes)
+              and h.entries("task.move", task=mk)[-1]["detail"]["by"] == "children_done",
+              "the items an item made end during a turn whose second try is refused: what follows them runs once that try is refused, not never",
+              str([t["state"] for t in v["turns"]]) + str(notes[-3:]))
         h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the fallback checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
