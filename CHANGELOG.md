@@ -12,6 +12,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `make design` runs the kit's guard, which refuses a bare `crypto.randomUUID` or `navigator.clipboard`, a React root
   with no error boundary, and a kit file changed here. A page check (`pages-plain-http.mjs`) uses the page from such an
   address.
+- For contributors: the push hook no longer refuses an updated branch for commits the remote already has (a branch
+  brought up to date with `main`). It refuses a push that rewrites a branch, except an agent's own (`claude/`,
+  `workroom/`), and does not repeat the text check where the shared push check of gh-workflows has run it.
 - After Finish: a project's settings take one command of the person's own (a build and a restart, a deploy) that
   Workroom runs in the project folder, outside the sandbox, once a task of that project is finished. Finish's confirm
   names it before anything is merged; it is given `WORKROOM_TASK`, `WORKROOM_BRANCH`, `WORKROOM_BASE`,
