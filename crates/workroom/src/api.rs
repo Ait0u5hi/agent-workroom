@@ -843,8 +843,10 @@ const COOKIE: &str = "workroom_session";
 /// How long a sign-in lasts. Every session also ends when the program stops or the password changes.
 const SESSION_SECS: i64 = 7 * 24 * 3600;
 /// Wrong passwords taken before the page stops checking for a while: in a minute, and in an hour.
-/// They are counted for each address a guess comes from, so one address cannot lock out another; all addresses
-/// together get [`TRIES_PER_HOUR_ALL`], so many addresses cannot guess much faster than one.
+/// They are counted for each address a guess comes from (an IPv6 address by its /64, which one network is given
+/// whole), so one address cannot lock out another; all addresses together get [`TRIES_PER_HOUR_ALL`], so many
+/// addresses cannot guess much faster than one. None of it ever stops this user's own browser on this machine, which
+/// needs no password ([`own`]).
 const TRIES_PER_MINUTE: usize = 5;
 const TRIES_PER_HOUR: usize = 30;
 const TRIES_PER_HOUR_ALL: usize = 300;
@@ -987,6 +989,7 @@ impl Gate {
         at: i64,
         record: impl FnOnce() -> Result<(), String>,
     ) -> Result<String, (u16, String)> {
+        let from = &counted_as(from);
         // Held to the end, so two browsers with the code cannot both choose.
         let mut setup = self.setup.lock().unwrap_or_else(|e| e.into_inner());
         if self.password().is_some() {
@@ -1054,6 +1057,7 @@ impl Gate {
         from: &str,
         at: i64,
     ) -> Result<String, (u16, String)> {
+        let from = &counted_as(from);
         // Counted before it is checked, and checked one at a time: each check holds some 19 MB for a moment
         // (Argon2id), so many at once from anyone who reaches the port could take the machine's memory.
         if !self.take_try(from, at) {
@@ -1081,6 +1085,12 @@ impl Gate {
                 .remove(&session_key(token));
         }
     }
+}
+
+/// What a wrong try from `from` is counted under: an address by [`address_key`] (an IPv6 one by its /64), anything
+/// else as it is.
+fn counted_as(from: &str) -> String {
+    from.parse::<IpAddr>().map_or(from.to_string(), address_key)
 }
 
 /// [`Gate::too_many`], on the table of wrong tries held already.
@@ -2100,6 +2110,48 @@ mod tests {
             gate.sign_in("the page password", &hash, "192.0.2.7", t0 + 3601)
                 .is_ok(),
             "an hour later they are forgotten"
+        );
+    }
+
+    /// One IPv6 network has more addresses than anyone could guess from: its guesses are counted together, by its
+    /// /64, and another network's are not.
+    #[test]
+    fn wrong_passwords_from_one_ipv6_network_are_counted_together() {
+        let gate = Gate::new(None);
+        let hash = password::hash("the page password").unwrap();
+        let t0 = 1_000_000;
+        for i in 0..TRIES_PER_MINUTE {
+            let from = format!("2001:db8:1:2::{:x}", i + 1);
+            assert_eq!(gate.sign_in("guess", &hash, &from, t0).unwrap_err().0, 401);
+        }
+        assert_eq!(
+            gate.sign_in("guess", &hash, "2001:db8:1:2:ffff::99", t0 + 1)
+                .unwrap_err()
+                .0,
+            429,
+            "a new address of the same network waits too"
+        );
+        assert!(gate
+            .sign_in("the page password", &hash, "2001:db8:1:3::1", t0 + 1)
+            .is_ok());
+        // The same for the setup code.
+        let gate = Gate::new(None);
+        let code = gate.open_setup().unwrap();
+        for i in 0..TRIES_PER_MINUTE {
+            let from = format!("2001:db8:1:2::{:x}", i + 1);
+            let _ = gate.set_up("guess", "a long enough password", &from, t0, || Ok(()));
+        }
+        assert_eq!(
+            gate.set_up(
+                &code,
+                "a long enough password",
+                "2001:db8:1:2::77",
+                t0 + 1,
+                || Ok(())
+            )
+            .unwrap_err()
+            .0,
+            429
         );
     }
 

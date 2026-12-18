@@ -120,6 +120,14 @@ in with the page password, or is refused when there is none. What holds the door
   front of Workroom that runs as this user on this machine is counted as this user, so whoever it serves shares
   the room kept for this user; the proxy's own limits are what hold them apart. A test in `api.rs` holds the
   shares.
+- **Wrong passwords are checked only so often.** Each address gets 5 tries a minute and 30 an hour, all addresses
+  together 300 an hour; past that a sign-in (or a setup code) is answered 429 unchecked. An IPv6 address is counted
+  by its /64, so the many addresses of one network are one guesser. A right password is not counted. This user's
+  own browser on this machine needs no password and is never stopped by any of it, so the person can always reach
+  the page there (or run `workroom password set`). What this does not hold: behind a reverse proxy on this machine
+  every browser it serves comes from the proxy's address, so they share one address's tries, and one stranger's
+  wrong guesses make the others wait too. Workroom does not take the proxy's `X-Forwarded-For` as the address: it
+  has no way to know which proxy to believe. Tests in `api.rs` hold it.
 
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied
