@@ -6,7 +6,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 - `docs/finding-bugs.md` sets how bugs are looked for and handed on: reviews read the newest `main`, agents write one
   sorted list and never open issues, page tests do what a person does, stand-in agents learn real agents' habits, and a
-  real agent drives the page before a deploy. `AGENTS.md` and the pull request template point at it.
+  real agent drives the page before a deploy. `AGENTS.md` points at it.
 - @ a past task: typing `@` in a task's reply box lists your other tasks, of every project, under Tasks, after the
   files. One picked goes with the message as its summary (`task-N-its-title.md`), which Workroom builds from the task
   (`GET /api/tasks/N/summary`): title, project, state, first prompt, the agent's last reply and the files it changed.
