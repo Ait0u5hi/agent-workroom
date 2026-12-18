@@ -2,7 +2,7 @@
 // @ files and / commands into chips, and the page's one menu (shadcn/ui's DropdownMenu, on Base UI) for the model,
 // its thinking, the mode, + and context. The task view stays the
 // source of truth: it hands this box a view of the task and the actions it may take, and draws the conversation.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import {
   AssistantRuntimeProvider, AttachmentPrimitive, ComposerPrimitive, useAui, useAuiState, useExternalStoreRuntime,
   type AppendMessage, type AttachmentAdapter, type CompleteAttachment, type ExternalThreadQueueAdapter,
@@ -59,7 +59,9 @@ async function shrink(file: File): Promise<string> {
 }
 function attachments(view: () => View, bridge: Bridge): AttachmentAdapter {
   return {
-    accept: "*/*",
+    // Every file comes to `add`, which says what it refuses. assistant-ui reads "*" as any file; "*/*" matches no type
+    // at all there (it takes "*" for a kind of file), so it refused every file before `add` saw it, and said nothing.
+    accept: "*",
     async add({ file }) {
       const v = view();
       const refuse = (why: string): never => { bridge.toast(why, true); throw new Error(why); };
@@ -277,6 +279,21 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
       </>
     );
   };
+  // Files to attach, from the file chooser or a paste, go through the composer's adapter, which refuses what the agent
+  // cannot take (and says why in a toast). The chooser's field stays in the box, not in the + menu: a file chooser
+  // takes the window's focus, the menu closes behind it, and a field inside the menu would go with it, and its files
+  // with it.
+  const picker = useRef<HTMLInputElement>(null);
+  const take = (files: File[]) => { for (const f of files) aui.composer().addAttachment(f).catch(() => { /* refused: the toast said why */ }); };
+  // A paste that holds files (a screenshot, a copied picture) attaches them; one of words alone is left to the input.
+  const pasted = (e: ClipboardEvent) => {
+    if (v.plusDisabled) return;
+    const cd = e.clipboardData;
+    const files = cd?.files?.length ? [...cd.files] : [...(cd?.items ?? [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter((f): f is File => !!f);
+    if (!files.length) return;
+    e.preventDefault(); e.stopPropagation();
+    take(files);
+  };
   const typed = !empty;
   const ctx = v.ctx;
   // The default first, then the starred models, then the rest, each in the order the agent gave.
@@ -284,7 +301,9 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
   const [dflt, ...rest] = v.modelMenu.items;
   const models = dflt ? [dflt, ...rest.filter((c) => favs.includes(c.value)), ...rest.filter((c) => !favs.includes(c.value))] : [];
   return (
-    <ComposerPrimitive.Root className="cm-root">
+    <ComposerPrimitive.Root className="cm-root" onPasteCapture={pasted}>
+      <input ref={picker} id="cm-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or images to attach"
+        onChange={(e) => { const files = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; take(files); }} />
       <ComposerPrimitive.AttachmentDropzone className="cm-drop">
         <div id="queue" className="queue-list" aria-live="polite">
           {v.queue.items.length > 1 ? <div className="q-head dim small">{v.queue.head}</div> : null}
@@ -322,13 +341,11 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
           <Menu kind="plus" open={open} setOpen={setOpen} trigger={
             <DropdownMenuTrigger id="cm-plus" className="cm-tb round" disabled={v.plusDisabled} aria-label="Attach a file or image, or point at a file" title="Attach or point at a file">+</DropdownMenuTrigger>}>
             <Head>Add to the message</Head>
-            {/* The menu stays open while the file chooser is: the composer takes the files only while this item is there. */}
-            <ComposerPrimitive.AddAttachment asChild multiple>
-              <DropdownMenuItem className={ITEM} closeOnClick={false}>
-                <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted font-mono text-xs text-muted-foreground" aria-hidden="true">⇪</span>
-                <span className="min-w-0 flex-1"><span className="block">Attach files or images</span><span className="block text-xs text-muted-foreground">{v.plus.attachSub}</span></span>
-              </DropdownMenuItem>
-            </ComposerPrimitive.AddAttachment>
+            {/* It opens the box's own file chooser field (above), which stays when the menu closes. */}
+            <DropdownMenuItem className={ITEM} data-attach="" onClick={() => picker.current?.click()}>
+              <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted font-mono text-xs text-muted-foreground" aria-hidden="true">⇪</span>
+              <span className="min-w-0 flex-1"><span className="block">Attach files or images</span><span className="block text-xs text-muted-foreground">{v.plus.attachSub}</span></span>
+            </DropdownMenuItem>
             <Opt c={{ value: "at", ico: "@", name: "Point at a file in the work copy", sub: "The agent is told where it is; nothing is copied" }} attr={{ "data-point": "" }}
               onClick={() => { const t = aui.composer().getState().text; aui.composer().setText(`${t}${t && !/\s$/.test(t) ? " " : ""}@`); }} />
             <Foot>You can also paste or drop a picture into the box.</Foot>
