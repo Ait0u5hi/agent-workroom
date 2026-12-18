@@ -421,7 +421,7 @@ table.projects td { vertical-align:middle; }
 .step[data-cat=think] .step-text { color:var(--wb-dim); font-style:italic; }
 .step-text { min-width:0; overflow-wrap:anywhere; }
 .step-tag { margin-left:auto; flex:none; font-size:11.5px; color:var(--wb-dim); padding-left:8px; }
-.step-tag.waiting { color:var(--warn); } .step-tag.refused, .step-tag.failed { color:var(--bad); }
+.step-tag.stopped { color:var(--wb-muted); } .step-tag.waiting { color:var(--warn); } .step-tag.refused, .step-tag.failed { color:var(--bad); }
 .step-cmd { margin:0 0 2px 20px; font-size:11.5px; color:var(--wb-dim); white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
 .step-out { margin:2px 0 6px 20px; padding:6px 8px; max-height:260px; overflow:auto; background:var(--well); border:1px solid var(--wb-hairline); border-radius:6px; font-family:var(--mono); font-size:12px; color:var(--wb-muted); white-space:pre-wrap; }
 .step[data-cat=think] .step-out { font-family:inherit; font-style:italic; }
