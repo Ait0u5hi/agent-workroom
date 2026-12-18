@@ -45,7 +45,7 @@ def review_example(base, others):
               json.dumps({"listed": listed.get("build-and-review"), "edges": sorted(edges)})[:900])
         simple = h.new_task(pa, "writenow plain.txt x", title="No review", start=True)
         h.wait(simple, idle)
-        time.sleep(0.5)
+        time.sleep(0.5)  # no review may start: give one the time it would take to show
         v = h.task(simple)
         check(len(v["sessions"]) == 1 and len(v["turns"]) == 1 and v["task"]["state"] == "idle" and h.entries("workflow.action", task=simple) == []
               and h.call("POST", f"/api/tasks/{simple}/review")[0] == 404 and h.call("POST", f"/api/tasks/{simple}/sendback", {"text": "x"})[0] == 404
@@ -145,7 +145,7 @@ def review_example(base, others):
         n_moves, n_starts = len(h.entries("task.move", task=a)), len(h.acted(a, "start_agent"))
         h.prompt(a, "say there is nothing to change")
         v = h.wait(a, lambda v: v["task"]["state"] == "merged" and len(v["turns"]) == 6 and rested(v), secs=60)
-        time.sleep(0.5)
+        time.sleep(0.5)  # no review may follow: give one the time it would take to show
         v = h.task(a)
         mv = [(e["detail"]["from"], e["detail"]["to"], e["detail"].get("by", "")) for e in h.entries("task.move", task=a)][n_moves:]
         check(merged[0] == 200 and v["task"]["state"] == "merged" and v["task"]["step"] == "finished"

@@ -100,7 +100,7 @@ def restart_sweeps(base, others):
         v = h.wait(asked, lambda v: idle(v) and len(v["turns"]) >= 2, secs=60)
         check(any("asked after the restart" in x for x in says(v)),
               "an idle item with a waiting question is started on it at the next start", str(says(v)[-3:]))
-        time.sleep(1)
+        time.sleep(1)  # the item that was only told must NOT be started: give a start the time to show
         check(turns_of(noted) == told_before and idle(h.task(noted)),
               "a note that asks nothing still waits for the item's next turn", str(h.task(noted)["turns"])[:300])
         v = h.wait(queuer, lambda v: idle(v) and len(v["turns"]) >= 2 and not v["queued"], secs=60)

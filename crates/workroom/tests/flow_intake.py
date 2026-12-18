@@ -154,7 +154,7 @@ def intake(base, others):
         s, said = post("/hooks/inbox", body, signed(secret, body, "msg_1"))
         t1 = said.get("task")
         check(s == 200 and said == {"ok": True, "task": t1, "held": True} and len(tasks()) == 1, "a request with a right signature makes one item", f"{s} {said}")
-        time.sleep(0.5)
+        time.sleep(0.5)  # nothing may start by itself: give it the time it would take to show
         v = h.task(t1)
         prompt = v["task"]["prompt"]
         lines = prompt.split("\n")

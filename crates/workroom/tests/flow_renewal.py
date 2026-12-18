@@ -1,6 +1,6 @@
 """The flow check's `renewal` part, in a Workroom of its own: `flow.py WORKROOM --only renewal` runs it alone.
 What the parts share is in flowlib.py."""
-import os, signal, time
+import os, signal
 from flowlib import check, idle, new_repo, record_of, says, Workroom
 
 
@@ -13,8 +13,8 @@ def renewal(base, others):
         h = Workroom(home, {"WORKROOM_AGENT_LOGIN_FILE": str(login)}).start(); others.append(h)
         project = h.ok("POST", "/api/projects", {"path": str(repo)})
         t = h.new_task(project["id"], "signinwait 15 renewed\nwritenow ok.txt ok", title="Renewed", start=True)
+        # The agent runs, with the first sign-in shown to it: what changes from here on is a renewal during the turn.
         h.wait(t, lambda v: any(e["kind"] == "note" and e["data"]["text"].startswith("Agent started") for e in v["events"]))
-        time.sleep(1.5)
         # Renewed as programs write it: a new file put in the old one's place.
         (base / "claude-sign-in.new").write_text("renewed sign-in\n")
         os.replace(base / "claude-sign-in.new", login)

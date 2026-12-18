@@ -54,7 +54,7 @@ def backups(base, others):
         check(status == 400 and "whole number" in said.get("error", ""), "backup.keep takes a whole number", str(said))
         h.ok("POST", "/api/settings", {"key": "backup.keep", "value": "0"})
         clock_file.write_text(str(4 * 24 * 3600))
-        time.sleep(5)
+        time.sleep(5)  # several looks of the clock (one a second here) go by: no backup may come of them
         check(len(made()) == 3, "with backup.keep 0, none is made")
         h.kill(signal.SIGTERM)
 

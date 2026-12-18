@@ -295,8 +295,8 @@ def budgets(base, others):
 
         # A budget written by hand that cannot be read is refused as a whole file, and the agents keep the budgets from before.
         good = cfg.read_text()
+        # Workroom reads the settings file again at the next request after it changed: nothing to wait for.
         cfg.write_text(good.replace('measure = "usd"\nlimit = 0.01', 'measure = "usd"\nlimit = "plenty"'))
-        time.sleep(1.1)
         problem = h.ok("GET", "/api/budgets")
         status, said = h.call("POST", f"/api/tasks/{o}/prompt", {"text": "say more"})
         check("above 0" in (problem["problem"] or "") and [x["id"] for x in problem["budgets"]] == ["org-usd", "other-usd"] and status == 409,
