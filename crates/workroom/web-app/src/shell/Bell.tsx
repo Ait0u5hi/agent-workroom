@@ -49,9 +49,9 @@ let listening = false;
 function listenOnce() {
   if (listening) return;
   listening = true;
-  // A notice comes, is marked, or what one tells of moves on (an ask answered, a message let go, an item merged,
-  // discarded or moved to another step).
-  listenReread([["notices"]], (e) => ["notice", "answer", "permission", "message", "state", "workflow"].includes(e.kind), { ms: 150, mode: "debounce" });
+  // A notice comes, is marked, or what one tells of moves on (an ask answered, a message let go or dropped, which says
+  // only message_state, an item merged, discarded or moved to another step).
+  listenReread([["notices"]], (e) => ["notice", "answer", "permission", "message", "message_state", "state", "workflow"].includes(e.kind), { ms: 150, mode: "debounce" });
 }
 function useNotices() {
   listenOnce();

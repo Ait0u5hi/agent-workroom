@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The bell's notification of a message held for you says it is no longer held as soon as the message is let go or
+  dropped elsewhere, instead of saying it waits for you until something else happens.
 - A board card's panel offers no plain Start for a new item on a workflow of your own: as on the item's page, it offers
   "Run the agent here" (outside the workflow's steps) and says that a move to a step that starts its agent starts it.
 - A board card's side panel follows the item itself: its step and whether something runs come from the item's own
