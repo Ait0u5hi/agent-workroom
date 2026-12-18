@@ -8,14 +8,30 @@
     "moved": []
   },
   {
+    "id": "2026-12-18-stay-signed-in",
+    "date": "2026-12-18",
+    "title": "Stay signed in when Workroom restarts",
+    "body": "A browser on another machine stays signed in to the page when Workroom restarts for an update. Changing or clearing the page password still signs every browser out.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-18-sign-in-from-accounts",
+    "date": "2026-12-18",
+    "title": "Sign in, update and install from Accounts",
+    "body": "Sign in here runs a program's own sign-in and shows its link and code; type back what it asks. A login's menu has Update, a missing program has Install, and Check again asks every program now.",
+    "open": "accounts",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-after-finish-again",
     "date": "2026-12-18",
     "title": "Run After Finish again",
     "body": "When the project's command after Finish fails, the task's conversation offers Run it again: fix the cause, press it, and it runs on the same merge, without finishing again.",
     "open": "",
-      "moved": []
-    },
-    {
+    "moved": []
+  },
+  {
     "id": "2026-12-18-goals",
     "date": "2026-12-18",
     "title": "Goals: one view of work across projects",

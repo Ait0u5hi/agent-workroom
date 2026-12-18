@@ -29,6 +29,24 @@ pub fn file_for(settings_file: Option<&Path>) -> Option<PathBuf> {
         .map(|d| d.join("page-password"))
 }
 
+/// Where the page's sign-ins are kept for these settings: `page-sessions`, beside the password and with its reach,
+/// so that a restart (an update, a deploy) does not sign every browser out (`api::Gate`). Each line is one session:
+/// the SHA-256 of its token (never the token, so the file cannot be used to sign in), when it ends, and the
+/// fingerprint of the password hash it was made under. Only its owner may read it. Setting or clearing the password
+/// removes it.
+pub fn sessions_file_for(settings_file: Option<&Path>) -> Option<PathBuf> {
+    settings_file
+        .and_then(Path::parent)
+        .map(|d| d.join("page-sessions"))
+}
+
+/// End every kept sign-in. They would not hold under a new password anyway; this leaves nothing of them behind.
+fn forget_sessions(settings_file: Option<&Path>) {
+    if let Some(f) = sessions_file_for(settings_file) {
+        let _ = std::fs::remove_file(f);
+    }
+}
+
 /// The stored hash, as read now. None when there is no password (no file, or an empty one).
 pub fn stored(settings_file: Option<&Path>) -> Option<String> {
     let text = std::fs::read_to_string(file_for(settings_file)?).ok()?;
@@ -151,6 +169,7 @@ fn set(settings: &Settings) -> Result<String, String> {
         return Err("the two passwords differ; nothing was saved".into());
     }
     save(&path, &hash(&first)?)?;
+    forget_sessions(settings.path.as_deref());
     Ok(format!(
         "page password saved in {}. Every browser that was signed in must sign in again.\n\
          To let other machines reach the page: `workroom start --host 0.0.0.0`, or `workroom config set host 0.0.0.0` \
@@ -169,6 +188,7 @@ fn clear(settings: &Settings) -> Result<String, String> {
         }
         Err(e) => return Err(format!("cannot remove {}: {e}", path.display())),
     }
+    forget_sessions(settings.path.as_deref());
     let mut out = "page password removed. Every browser that was signed in is signed out, and the page answers only \
                    this machine's own user."
         .to_string();
