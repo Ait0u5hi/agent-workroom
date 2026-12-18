@@ -624,22 +624,25 @@ impl Engine {
         if !text.is_empty() {
             text.push_str("\n\n[The person's request]\n\n");
         }
-        text.push_str(&ctx.extra.text_after(&ctx.prompt));
+        // An agent that said it takes no pictures is given them as files in its work copy, and told where.
+        let mut extra = ctx.extra.clone();
+        if !extra.images.is_empty() && !end.acp.images {
+            self.pictures_as_files(ctx.task_id, ctx.sid, &mut extra);
+            self.save_attached(ctx.task_id, ctx.sid, live, &mut extra);
+        }
+        text.push_str(&extra.text_after(&ctx.prompt));
         let mut blocks = vec![json!({"type": "text", "text": text})];
         // A file the person pointed at with @: the agent is given where it is in its working folder.
         for path in &ctx.extra.mentions {
             blocks.push(json!({"type": "resource_link", "name": path,
                 "uri": format!("file://{}/{}", end.acp.cwd.trim_end_matches('/'), path)}));
         }
-        if !ctx.extra.images.is_empty() {
-            if end.acp.images {
-                blocks.extend(ctx.extra.images.iter().map(
-                    |(kind, data, _)| json!({"type": "image", "mimeType": kind, "data": data}),
-                ));
-            } else {
-                self.emit(ctx.task_id, ctx.sid, "note", json!({"text": "This agent does not take images, so the attached images were not sent; the words were."}));
-            }
-        }
+        blocks.extend(
+            extra
+                .images
+                .iter()
+                .map(|(kind, data, _)| json!({"type": "image", "mimeType": kind, "data": data})),
+        );
         let prompt = request(
             PROMPT,
             "session/prompt",

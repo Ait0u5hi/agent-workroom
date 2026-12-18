@@ -526,9 +526,10 @@ while True:
         elif verb == "attached":
             found = []
             for line in prompt.split("\n"):
-                if not line.startswith("[File attached by the person: "):
+                head = next((h for h in ("[File attached by the person: ", "[Picture attached by the person: ") if line.startswith(h)), None)
+                if head is None:
                     continue
-                name = line[len("[File attached by the person: "):].split(",")[0].split("]")[0].rstrip(".")
+                name = line[len(head):].split(",")[0].split("]")[0].rstrip(".")
                 if " saved in your working folder at " in line:
                     path = line.split(" saved in your working folder at ", 1)[1].split(" (", 1)[0]
                     full = os.path.join(os.getcwd(), path)

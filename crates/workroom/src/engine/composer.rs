@@ -77,12 +77,32 @@ pub(super) struct Doc {
     pub at: String,
     /// Why it could not be saved, when it could not.
     pub why: String,
+    /// A picture the person attached that the agent's model cannot be given as a picture ([`Extra::images_as_files`]).
+    pub picture: bool,
 }
 
 impl Extra {
     /// Whether the message has anything attached.
     pub fn attached(&self) -> bool {
         !self.images.is_empty() || !self.files.is_empty() || !self.docs.is_empty()
+    }
+
+    /// The pictures go as files saved in the work copy, for an agent whose model cannot be given a picture: the
+    /// message says where each is, so the agent can still open it with its own tools or hand it on. Gives their names.
+    pub(super) fn images_as_files(&mut self) -> Vec<String> {
+        let names: Vec<String> = self.images.iter().map(|(_, _, n)| n.clone()).collect();
+        for (kind, data, name) in std::mem::take(&mut self.images) {
+            let size = doc_size(&data).unwrap_or(data.len() / 4 * 3);
+            self.docs.push(Doc {
+                name,
+                kind,
+                data,
+                size,
+                picture: true,
+                ..Doc::default()
+            });
+        }
+        names
     }
 
     /// The attachments as they are kept with a queued message.
@@ -92,6 +112,20 @@ impl Extra {
             "files": self.files.iter().map(|(n, t)| json!({"name": n, "text": t})).collect::<Vec<_>>(),
             "docs": self.docs.iter().map(|d| json!({"name": d.name, "type": d.kind, "data": d.data, "size": d.size})).collect::<Vec<_>>(),
         })
+    }
+
+    /// At most `n` files and pictures, the newest (last added) kept.
+    pub(super) fn keep_newest(&mut self, n: usize) {
+        while self.images.len() + self.files.len() + self.docs.len() > n {
+            // The oldest of each kind goes first: pictures, then text files, then other files.
+            if !self.images.is_empty() {
+                self.images.remove(0);
+            } else if !self.files.is_empty() {
+                self.files.remove(0);
+            } else {
+                self.docs.remove(0);
+            }
+        }
     }
 
     /// Another message's attachments put after this one's.
@@ -192,6 +226,13 @@ impl Extra {
                     "\n\n[File attached by the person: {}. It could not be saved in your working folder: {}]",
                     d.name,
                     if d.why.is_empty() { "it was not saved" } else { &d.why }
+                ));
+            } else if d.picture {
+                text.push_str(&format!(
+                    "\n\n[Picture attached by the person: {}, saved in your working folder at {} ({} bytes, {}). Your \
+                     model cannot be given pictures here, so it was not shown to you; open it with your own tools if \
+                     they can read it, and say so if you need it described in words.]",
+                    d.name, d.at, d.size, d.kind
                 ));
             } else {
                 text.push_str(&format!(
@@ -659,6 +700,46 @@ pub(super) fn claude_offer(r: &Value) -> Value {
         "commands": commands_of(&r["commands"], |c| c["argumentHint"].clone())})
 }
 
+/// What model servers said of whether their model reads pictures ([`usage::server_vision`]), by address and model,
+/// with when it was asked. An answer is kept for [`VISION_KEPT`] (a model can be loaded again with its vision part),
+/// no answer for a minute: a server that was down when Workroom started is asked again at the next picture.
+static VISION: Mutex<BTreeMap<String, (std::time::Instant, Option<bool>)>> =
+    Mutex::new(BTreeMap::new());
+const VISION_KEPT: Duration = Duration::from_secs(600);
+const NO_VISION_ANSWER_KEPT: Duration = Duration::from_secs(60);
+fn vision_fresh(at: std::time::Instant, seen: Option<bool>) -> bool {
+    at.elapsed()
+        < if seen.is_some() {
+            VISION_KEPT
+        } else {
+            NO_VISION_ANSWER_KEPT
+        }
+}
+fn vision_key(server: &agent::server::ModelServer) -> String {
+    format!("{} {}", server.base_url(), server.model)
+}
+
+/// What the server said last of its model and pictures, when it was asked within [`VISION_KEPT`]; nothing is asked.
+pub(super) fn known_vision(server: &agent::server::ModelServer) -> Option<bool> {
+    lock(&VISION)
+        .get(&vision_key(server))
+        .filter(|(at, _)| at.elapsed() < VISION_KEPT)
+        .and_then(|(_, seen)| *seen)
+}
+
+/// Whether the server's model reads pictures, asked of it unless it was asked within [`VISION_KEPT`]. The question
+/// takes at most a few seconds, outside every lock.
+pub(super) fn server_vision(server: &agent::server::ModelServer) -> Option<bool> {
+    if let Some((at, seen)) = lock(&VISION).get(&vision_key(server)) {
+        if vision_fresh(*at, *seen) {
+            return *seen;
+        }
+    }
+    let seen = usage::server_vision(server);
+    lock(&VISION).insert(vision_key(server), (std::time::Instant::now(), seen));
+    seen
+}
+
 /// The one model an agent asks for whatever a menu names: a model server's, or that of a key account that names one.
 /// The program is given it under every name it has for a model (`agent::server::ModelServer::env`), so a choice of
 /// another changes nothing. None for an account that leaves the choice to its program.
@@ -675,6 +756,12 @@ pub(crate) fn fixed_model(agent: &AgentEntry) -> Option<String> {
 /// change nothing (Claude Code lists its own models and their prices, and the server's model again under each of its
 /// words). An offer that says nothing of models is left as it is.
 pub(super) fn pin_models(offer: &mut Value, agent: &AgentEntry) {
+    // A model server that said its model reads no pictures: the page attaches a picture as a file for it.
+    if let Some(server) = agent.server.as_ref() {
+        if offer.get("images").is_some() && known_vision(server) == Some(false) {
+            offer["images"] = json!(false);
+        }
+    }
     let (Some(server), Some(model)) = (agent.server.as_ref(), fixed_model(agent)) else {
         return;
     };
@@ -940,6 +1027,9 @@ impl Engine {
     /// Save a message's attached files in the work copy of the session's sandbox (`live`), where its agent opens
     /// them. One that could not be saved is said on the task and in the record, and the message tells the agent so.
     pub(super) fn save_attached(&self, task_id: i64, sid: i64, live: &Live, extra: &mut Extra) {
+        if !extra.images.is_empty() && !self.takes_images(task_id) {
+            self.pictures_as_files(task_id, sid, extra);
+        }
         if extra
             .docs
             .iter()
@@ -975,6 +1065,39 @@ impl Engine {
             "workroom",
             "work.problem",
             json!({"session": sid, "what": "attachment", "files": failed}),
+        );
+    }
+
+    /// Whether the task's agent is given pictures as pictures. Not when its model server said its model reads none
+    /// (asked now when it was not lately: llama.cpp's server refuses the whole message otherwise), nor when the agent
+    /// itself said it takes none, at its last turn or when it was asked. Until anything is known, it is taken to.
+    pub(super) fn takes_images(&self, task_id: i64) -> bool {
+        if let Ok(agent) = self.agent_of_task(task_id) {
+            if agent.server.as_ref().and_then(server_vision) == Some(false) {
+                return false;
+            }
+        }
+        let said = self
+            .row("tasks", task_id)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(t["agent_report"].as_str()?).ok());
+        said.is_none_or(|r| r["images"] != json!(false))
+    }
+
+    /// The message's pictures go as files in the work copy, and the task says so.
+    pub(super) fn pictures_as_files(&self, task_id: i64, sid: i64, extra: &mut Extra) {
+        let names = extra.images_as_files();
+        if names.is_empty() {
+            return;
+        }
+        self.emit(
+            task_id,
+            sid,
+            "note",
+            json!({"text": format!(
+                "This agent's model cannot be given pictures, so {} went as a file in the work copy, and the agent was told where.",
+                names.join(", ")
+            )}),
         );
     }
 
@@ -1553,6 +1676,65 @@ mod tests {
 
     /// A model Claude Code lists twice is offered once; an account that fixes its model offers that one alone, as
     /// the default, with no price, whatever the program listed.
+    /// For an agent whose model cannot be given pictures, each picture goes as a file in the work copy, named in the
+    /// message as a picture it was not shown, with nothing of it left to send as a picture.
+    #[test]
+    fn pictures_go_as_files_for_a_model_that_reads_none() {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let mut e = attachments_of(&json!({"attachments": [
+            {"name": "screen.png", "type": "image/png", "data": png}, {"name": "n.txt", "text": "hi"}]}))
+        .unwrap();
+        assert_eq!(e.images_as_files(), ["screen.png"]);
+        assert!(e.images.is_empty() && e.files.len() == 1 && e.docs.len() == 1);
+        assert!(
+            e.docs[0].picture && e.docs[0].kind == "image/png" && e.docs[0].size == 70,
+            "{:?}",
+            e.docs[0]
+        );
+        let work = testdir::TestDir::new("wr", "pictures");
+        save_docs(work.path(), &mut e.docs);
+        assert_eq!(e.docs[0].at, ".workroom/attachments/screen.png");
+        assert_eq!(
+            std::fs::read(work.path().join(".workroom/attachments/screen.png"))
+                .unwrap()
+                .len(),
+            70
+        );
+        let told = e.text_after("what is wrong here?");
+        assert!(
+            told.contains("[Picture attached by the person: screen.png, saved in your working folder at .workroom/attachments/screen.png (70 bytes, image/png). Your model cannot be given pictures here"),
+            "{told}"
+        );
+        assert!(
+            told.contains("[File attached by the person: n.txt]"),
+            "{told}"
+        );
+        // Nothing to do when there is no picture.
+        assert!(e.images_as_files().is_empty());
+    }
+
+    /// A team chat's agent is given at most a message's worth of files: the newest of each kind are kept.
+    #[test]
+    fn at_most_a_messages_worth_of_files_is_kept_newest_first() {
+        let mut e = Extra::default();
+        for i in 0..5 {
+            e.images
+                .push(("image/png".into(), "AAAA".into(), format!("p{i}.png")));
+            e.files.push((format!("f{i}.txt"), "x".into()));
+        }
+        e.keep_newest(MAX_ATTACHMENTS);
+        let names: Vec<&str> = e
+            .images
+            .iter()
+            .map(|(_, _, n)| n.as_str())
+            .chain(e.files.iter().map(|(n, _)| n.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            ["p4.png", "f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt"]
+        );
+    }
+
     #[test]
     fn a_model_is_offered_once_and_a_fixed_model_alone() {
         let model = |value: &str, name: &str| json!({"value": value, "displayName": name, "description": format!("{name} · $4/$20")});
@@ -1603,6 +1785,53 @@ mod tests {
             json!({"context": {"used": 1}}),
             "a report that says nothing of models is left alone"
         );
+    }
+
+    /// A model server that said its model reads no pictures makes its account's offer say so, so the page and the
+    /// turn give it pictures as files; a server that said nothing, or yes, leaves the program's word.
+    #[test]
+    fn a_server_without_vision_takes_no_pictures() {
+        let blind = agent::server::ModelServer::parse("http://127.0.0.1:1", "blind-model").unwrap();
+        let sees = agent::server::ModelServer::parse("http://127.0.0.1:1", "seeing-model").unwrap();
+        let now = std::time::Instant::now();
+        lock(&VISION).insert(vision_key(&blind), (now, Some(false)));
+        lock(&VISION).insert(vision_key(&sees), (now, Some(true)));
+        let offer = || json!({"protocol": "claude", "models": [], "images": true});
+        let entry = |s: agent::server::ModelServer| {
+            AgentEntry {
+                id: "local".into(),
+                kind: agent::kinds::AgentKind::Claude,
+                args: vec![],
+                program: "/usr/local/bin/claude".into(),
+                program_named: "/usr/local/bin/claude".into(),
+                login_file: None,
+                egress: vec![],
+                extra_ro: vec![],
+                tools: vec![],
+                user_home: None,
+                rules: Default::default(),
+                kept: vec![],
+                server: None,
+                mcp: vec![],
+                hermes: None,
+            }
+            .with_server(s)
+        };
+        let mut a = offer();
+        pin_models(&mut a, &entry(blind.clone()));
+        assert_eq!(a["images"], json!(false));
+        let mut b = offer();
+        pin_models(&mut b, &entry(sees));
+        assert_eq!(b["images"], json!(true));
+        // Asked long ago: not known any more, and the program's word stands.
+        lock(&VISION).insert(
+            vision_key(&blind),
+            (now - VISION_KEPT - Duration::from_secs(1), Some(false)),
+        );
+        assert_eq!(known_vision(&blind), None);
+        let mut c = offer();
+        pin_models(&mut c, &entry(blind));
+        assert_eq!(c["images"], json!(true));
     }
 
     #[test]

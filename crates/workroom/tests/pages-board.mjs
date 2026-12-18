@@ -103,6 +103,19 @@ try {
   ok(await b.evaluate(`document.querySelector('#cp-said strong')?.innerText === 'second'`), "a message from the panel goes to the agent, and its answer shows, as Markdown", await b.text("#cp-said"));
   ok(await b.evaluate(`document.querySelector('#cp-text').value === ''`), "the message box is emptied after sending");
 
+  // A screenshot pasted into the panel's box with Ctrl V is a picture chip, and goes to the agent with the message.
+  await w.copyPicture();
+  await b.evaluate("document.querySelector('#cp-text').focus()");
+  await w.pressPaste();
+  await b.until("document.querySelectorAll('#cp-chips .cm-chip.pic img').length === 1", "the panel's picture chip", 5000).catch(() => {});
+  ok(await b.evaluate("document.querySelectorAll('#cp-chips .cm-chip.pic img').length") === 1, "Ctrl V of a screenshot in the panel's box is a picture chip", await b.text("#cp-chips"));
+  await w.shot("card-panel-pasted.png");
+  await b.type("#cp-text", "blocks");
+  await b.click("#cp-send");
+  const pictured = await waitFor(async () => { const v = await view(letter); return v.task.state === "idle" && said(v).some((x) => /^text parts.*images: image\/png/.test(x)) ? v : null; }, "the agent's answer to the picture").catch(() => null);
+  ok(!!pictured && await b.evaluate("document.querySelectorAll('#cp-chips .cm-chip').length") === 0,
+    "the pasted screenshot goes to the agent as a picture with the message, and the box is empty again", JSON.stringify(pictured ? said(pictured).slice(-2) : null));
+
   // ---------------------------------------------------------------- the note of a move stays with the board it was said on
   // Moved from the panel, then the person goes on to another view at once: the note about the move is put away there,
   // not carried along to the next page.
