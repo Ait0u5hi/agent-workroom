@@ -135,7 +135,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "settings"]) => engine.settings_view(),
         ("POST", ["api", "restart"]) => restart(engine),
         ("GET", ["api", "doctor"]) => engine.doctor_view(),
-        ("GET", ["api", "agent-programs"]) => engine.agents_view(),
+        ("GET", ["api", "agent-programs"]) => {
+            engine.agents_view(req.query.get("fresh").is_some_and(|v| v == "1"))
+        }
         // Named agents live in an organization, under its path; a project's are those of the organization it is in.
         ("GET", ["api", "projects", id, "agents"]) => engine.named_agents_of_project(id_of(id)?),
         ("GET", ["api", "orgs"]) => engine.orgs_view(),
@@ -202,7 +204,9 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
                 req.query.get("workflow").map(String::as_str),
             )
         }
-        ("GET", ["api", "accounts"]) => engine.accounts_view(),
+        ("GET", ["api", "accounts"]) => {
+            engine.accounts_view(req.query.get("fresh").is_some_and(|v| v == "1"))
+        }
         ("POST", ["api", "accounts"]) => engine.add_account(&body),
         ("POST", ["api", "accounts", id]) => engine.change_account(id, &body),
         ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id),

@@ -178,9 +178,10 @@ impl AgentKind {
         }
     }
 
-    /// Where the program keeps its sign-in, relative to the person's home folder, when it is one file. Workroom never
-    /// opens it: the file is bound read-only into the sandbox, and a link to it is put at the same place in the
-    /// agent's own home folder there.
+    /// Where the program keeps its sign-in, relative to the person's home folder, when it is one file. The file is
+    /// bound read-only into the sandbox, and a link to it is put at the same place in the agent's own home folder
+    /// there. Workroom does not open it, but for Copilot CLI's, whose shape alone says whether it is signed in
+    /// (`workroom/src/engine/copilot_login.rs`).
     pub fn sign_in(self) -> Option<&'static str> {
         match self {
             AgentKind::Claude => Some(".claude/.credentials.json"),
@@ -344,7 +345,8 @@ impl AgentKind {
 
     /// The program's own question "am I signed in?", when it has one: the words after the program. Its answer is
     /// read from its exit status (and, for Claude Code, from the JSON it prints). Workroom asks the program; it does
-    /// not open the sign-in itself. Copilot CLI 1.0.126 has no such command.
+    /// not open the sign-in itself. Copilot CLI (1.0.128) has no such command: the shape of its state file is read
+    /// instead (`workroom/src/engine/copilot_login.rs`).
     pub fn sign_in_status_args(self) -> Option<&'static [&'static str]> {
         match self {
             // Prints JSON with `loggedIn`, and ends with 1 when not signed in (2.1.347).
