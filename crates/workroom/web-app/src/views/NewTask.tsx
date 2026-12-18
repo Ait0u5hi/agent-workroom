@@ -13,6 +13,8 @@ import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
 import { modelsOf } from "../task/chatView";
 import { attachWords, chipLetters, filesIn, MAX_ATTACH, readAttachment, wireOf, type Picked } from "../chat/attach";
+import { joinSpoken, stopDictation } from "../chat/dictation";
+import { MIC_ROUND, MicButton } from "../chat/MicButton";
 import { toast } from "../shell/toast";
 import { newId } from "@/components/workbench/id";
 
@@ -216,6 +218,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   };
   const dropping = (e: DragEvent) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } };
   const create = async () => {
+    stopDictation();
     // Refused here, before anything is made: the field is focused at its end, where the words go.
     const why = promptMissing(prompt, carry?.prompt);
     if (why) {
@@ -248,6 +251,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
           onChange={(e) => { const list = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; void take(list); }} />
         <div className="row">
           <button id="task-attach" type="button" title={attachWords(images)} onClick={() => picker.current?.click()}><Paperclip className="size-4" aria-hidden="true" />Attach files</button>
+          <MicButton id="task-mic" side="bottom" align="start" className={`${MIC_ROUND} border border-border`} onWords={(t) => { setPrompt((p) => joinSpoken(p, t)); setMissing(null); }} />
           <span className="dim small">{files.length ? attachWords(images) : "You can also paste or drop files here."}</span>
         </div>
         <div id="task-chips" className="cm-chips" hidden={!files.length}>

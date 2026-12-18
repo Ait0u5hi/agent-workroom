@@ -18,6 +18,8 @@ import { cn } from "@/lib/utils";
 import { newId } from "@/components/workbench/id";
 import { StatePill } from "../task/pills";
 import { chipLetters, filesIn, readAttachment, wireOf, type Picked } from "./attach";
+import { joinSpoken, stopDictation } from "./dictation";
+import { MicButton } from "./MicButton";
 
 // ---- what the page hands over
 export type Choice = { value: string; name: string; sub?: string; on?: boolean; inUse?: boolean; disabled?: boolean; ico?: string };
@@ -443,6 +445,9 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
               <Foot>More thinking is slower and costs more. A change applies from the next turn.</Foot>
             </Menu>
           ) : null}
+          {/* Words spoken go into the box, after what is there, to be read over and sent. */}
+          <MicButton id="cm-mic" className="cm-tb round" clear=".cm-root" disabled={v.closed}
+            onWords={(t) => aui.composer().setText(joinSpoken(aui.composer().getState().text, t))} />
           {v.running && !typed
             ? <ComposerPrimitive.Cancel id="cm-stop" className="cm-send stop" aria-label="Stop the agent" title="Stop the agent (Esc)"><i /></ComposerPrimitive.Cancel>
             : <ComposerPrimitive.Send id="followup-send" className={`cm-send${v.running ? " queue" : ""}`} aria-label="Send" title={v.sendTitle} disabled={v.disabled || !typed}>↑</ComposerPrimitive.Send>}
@@ -458,7 +463,7 @@ function App({ store, bridge }: { store: Store; bridge: Bridge }) {
   const vRef = useRef(v); vRef.current = v;
   // The box empties as a message goes; a message the page refused comes back into it, to be fixed and sent again.
   const restore = useRef<((t: string) => void) | null>(null);
-  const send = async (m: AppendMessage) => { const [t, a] = body(m); if (!(await bridge.send(t, a))) { restore.current?.(t); throw new Error("not sent"); } };
+  const send = async (m: AppendMessage) => { stopDictation(); const [t, a] = body(m); if (!(await bridge.send(t, a))) { restore.current?.(t); throw new Error("not sent"); } };
   // Workroom keeps the waiting messages itself: a message sent while the agent works joins its queue there.
   const queue: ExternalThreadQueueAdapter = useMemo(() => {
     const items = v.queue.items.map((x) => ({ id: String(x.id), prompt: x.text, parts: [{ type: "text" as const, text: x.text }] }));

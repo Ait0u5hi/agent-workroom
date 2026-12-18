@@ -20,6 +20,8 @@ import { agentName, doneNothingLeft, finishLabel, finishLeft, finishTitle, finis
 import { cost } from "../lib/figures";
 import { CATEGORY_DOT } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
+import { joinSpoken, stopDictation } from "../chat/dictation";
+import { MIC_ROUND, MicButton } from "../chat/MicButton";
 import { FinishBadge, useFinish } from "../task/finish";
 
 // A card of the board, opened beside the board: what the item is doing, what its agent said last, a message to its
@@ -220,6 +222,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
   const send = async () => {
     const t = text.trim();
     if (!t || sending) return;
+    stopDictation();
     setSending(true);
     const r = await act(() => api("POST", `/api/tasks/${card.id}/prompt`, { text: t }),
       running ? "It waits for the turn that is running, then goes." : ended ? "Sent: the item is open again." : "Sent.");
@@ -245,7 +248,8 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
           className="min-h-20 rounded-xl" />
         <div className="flex items-center gap-2">
           <span className="text-[11px] text-muted-foreground"><kbd className="rounded border bg-muted px-1 font-mono">Ctrl</kbd>+<kbd className="rounded border bg-muted px-1 font-mono">Enter</kbd> sends</span>
-          <Button id="cp-send" size="sm" className="wb-press ml-auto h-8 rounded-full" disabled={fresh || sending} onClick={() => void send()}
+          <MicButton id="cp-mic" clear="#cp-text" className={cn(MIC_ROUND, "ml-auto")} disabled={fresh} onWords={(w) => setText((t) => joinSpoken(t, w))} />
+          <Button id="cp-send" size="sm" className="wb-press h-8 rounded-full" disabled={fresh || sending} onClick={() => void send()}
             aria-label={text.trim() ? "Send" : "Send (write a message first)"}><Send />Send</Button>
         </div>
         {queued.length > 0 && (

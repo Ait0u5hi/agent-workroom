@@ -4,6 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Dictation: a microphone beside every box you write to an agent in (New task, the reply box of a task or quick chat,
+  a team chat, a board card's message). Press it and speak: what is heard shows above it, and the words go into the
+  box, after what is there, to read over and send; press it again to stop, and sending stops it too. The words come
+  from the browser's own speech engine, asked to work on this computer where the browser can (Chrome fetches a speech
+  pack once, when you say so); where it can only send your voice to its maker's speech service, it asks once in that
+  browser first. Workroom sends the sound nowhere. Browsers give the microphone only to an https page or one at this
+  computer's own address, so on a plain-http address the button says so. A page check (`pages-dictation.mjs`) uses it
+  with a stand-in speech engine.
 - The page works when it is opened at a plain-http address that is not this machine's own name (another computer on
   the network, a Tailscale name, a host name, after the page password). There the browser leaves out
   `crypto.randomUUID` and the Clipboard API, and attaching a file in New task or the reply box blanked the whole page;
