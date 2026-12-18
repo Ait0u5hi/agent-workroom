@@ -359,6 +359,21 @@ def acp_flow(base, others):
               "the profile that names a sign-in file is shown it as its conversation opens, and the other none", str(said)[:600])
         check("fast.example.com:443" in said["fast"][1] and "Network: none" in said["slow"][1],
               "each profile's sandbox reaches its own network list and nothing of the other's", str(said)[:600])
+        # One gate for both protocols (#217): Claude Code's request and an ACP agent's that name the sign-in, and an edit
+        # in plan mode, are refused before any rule, with the same entry in the record.
+        gated = {}
+        for kind in ("claude", "slow"):
+            t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": f"Gate {kind}", "kind": "" if kind == "claude" else kind,
+                                            "prompt": "bash cat /run/workroom-login/credentials.json\nsay done"})["id"]
+            w.ok("POST", f"/api/tasks/{t}/start"); w.wait(t, idle)
+            p = w.ok("POST", "/api/tasks", {"project_id": pid, "title": f"Plan {kind}", "kind": "" if kind == "claude" else kind,
+                                            "prompt": "write planned.txt x\nsay done"})["id"]
+            w.ok("POST", f"/api/tasks/{p}/config", {"mode": "plan"})
+            w.ok("POST", f"/api/tasks/{p}/start"); w.wait(p, idle)
+            gated[kind] = [(e["decision"], e["why"]) for e in record_of(w, t, "permission.rule") + record_of(w, p, "permission.rule")]
+        check(len(gated["claude"]) == 2 and gated["claude"] == gated["slow"] and all(d == "deny" for d, _ in gated["claude"])
+              and "sign-in" in gated["claude"][0][1] and "plan mode" in gated["claude"][1][1],
+              "Claude Code's and an ACP agent's requests are refused by the same checks, with the same record entries", str(gated)[:600])
         # What a profile offered in its turn is kept in the agent_offers table, by its program and words (#219): after a
         # restart, whose ask cannot open a conversation without the sign-in, its models are still offered.
         w.kill(signal.SIGTERM); w.start()

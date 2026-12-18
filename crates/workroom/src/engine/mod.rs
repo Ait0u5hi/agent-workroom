@@ -48,6 +48,7 @@ mod chats;
 mod check;
 mod composer;
 mod examples;
+mod gate;
 mod health;
 mod intake;
 mod mcp;

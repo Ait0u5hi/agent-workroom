@@ -222,109 +222,16 @@ impl Engine {
             let _ = self.send(live, ctx, &refuse);
             return;
         }
-        let tool = req["tool_name"].as_str().unwrap_or("?").to_string();
-        let input = req["input"].clone();
-        // The tool call this request is for, as the conversation showed it: the page puts the answer on that step.
-        let call = req["tool_use_id"].clone();
-        let (task_id, sid) = (ctx.task_id, ctx.sid);
-        let auto = |allowed: bool, why: &str| {
+        // Decided as an ACP agent's request is, by the one gate (`gate.rs`).
+        let asked = gate::asked_of_claude(&request_id, req);
+        let input = asked.input.clone();
+        self.gate_permission(live, ctx, asked, &|allowed, why| {
             let response = if allowed {
                 allow_response(&request_id, input.clone())
             } else {
                 deny_response(&request_id, why)
             };
             let _ = self.send(live, ctx, &response);
-            let decision = if allowed { "allow" } else { "deny" };
-            self.emit(
-                task_id,
-                sid,
-                "answer",
-                json!({"tool": tool, "decision": decision, "by": "rule", "message": why, "input": clip_value(&input, 600), "call": call}),
-            );
-            self.note(
-                task_id,
-                "workroom",
-                "permission.rule",
-                json!({"session": sid, "tool": tool, "decision": decision, "why": why, "what": summarize(&tool, &input)}),
-            );
-        };
-        if names_sign_in(&input) {
-            return auto(false, "This request names the agent's sign-in file. Tools do not read, copy or change it.");
-        }
-        // With its tools as the settings have them now: a tool taken out since the turn started is not decided as
-        // one of the task's (by the rule on other tools) for the rest of the turn; every request is refused instead.
-        let agent = match self.task_agent(task_id) {
-            Ok(agent) => agent,
-            Err(e) => {
-                return auto(
-                    false,
-                    &format!(
-                        "The task's agent and tools could not be read from the settings as they are now ({}), so \
-                         nothing is allowed.",
-                        e.text
-                    ),
-                )
-            }
-        };
-        if let Some(why) = plan_refuses(ctx, live, &tool) {
-            return auto(false, why);
-        }
-        let command = rules::command_of(&tool, &input);
-        if let Some(why) = reading_refuses(ctx, &tool, command.as_deref()) {
-            return auto(false, why);
-        }
-        match rules::decide(
-            &tool,
-            command.as_deref(),
-            &self.grants(task_id),
-            &agent.rules.stricter(&ctx.rules),
-        ) {
-            Decision::Allow(why) => auto(true, why),
-            Decision::Deny(why) => auto(false, why),
-            Decision::Ask => {
-                // A plan is read whole before it is approved; other input shows its start.
-                let shown = clip_value(
-                    &input,
-                    if tool == rules::PLAN_TOOL {
-                        PLAN_SHOWN
-                    } else {
-                        6000
-                    },
-                );
-                let stored = shown.to_string();
-                let Ok(perm_id) = self.db(|c| {
-                    db::insert(
-                        c,
-                        "INSERT INTO permissions (session_id, task_id, turn_id, request_id, tool, input, state, asked_ts) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'pending', ?7)",
-                        params![sid, task_id, ctx.turn_id, request_id, tool, stored, now()],
-                    )
-                }) else {
-                    return auto(false, "Workroom could not store the request, so it was refused.");
-                };
-                if let Some(h) = lock(&live.turn).as_mut() {
-                    h.pending.insert(
-                        perm_id,
-                        Pending::Claude {
-                            request_id: request_id.clone(),
-                            input: input.clone(),
-                        },
-                    );
-                }
-                self.emit(
-                    task_id,
-                    sid,
-                    "ask",
-                    json!({"permission_id": perm_id, "tool": tool, "input": shown, "description": req["description"],
-                        "question": tool == rules::QUESTION_TOOL, "call": call}),
-                );
-                self.note(
-                    task_id,
-                    &self.agent_actor(task_id),
-                    "permission.ask",
-                    json!({"session": sid, "permission": perm_id, "tool": tool, "what": summarize(&tool, &input)}),
-                );
-                self.notice_ask(task_id, perm_id, &tool, &summarize(&tool, &input));
-            }
-        }
+        });
     }
 }

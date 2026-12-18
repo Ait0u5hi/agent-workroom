@@ -947,7 +947,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         (tools / "bin" / "hello25").write_text("#!/bin/sh\necho hello from the project tools\n")
         (tools / "bin" / "hello25").chmod(0o755)
         check(conf("project", str(game), "set", "agent.tools", str(tools)).returncode == 0, "and its own tool folders")
-        r = conf("project", str(game), "set", "agent.program", "/bin/sh")
+        r = conf("project", str(game), "set", "agent.login_file", "/bin/sh")
         check(r.returncode != 0 and "not a setting a project can have" in r.stderr and "/bin/sh" not in cfg.read_text(),
               "a setting a project cannot have of its own is refused", r.stderr)
         r = conf("project", str(game), "set", "rules.edits", "sometimes")

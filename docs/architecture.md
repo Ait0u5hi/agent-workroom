@@ -43,7 +43,12 @@ copy of your files. What it wrote comes back through one checked path, and you r
    place, and is shown no sign-in. A task that runs as an account with an API key
    ([agents.md](agents.md#api-keys)) reaches the one place the key is for, through the proxy, which adds the key
    outside the sandbox; the sandbox holds a placeholder.
-5. The page shows what the agent says, and you answer what it asks.
+5. The page shows what the agent says, and you answer what it asks. A request to use a tool is decided by one gate
+   (`engine/gate.rs`), whether Claude Code's stream or an ACP agent asks it: a request that names the sign-in is
+   refused first, then one the settings as they are now cannot be read for, an edit in plan mode and a change in a turn
+   that may only read; the rules and your grants decide the rest, and what they leave is asked of you. Each decision
+   is written to the record the same way for both (`permission.rule`, `permission.ask`). Tests in `engine/gate.rs` and
+   `crates/workroom/tests/flow_acp_flow.py` hold that both protocols are refused and recorded alike.
 6. The work copy is read back into the worktree, and the program commits it on the task's branch, leaving out build
    output such as `__pycache__` that the project does not track. If you gave the project a check command (`make test`,
    a linter, anything that ends with 0 when the work is fine), the program runs it on that commit, in a sandbox of its
