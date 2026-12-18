@@ -294,10 +294,10 @@ typo) leaves agents with the settings from before, and the panel says why.
 2. **Make a task and start the agent.** It gets a branch and a worktree of its own, and works on a copy in a sandbox.
 3. **Answer it.** When the agent wants to use a tool or asks something, a card appears under its output. Your rules
    (below) can let a kind of request through or refuse it without asking you.
-4. **Read the diff** in the Changes tab. You can send a follow-up. If you gave the project a check command, such as
-   `make test`, the task also shows whether it passed on that commit: the program runs it after each turn on the
-   commit's files alone, in a sandbox with no network (or, set beside the command, only when you ask with Run the
-   check). Workroom has no review of its own: a second agent that
+4. **Read the diff** in the Changes tab. You can send a follow-up. If you gave the project a check command (in its
+   settings, under Check after each turn), such as `make test`, the task also shows whether it passed on that commit: the
+   program runs it after each turn on the commit's files alone, in a sandbox with no network (or, when its settings say
+   so, only when you ask with Run the check). Workroom has no review of its own: a second agent that
    reviews the work is a step of a workflow you write
    ([an example](docs/examples/workflows/build-and-review.yaml)).
 5. **Merge it or discard it.** The merge is a local `git merge` into the branch that is checked out in your project
@@ -305,6 +305,11 @@ typo) leaves agents with the settings from before, and the panel says why.
    merge the task's worktree is removed and its branch deleted, since the base branch holds the work (a worktree
    with anything in it that is not committed stays; build output such as `__pycache__` does not count); a message to
    the task makes them again. A discarded task's branch stays.
+   For a project whose remote takes work by pull request, Push branch and Open draft PR hand the branch on there
+   instead: each shows its exact command (`git push`, `gh pr create --draft`) before it runs with your own sign-in,
+   and the record keeps what ran. A task's details show its work copy's folder, to open in an editor or a terminal.
+   When the project is Workroom's own source and the running program was built in it, the finish says the running
+   program is unchanged: build it again your way, then Restart Workroom in Settings.
 
 You can run several tasks at once. If the program is stopped or killed, its agents end with it. At the next start, what
 they had written is brought back, and a follow-up resumes the conversation.

@@ -693,7 +693,8 @@ impl Engine {
             task_id,
             0,
             "note",
-            json!({"text": format!("Merged {branch} into {base} in the project folder: {}.{}", &sha[..sha.len().min(10)], tidied.words(branch, base))}),
+            json!({"text": format!("Merged {branch} into {base} in the project folder: {}.{}{}", &sha[..sha.len().min(10)], tidied.words(branch, base),
+                std::env::current_exe().ok().and_then(|exe| own_source_words(&exe, Path::new(project["path"].as_str().unwrap_or("")))).unwrap_or_default())}),
         );
         self.set_task(task_id, TaskState::Merged, "merged");
         recorded.map_err(|e| {
@@ -1042,5 +1043,47 @@ impl Engine {
         for s in sessions {
             self.drop_live(s["id"].as_i64().unwrap_or(0), s["work_pending"] == "");
         }
+    }
+}
+
+/// For a merge into the project Workroom itself was built from (the program running now lies in its folder, as
+/// `target/release/workroom` does): the merge changes the source, not the program that runs, and the page is part of
+/// that program. Workroom does not build it for the person: a build runs the merged code on this machine, and how
+/// it is built (release or debug, which features, installed where) is theirs. None for any other project.
+pub(super) fn own_source_words(exe: &Path, project: &Path) -> Option<String> {
+    let (exe, project) = (exe.canonicalize().ok()?, project.canonicalize().ok()?);
+    if project.as_os_str().is_empty() || !exe.starts_with(&project) {
+        return None;
+    }
+    Some(format!(
+        " This project is Workroom's own source, and the Workroom running now was built from it ({}): the merge does \
+         not change it. Build it again in the project folder the way you built it (cargo build --release, say), then \
+         press Restart Workroom in Settings to run the new one; until then the page and the program are the old ones.",
+        exe.strip_prefix(&project).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_merge_into_workroom_s_own_source_says_the_running_program_is_not_changed() {
+        let dir = std::env::temp_dir().join(format!("workroom-own-source-{}", std::process::id()));
+        let exe = dir.join("target/release/workroom");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        let other = dir.join("elsewhere");
+        std::fs::create_dir_all(&other).unwrap();
+        let said = own_source_words(&exe, &dir).expect("the program lies in the project");
+        assert!(
+            said.contains("Workroom's own source")
+                && said.contains("(target/release/workroom)")
+                && said.contains("Restart Workroom"),
+            "{said}"
+        );
+        assert_eq!(own_source_words(&exe, &other), None);
+        assert_eq!(own_source_words(&exe, &dir.join("gone")), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

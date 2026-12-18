@@ -114,7 +114,7 @@ function Network({ v, setV }: StepProps) {
   return (
     <div id="su-network" className="box stack">
       {/* The list control Settings uses, so a place added here is written as it is there (a port is :443 unless one is given). */}
-      <ListControl label="the network allow-list" items={list} hint="host:port, for example registry.npmjs.org:443" normalize={withPort}
+      <ListControl label="the network allow-list" items={list} hint="a site, for example registry.npmjs.org (port 443 unless you add :PORT)" normalize={withPort}
         empty="Nothing: agents reach no network at all, not even the model's own service." inputId="su-egress" addId="su-egress-add" save={(next) => void save(next)} />
       <div id="su-reach" className="dim small">{reach.length ? <>{reach.map((l) => <div key={l.word} data-word={l.word}>{l.text}</div>)}
         <div>The list above is for an account with no server of its own. An account on a model server reaches only that server, and one with an API key only the key's place.</div></>

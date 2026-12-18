@@ -599,6 +599,12 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("GET", ["api", "tasks", id, "carry"]) => engine.carry_chat(id_of(id)?),
         ("GET", ["api", "tasks", id]) => engine.task_view(id_of(id)?),
         ("GET", ["api", "tasks", id, "diff"]) => engine.diff(id_of(id)?),
+        // One changed file as it was and as it is, for the Changes view's previews.
+        ("GET", ["api", "tasks", id, "file"]) => engine.task_file(
+            id_of(id)?,
+            req.query.get("path").map_or("", |q| q.as_str()),
+            req.query.get("side").map_or("", |q| q.as_str()),
+        ),
         // A past task's summary, for the reply box of another task (`engine::referred`).
         ("GET", ["api", "tasks", id, "summary"]) => engine.task_summary_view(id_of(id)?),
         ("POST", ["api", "tasks", id, "start"]) => engine.start_task(id_of(id)?),
@@ -636,6 +642,9 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "rooms", id, "stop"]) => engine.room_stop(id_of(id)?),
         ("POST", ["api", "tasks", id, "merge"]) => engine.merge(id_of(id)?, body["head"].as_str()),
         ("POST", ["api", "tasks", id, "update"]) => engine.update(id_of(id)?),
+        // Push branch and Open draft PR (`engine::publish`): what would run, then what the person read and pressed.
+        ("GET", ["api", "tasks", id, "publish"]) => engine.publish_view(id_of(id)?),
+        ("POST", ["api", "tasks", id, "publish"]) => engine.publish(id_of(id)?, &body),
         ("POST", ["api", "tasks", id, "discard"]) => engine.discard(id_of(id)?),
         ("POST", ["api", "tasks", id, "check"]) => engine.run_check(id_of(id)?),
         ("POST", ["api", "permissions", id, "answer"]) => engine.answer(id_of(id)?, &body),

@@ -617,6 +617,40 @@ pub fn file_at(worktree: &Path, commit: &str, name: &str, max: usize) -> Option<
         .map(|(text, _)| text)
 }
 
+/// The bytes of a plain file at `path` (from the top) in a commit, the first `max` of them, and whether there were
+/// more; None when the commit has no plain file there (none at all, a folder, a link, a submodule). For showing a
+/// file as it was and as it is (a picture, a table), never for writing it anywhere.
+pub fn blob_at(dir: &Path, commit: &str, path: &str, max: usize) -> Option<(Vec<u8>, bool)> {
+    use std::io::Read;
+    if path.is_empty() || path.starts_with('/') || commit.starts_with('-') {
+        return None;
+    }
+    let listed = git(dir, &["ls-tree", "-z", "--full-tree", commit, "--", path]).ok()?;
+    let entry = listed.split('\0').next()?;
+    let (head, named) = entry.split_once('\t')?;
+    let mut words = head.split(' ');
+    let (mode, kind, blob) = (words.next()?, words.next()?, words.next()?);
+    if named != path || kind != "blob" || !mode.starts_with("100") {
+        return None;
+    }
+    let mut child = command(dir, &["cat-file", "blob", blob])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = Vec::new();
+    if let Some(stdout) = child.stdout.take() {
+        let _ = stdout.take(max as u64 + 1).read_to_end(&mut out);
+    }
+    let cut = out.len() > max;
+    if cut {
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    out.truncate(max);
+    Some((out, cut))
+}
+
 /// What the person has under way in this folder that a merge must not walk into, in words.
 pub fn in_progress(dir: &Path) -> Option<&'static str> {
     if merge_head(dir).is_some() {
@@ -664,6 +698,44 @@ pub const BUILD_OUTPUT: [&str; 5] = [
     ".mypy_cache",
     "target",
 ];
+
+/// What the system, sync programs and office programs leave beside a person's own files, as ignore-file lines: macOS
+/// (`.DS_Store`, `._` files, its volume folders), Windows (`Thumbs.db`, `desktop.ini`, the recycle bin), Office's and
+/// LibreOffice's lock files of an open document (`~$`, `.~lock.`), iCloud's stand-ins for files not downloaded, and
+/// Dropbox's own files. [`start_tracking`] leaves them out of the first commit and every later one.
+pub const CLUTTER: [&str; 15] = [
+    ".DS_Store",
+    "._*",
+    ".Spotlight-V100/",
+    ".Trashes/",
+    ".fseventsd/",
+    "Thumbs.db",
+    "ehthumbs.db",
+    "desktop.ini",
+    "$RECYCLE.BIN/",
+    "~$*",
+    ".~lock.*#",
+    ".*.icloud",
+    ".dropbox",
+    ".dropbox.attr",
+    ".dropbox.cache/",
+];
+
+/// Whether an entry named `name` (a folder when `dir`) is one of [`CLUTTER`].
+pub fn is_clutter(name: &str, dir: bool) -> bool {
+    CLUTTER.iter().any(|line| match line.strip_suffix('/') {
+        Some(folder) => dir && name == folder,
+        None if dir => false,
+        None => match line.split_once('*') {
+            Some((start, end)) => {
+                name.len() >= start.len() + end.len()
+                    && name.starts_with(start)
+                    && name.ends_with(end)
+            }
+            None => name == *line,
+        },
+    })
+}
 
 /// The build-output folder a path is in, as the path of that folder, or None.
 fn build_folder(path: &str, rust: bool) -> Option<String> {
@@ -988,6 +1060,21 @@ pub fn fetch_upstream(
             Err(e) => return Err(format!("git could not be waited for: {e}")),
         }
     }
+}
+
+/// The remote a task's branch would be pushed to, and its address with any sign-in taken out ([`shown_url`]): the
+/// remote the base follows ([`upstream_of`]), else `origin` when the repository has one. None for a repository with
+/// no remote, or a remote name that could be taken for an option.
+pub fn push_remote(repo: &Path, base: &str) -> Option<(String, String)> {
+    let remote = match upstream_of(repo, base) {
+        Some(up) => up.remote,
+        None => "origin".to_string(),
+    };
+    if remote.is_empty() || remote.starts_with('-') || remote.chars().any(char::is_control) {
+        return None;
+    }
+    let url = one_line(repo, &["config", "--get", &format!("remote.{remote}.url")]).ok()?;
+    (!url.is_empty()).then(|| (remote, shown_url(&url)))
 }
 
 /// How many commits the remote-tracking ref of `up` has that `base` does not: how far the base is behind it.
@@ -1356,10 +1443,14 @@ pub fn can_start_tracking(dir: &Path) -> Result<(), String> {
 }
 
 /// The lines [`start_tracking`] puts in the repository's own exclude file (`.git/info/exclude`, which is never
-/// committed): the build-output folders a task leaves out of its commits anyway. `target` only at the top, as a Rust
-/// project's.
+/// committed): the build-output folders a task leaves out of its commits anyway (`target` only at the top, as a Rust
+/// project's), and the system's and office programs' leftovers ([`CLUTTER`]).
 fn tracking_excludes() -> Vec<String> {
-    BUILD_OUTPUT.iter().map(|f| ignore_line(f)).collect()
+    BUILD_OUTPUT
+        .iter()
+        .map(|f| ignore_line(f))
+        .chain(CLUTTER.iter().map(|l| l.to_string()))
+        .collect()
 }
 
 /// The ignore-file line that leaves a build-output folder (one named in [`BUILD_OUTPUT`]) out wherever it is: `target`
@@ -1396,7 +1487,7 @@ pub fn start_tracking(dir: &Path, message: &str) -> Result<Repo, String> {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str("# Build output Workroom leaves out of commits\n");
+        text.push_str("# Build output, and what the system and office programs leave beside your files: Workroom leaves them out of commits\n");
         for line in missing {
             text.push_str(&line);
             text.push('\n');
@@ -1649,6 +1740,108 @@ mod tests {
         commit_all(&dir, "first", "test").unwrap().unwrap();
         let wt = temp.join("t1");
         (temp, dir, wt)
+    }
+
+    #[test]
+    fn a_files_bytes_are_read_from_a_commit_and_only_a_plain_file_s() {
+        let (_temp, dir, _wt) = repo("blobat");
+        std::fs::create_dir(dir.join("pics")).unwrap();
+        std::fs::write(
+            dir.join("pics/dot.png"),
+            [0x89u8, b'P', b'N', b'G', 0, 1, 2],
+        )
+        .unwrap();
+        let head = commit_all(&dir, "pic", "test").unwrap().unwrap();
+        assert_eq!(
+            blob_at(&dir, &head, "pics/dot.png", 100),
+            Some((vec![0x89, b'P', b'N', b'G', 0, 1, 2], false))
+        );
+        assert_eq!(
+            blob_at(&dir, &head, "pics/dot.png", 3),
+            Some((vec![0x89, b'P', b'N'], true))
+        );
+        assert_eq!(
+            blob_at(&dir, &head, "pics", 100),
+            None,
+            "a folder is no file"
+        );
+        assert_eq!(blob_at(&dir, &head, "gone.txt", 100), None);
+        assert_eq!(blob_at(&dir, &head, "../a.txt", 100), None);
+        assert_eq!(
+            blob_at(&dir, &head, "a.txt", 100),
+            Some((b"one\n".to_vec(), false))
+        );
+    }
+
+    #[test]
+    fn a_folder_tracked_from_scratch_leaves_the_systems_and_office_programs_leftovers_out() {
+        let t = temp("clutter");
+        let dir = t.join("notes");
+        std::fs::create_dir(&dir).unwrap();
+        for f in [
+            "chapter.md",
+            ".DS_Store",
+            "._chapter.md",
+            "Thumbs.db",
+            "~$draft.docx",
+            ".~lock.sheet.ods#",
+            ".scan.pdf.icloud",
+            "draft.docx",
+        ] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        std::fs::create_dir(dir.join(".Trashes")).unwrap();
+        std::fs::write(dir.join(".Trashes/old"), "x").unwrap();
+        start_tracking(&dir, "first").unwrap();
+        let files = git(&dir, &["ls-files"]).unwrap();
+        assert_eq!(
+            files.lines().collect::<Vec<_>>(),
+            vec!["chapter.md", "draft.docx"],
+            "{files}"
+        );
+        assert!(
+            is_clutter("~$report.xlsx", false)
+                && is_clutter(".Trashes", true)
+                && !is_clutter(".Trashes", false)
+        );
+        assert!(
+            !is_clutter("Thumbs.db.txt", false)
+                && !is_clutter("$money.txt", false)
+                && !is_clutter("._", true)
+        );
+    }
+
+    #[test]
+    fn a_branch_is_pushed_to_the_remote_the_base_follows_else_origin_and_its_sign_in_is_not_shown()
+    {
+        let (_temp, dir, _wt) = repo("pushremote");
+        assert_eq!(
+            push_remote(&dir, "main"),
+            None,
+            "no remote: nothing to push to"
+        );
+        git(
+            &dir,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://someone:secret@example.invalid/o/r.git",
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            push_remote(&dir, "main"),
+            Some(("origin".into(), "https://example.invalid/o/r.git".into()))
+        );
+        git(&dir, &["remote", "add", "up", "/srv/elsewhere.git"]).unwrap();
+        git(&dir, &["config", "branch.main.remote", "up"]).unwrap();
+        git(&dir, &["config", "branch.main.merge", "refs/heads/main"]).unwrap();
+        git(&dir, &["update-ref", "refs/remotes/up/main", "HEAD"]).unwrap();
+        assert_eq!(
+            push_remote(&dir, "main"),
+            Some(("up".into(), "/srv/elsewhere.git".into()))
+        );
     }
 
     #[test]

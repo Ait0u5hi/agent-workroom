@@ -206,8 +206,14 @@ pub struct Contents {
     pub files: u64,
     pub bytes: u64,
     pub secrets: Vec<String>,
+    /// Files of [`BIG_FILE`] or more, with their sizes: the first 8 found.
+    pub large: Vec<(String, u64)>,
     pub cut: bool,
 }
+
+/// A file this large (a video, a disk image, a big photo set's archive) is worth naming before git keeps it: each
+/// task's copy holds it, and git keeps every version of it for good.
+pub const BIG_FILE: u64 = 50 << 20;
 
 /// Names that usually hold a password, a key or a token. Their examples (`.env.example`) do not count.
 fn secret_name(name: &str) -> bool {
@@ -236,6 +242,7 @@ pub fn contents(dir: &Path, max_entries: usize, time: Duration) -> Contents {
         files: 0,
         bytes: 0,
         secrets: Vec::new(), // leak-gate: allow empty list, no secret
+        large: Vec::new(),
         cut: false,
     };
     let rust = dir.join("Cargo.toml").is_file();
@@ -258,6 +265,10 @@ pub fn contents(dir: &Path, max_entries: usize, time: Duration) -> Contents {
                 format!("{rel}/{name}")
             };
             let Ok(kind) = e.file_type() else { continue };
+            // What the system and office programs leave beside the files: a first commit leaves it out.
+            if worktree::is_clutter(&name, kind.is_dir()) {
+                continue;
+            }
             if kind.is_dir() {
                 let build = worktree::BUILD_OUTPUT.contains(&name.as_str())
                     && (name != "target" || (rust && rel.is_empty()));
@@ -266,7 +277,11 @@ pub fn contents(dir: &Path, max_entries: usize, time: Duration) -> Contents {
                 }
             } else {
                 out.files += 1;
-                out.bytes += e.metadata().map_or(0, |m| m.len());
+                let len = e.metadata().map_or(0, |m| m.len());
+                out.bytes += len;
+                if len >= BIG_FILE && out.large.len() < 8 {
+                    out.large.push((path_rel.clone(), len));
+                }
                 if secret_name(&name) && out.secrets.len() < 8 {
                     out.secrets.push(path_rel);
                 }

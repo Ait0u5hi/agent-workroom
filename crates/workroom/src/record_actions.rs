@@ -154,6 +154,8 @@ pub const ACTIONS: &[Action] = &[
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
     a("task.merge", "finished into {into}"),
+    a("task.push", "pushed {branch} to {remote}"),
+    a("task.draft_pr", "opened a draft pull request of {branch} into {into}"),
     a("task.discard", "discarded"),
     a("task.update", "updated from the base"),
     a(

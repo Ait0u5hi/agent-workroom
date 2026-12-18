@@ -19,12 +19,14 @@ import { setTheme, themeChoice, type Theme } from "../lib/theme";
 import { ago } from "../lib/time";
 import { notifyOn, turnNotifyOff, turnNotifyOn } from "../shell/notify";
 import { toast } from "../shell/toast";
-import { ListControl, withPort } from "../components/app/list-control";
+import { ListControl, NetworkPresets, withPort } from "../components/app/list-control";
+import { FolderPick } from "../components/app/folder-pick";
+import { Switch } from "@/components/ui/switch";
 import { useConfirm } from "@/components/workbench/confirm";
 import { intakeReplaceAsk } from "../lib/workflows";
 
 // The lists a setting can be: how its items are joined in the file, and what an item looks like.
-const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "host:port, e.g. registry.npmjs.org:443"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "SOURCE=WHERE, e.g. /srv/data=/data"] };
+const LISTS: Record<string, [string, string]> = { "agent.kinds": [",", "an agent program (copilot, say) or an account's id"], "agent.fallback": [",", "an account's id, or claude for the default login, in order"], "agent.egress": [",", "a site, e.g. registry.npmjs.org (port 443 unless you add :PORT)"], "agent.tools": [":", "a folder, e.g. /opt/tools/bin"], "agent.extra_ro": [",", "or type SOURCE=WHERE, e.g. /srv/data=/data"] };
 // The default, as the setting's own description gives it: "(default ask)", "(default: `claude` found on PATH)". Words
 // after a colon in it explain the default and are not part of it: "(default none: an item waits)" is "none".
 export function defaultOf(r: any): string | null {
@@ -87,6 +89,19 @@ function savedWhen(r: any): string {
   return ", used from the next turn";
 }
 
+// A read-only folder for agents, picked by looking: the agent sees it at the same path. SOURCE=WHERE, typed in the box
+// above, stays for a folder to be seen somewhere else.
+function ReadOnlyFolder({ id, items, save }: { id: string; items: string[]; save: (items: string[]) => void }) {
+  const [open, setOpen] = useState(false);
+  if (!open) return <div className="row"><button type="button" id={`${id}-pick`} onClick={() => setOpen(true)}>Add a folder…</button></div>;
+  return <FolderPick id={`${id}-folders`} words="Let agents read this folder" onCancel={() => setOpen(false)} use={(p) => {
+    if (/[,=]/.test(p)) { toast("A folder whose name holds a comma or = cannot be listed here: type it as SOURCE=WHERE in a terminal's settings file.", true); return; }
+    setOpen(false);
+    const item = `${p}=${p}`;
+    if (!items.includes(item)) save([...items, item]);
+  }} />;
+}
+
 // One row: label, help and key on the left, the control on the right.
 function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks }) {
   const label: string = r.label ?? r.key, help: string = r.help ?? r.what;
@@ -118,7 +133,12 @@ function SettingRow({ r, scope, marks }: { r: any; scope: Scope; marks: Marks })
     const listed = own === null && r.key === "agent.egress" && (shown === null || shown === defaultOf(r)) ? (getAppState()?.agent?.network ?? []).join(sep)
       : own === null && shown !== null && shown === defaultOf(r) && /^(none|nothing)$/i.test(shown) ? "" : shown;
     const items = (listed ?? "").split(sep).map((x: string) => x.trim()).filter(Boolean);
-    control = <ListControl label={label} items={items} hint={hint} empty={nothing(r.key)} fid={fid} normalize={r.key === "agent.egress" ? withPort : undefined} save={(list) => scope.save(list.join(sep))} />;
+    const saveList = (list: string[]) => scope.save(list.join(sep));
+    control = <div className="setting-list-more">
+      <ListControl label={label} items={items} hint={hint} empty={nothing(r.key)} fid={fid} normalize={r.key === "agent.egress" ? withPort : undefined} save={saveList} />
+      {r.key === "agent.egress" ? <NetworkPresets items={items} save={saveList} fid={fid} /> : null}
+      {r.key === "agent.extra_ro" ? <ReadOnlyFolder id={`${scope.id}-extra-ro`} items={items} save={saveList} /> : null}
+    </div>;
   } else {
     control = <TextControl key={own ?? ""} own={own} inherited={scope.inherited} label={label} fid={fid("text")} save={scope.save} />;
   }
@@ -340,12 +360,21 @@ export function SettingsDialog({ openSetup }: { openSetup: () => void }) {
 // Each setting a project can have, with its own value, or the one every project has and a way back to it.
 let projectQueued: any = null;
 const projectFns = new Set<() => void>();
-export async function openProjectSettings(id: number) {
+// `section`: the part to bring into view and focus (`check`), else the dialog's Done.
+export async function openProjectSettings(id: number, section?: "check") {
   try {
     projectQueued = await api("GET", `/api/projects/${id}/settings`);
     for (const fn of projectFns) fn();
     show("project-settings");
-    setTimeout(() => byId("ps-close")?.focus());
+    // The dialog draws on the next render, which the first opening may not have had yet: wait a few frames for it.
+    let tries = 0;
+    const place = () => {
+      const part = section ? byId(`ps-${section}`) : byId("ps-close");
+      if (!part && tries++ < 30) { requestAnimationFrame(place); return; }
+      if (section && part) { part.scrollIntoView({ block: "start" }); part.querySelector<HTMLElement>("input")?.focus(); }
+      else part?.focus();
+    };
+    setTimeout(place);
   } catch (e) { toast((e as Error).message, true); }
 }
 const words = (x: string | null | undefined) => (x === null || x === undefined ? "the default" : x === "" ? "none" : CHOICE_WORDS[x] ?? x);
@@ -360,7 +389,8 @@ export function ProjectSettingsDialog() {
     return () => { projectFns.delete(fn); };
   }, []);
   if (!v) return null;
-  const name = st?.projects?.find((p: any) => p.id === v.project)?.name ?? v.path;
+  const project = st?.projects?.find((p: any) => p.id === v.project);
+  const name = project?.name ?? v.path;
   const groups: [string, string][] = v.sections.filter(([k]: [string, string]) => v.settings.some((r: any) => r.section === k));
   return (
     <div className="panel settings narrow-settings" role="dialog" aria-modal="true" aria-labelledby="ps-title">
@@ -386,6 +416,7 @@ export function ProjectSettingsDialog() {
             })}
           </section>
         ))}
+        {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}`} p={project} /> : null}
         <ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} />
         <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
       </div>
@@ -396,6 +427,51 @@ export function ProjectSettingsDialog() {
         <dt>In a terminal</dt><dd className="mono">workroom config project DIR set KEY VALUE</dd>
       </dl>
     </div>
+  );
+}
+
+// The command Workroom runs on a task's work after each turn of the agent: any command that ends with 0 when the work is
+// fine (tests, a linter, a build, a spell check). Empty means no check. It gets the files of the task's commit; a
+// prepare step runs first, and the folders named last (ignored ones, such as installed packages) are carried in from
+// the task's work copy. Saved together, with one button, as the server takes them.
+function ProjectCheck({ p }: { p: any }) {
+  const [command, setCommand] = useState(p.check_command ?? "");
+  const [prepare, setPrepare] = useState(p.check_prepare ?? "");
+  const [carry, setCarry] = useState(p.check_carry ?? "");
+  const [asked, setAsked] = useState(p.check_when === "asked");
+  const [why, setWhy] = useState("");
+  const same = command.trim() === (p.check_command ?? "") && prepare.trim() === (p.check_prepare ?? "") && carry.trim() === (p.check_carry ?? "")
+    && asked === (p.check_when === "asked");
+  const save = async () => {
+    setWhy("");
+    try {
+      await api("POST", `/api/projects/${p.id}/check-command`, { command, prepare, carry, when: asked ? "asked" : "turn" });
+      toast(!command.trim() ? "Saved: no check." : asked ? "Saved: Workroom runs it when you ask, with Run the check on a task."
+        : "Saved: Workroom runs it after each turn of the agent.");
+      await loadState().catch(() => {});
+      void queryClient.invalidateQueries({ queryKey: ["task"] });
+    } catch (e) { setWhy((e as Error).message); }
+  };
+  const field = (id: string, label: string, help: string, value: string, set: (x: string) => void, placeholder: string) => (
+    <div className="setting" data-key={`check.${id}`}>
+      <div className="setting-text"><label className="setting-label" htmlFor={`ps-check-${id}`}>{label}</label><div className="setting-help">{help}</div></div>
+      <div className="setting-control"><input id={`ps-check-${id}`} type="text" className="mono" value={value} placeholder={placeholder} autoComplete="off" spellCheck={false}
+        onChange={(e) => { set(e.target.value); setWhy(""); }} onKeyDown={(e) => { if (e.key === "Enter" && !same) void save(); }} /></div>
+    </div>
+  );
+  return (
+    <section className="settings-sec" data-section="check" id="ps-check"><h3 className="text-balance">Check after each turn</h3>
+      <p className="dim small">Workroom runs this itself on the files of a task's commit after each turn of the agent, in a sandbox with no network and no sign-in, and shows whether it passed. Nothing is merged or refused because of it.</p>
+      {field("command", "Check command", "Any command that ends with 0 when the work is fine: tests, a linter, a build. Empty: no check.", command, setCommand, "e.g. make test (none)")}
+      {field("prepare", "Prepare first", "Run before the check, such as an install or a build. When it fails, the check could not run: not the same as failing.", prepare, setPrepare, "e.g. npm ci (none)")}
+      {field("carry", "Folders it needs from the work", "The check gets the commit's files only. Ignored folders it needs from the task's work copy, such as installed packages, separated by commas.", carry, setCarry, "e.g. node_modules (none)")}
+      <div className="setting" data-key="check.when">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-asked">Only when asked</label><div className="setting-help">Off: Workroom runs the check after each turn of the agent that committed work. On: only when you ask, with Run the check on a task, for a check that takes long.</div></div>
+        <div className="setting-control"><Switch id="ps-check-asked" checked={asked} onCheckedChange={(on) => { setAsked(on); setWhy(""); }} aria-label="Run the check only when asked" /></div>
+      </div>
+      <div className="row"><span className="grow" /><button id="ps-check-save" type="button" disabled={same} onClick={() => void save()}>Save the check</button></div>
+      {why && <p className="del small" role="alert">{why}</p>}
+    </section>
   );
 }
 

@@ -17,10 +17,13 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
   const files = diff?.files?.length ?? 0;
   const commits = typeof diff?.commits === "number" ? `${plural(diff.commits, "commit")}, ` : "";
   return {
-    title: `Merge ${diff?.branch || "the task's branch"} into ${base}?`,
-    body: `${diff?.branch || "The task's branch"} at ${short(diff?.head).slice(0, 7)} goes into ${base} in the project folder: ${commits}${plural(files, "file")} changed, `
-      + `with a merge commit on ${base}. Workroom does not take a merge back; git can revert it.`,
-    yes: `Merge into ${base}`,
+    title: `Add this task's work to ${base}?`,
+    body: `The task's work as you read it (${diff?.branch || "its branch"} at ${short(diff?.head).slice(0, 7)}) goes into ${base} in the project folder: ${plural(files, "file")} changed. `
+      + `In git words: ${commits}a merge of the branch with a merge commit on ${base}. Workroom does not take it back; git can revert it.`
+      // Edited in the work copy by hand since the agent's last turn: not in any commit, so not in the finish.
+      + (diff?.uncommitted ? ` ${plural(diff.uncommitted, "file")} in its work copy ${diff.uncommitted === 1 ? "is" : "are"} not committed and ${diff.uncommitted === 1 ? "is" : "are"} not part of this: `
+        + "send a follow-up first (the end of the agent's turn commits them), or they stay behind in the work copy." : ""),
+    yes: `Add to ${base}`,
   };
 }
 
@@ -35,7 +38,7 @@ export function useFinish(): [ReactNode, (id: number, base: string, head?: strin
     const at = head || diff?.head;
     if (!at) { toast("The task has no work to merge yet.", true); return false; }
     if (!(await confirm({ name: "task-finish", ...finishAsk({ ...diff, head: at }, base), no: "Not yet" }))) return false;
-    return !!(await act(() => api("POST", `/api/tasks/${id}/merge`, { head: at }), `Merged into ${base}.`));
+    return !!(await act(() => api("POST", `/api/tasks/${id}/merge`, { head: at }), `Added to ${base}.`));
   }, [confirm]);
   return [dialog, finish];
 }
