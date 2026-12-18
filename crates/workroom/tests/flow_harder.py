@@ -606,7 +606,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "the page's setup gets the machine's checks, each in the one shape of a check, without the port this program listens on", json.dumps(d)[:400])
         v = w.ok("GET", "/api/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["file"] == str(cfg) and len(rows) == 23 and "agent.default" in rows and "agent.quiet_minutes" in rows and "agent.fallback" in rows and "backup.keep" in rows and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
+        check(v["file"] == str(cfg) and len(rows) == 27 and "agent.default" in rows and "agent.quiet_minutes" in rows and "agent.fallback" in rows and "backup.keep" in rows and "https.serve" in rows and "rules.finish_unreviewed" not in rows and v["restart"] is False, "the panel lists every setting and the file they are saved in", json.dumps(v)[:400])
         check(rows["port"]["by"] == "flag" and rows["port"]["file_value"] == "7999" and rows["agent.program"]["by"] == "environment"
               and rows["agent.tools"]["by"] == "default", "and says what decided each one: a flag, a variable, the file or the default", json.dumps(rows)[:400])
         check(rows["agent.tools"]["widening"] and not rows["port"]["widening"] and not rows["home"]["page_can_change"]
@@ -809,7 +809,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         cfg = base / "settings27" / "config.toml"
         cfg.parent.mkdir()
         home27 = base / "h27"
-        w = Workroom(home27, {"WORKROOM_CONFIG": str(cfg)})
+        # Plain HTTP from other machines, as behind a proxy: the flow part `https` checks the page's own HTTPS.
+        w = Workroom(home27, {"WORKROOM_CONFIG": str(cfg), "WORKROOM_HTTPS": "off"})
         run = lambda *a, stdin=None: subprocess.run([WORKROOM, *a], env=w.env, input=stdin, capture_output=True, text=True, timeout=60)
         subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(home27)], env=w.env, check=True, capture_output=True)
         check("no page password" in run("password", "status").stdout, "with no password set, `password status` says so")

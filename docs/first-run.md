@@ -224,5 +224,6 @@ agent is shown and may reach is yours to set (`agent.tools`, `agent.egress`).
 | `workroom start --host ADDRESS` | Listen on an address other than 127.0.0.1. Without a password it prints a one-time setup link where the first browser chooses one |
 | `workroom service install / status / logs / restart / stop / start / uninstall` | Run it as a systemd user service ([README](../README.md#run-it-as-a-service)) |
 
-To reach the page from another machine, use an SSH tunnel, or `--host` with the password behind whatever you already
-use for HTTPS and remote access (a reverse proxy, a VPN). Workroom brings none of its own.
+To reach the page from another machine, use an SSH tunnel, or `--host` with the password. The page is then served
+over HTTPS, signed by a local authority each device trusts once at `/https`, or with a certificate of your own
+([README](../README.md#open-it-from-another-computer-or-phone)). A reverse proxy or a VPN in front works too.
