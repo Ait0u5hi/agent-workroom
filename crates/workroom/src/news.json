@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-update-base",
+    "date": "2026-12-18",
+    "title": "Bring a project's main up to date from a task",
+    "body": "When a task says the project's main is behind origin's main, press Update main: Workroom moves main forward (only where nothing of yours is lost) and updates the task from it. Or let it do that by itself before each task starts: Settings, Look at the base's remote, Bring it up to date.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-check-when-asked",
     "date": "2026-12-18",
     "title": "Run a project's check only when you ask",

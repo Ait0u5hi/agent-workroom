@@ -106,7 +106,7 @@ fn the_lists_the_table_makes_are_the_ones_it_replaced() {
                 "agent.kind",
                 vec!["claude", "antigravity", "copilot", "acp"]
             ),
-            ("base.check_remote", vec!["on", "off"]),
+            ("base.check_remote", vec!["on", "update", "off"]),
             ("rules.edits", vec!["allow", "ask", "deny"]),
             ("rules.commands", vec!["allow", "ask", "deny"]),
             ("rules.read_commands", vec!["allow", "ask"]),

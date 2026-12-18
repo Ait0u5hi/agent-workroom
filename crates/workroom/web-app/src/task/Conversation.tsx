@@ -6,6 +6,8 @@ import { hm } from "../lib/time";
 import { agentName } from "../lib/words";
 import { stepText, sumSteps, type Block, type Item, type Step } from "./conversation";
 import { Markdown } from "../lib/Markdown";
+import { act, api } from "../lib/api";
+import { toast } from "../shell/toast";
 
 function StepRow({ s }: { s: Step }) {
   const [open, setOpen] = useState(s.open);
@@ -69,6 +71,25 @@ function ItemView({ item }: { item: Item }) {
   }
 }
 
+// The note that the project's base is behind its remote branch, and its button: Workroom fetches again and moves the
+// base forward (only as a fast-forward), then updates this task from it when its work is at rest. What it did, or why
+// not, comes back in the server's words.
+function Behind({ b }: { b: Block & { t: "behind" } }) {
+  const [busy, setBusy] = useState(false);
+  const go = async () => {
+    setBusy(true);
+    const r = await act(() => api<{ said: string }>("POST", `/api/projects/${b.project}/update-base`, b.task ? { task: b.task } : {}));
+    setBusy(false);
+    if (r?.said) toast(r.said);
+  };
+  return <div className="event warn behind" data-kind="note">
+    <span>{b.text}</span>
+    {b.done ? null : <>{" "}<button type="button" className="link base-update" disabled={busy} onClick={() => void go()}
+      title={`Fetches again and moves the project's ${b.base} forward to it, only where nothing of yours is lost (as git pull --ff-only), then updates this task from it`}>
+      {busy ? `Updating ${b.base}…` : `Update ${b.base}`}</button></>}
+  </div>;
+}
+
 export function BlockView({ b }: { b: Block }) {
   switch (b.t) {
     case "msg": {
@@ -90,6 +111,7 @@ export function BlockView({ b }: { b: Block }) {
       {b.from.map((f, i) => <span key={`${f.item}-${i}`}>{i ? ", " : ""}{f.name} (<a href={`#task-${f.item}`} title={`Open item ${f.item}`}>{`item ${f.item}`}</a>)</span>)}
       <span>{b.ts ? ` · ${hm(b.ts)}` : ""}</span>
     </div>;
+    case "behind": return <Behind b={b} />;
     case "turnEnd": return <div className={`turn-end ${b.bad ? "bad" : ""}`} data-kind="result">{b.text}</div>;
     case "check":
       return <details className={`event check ${b.passed ? "ok" : "bad"}`} data-kind="check" open={(!b.passed && !!b.output) || undefined}>

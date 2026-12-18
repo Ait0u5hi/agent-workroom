@@ -4,6 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The note that a project's base is behind its remote branch ("main is 218 changes behind origin's main") has an
+  Update main button: Workroom fetches again, moves main forward only as a fast-forward (as `git pull --ff-only`: never
+  when main has commits of its own or a change not committed would be overwritten), and updates the task from it when
+  its turn has ended. `base.check_remote = "update"` (Settings, Look at the base's remote: Bring it up to date) does
+  it by itself before a task starts, and says why where it cannot. The record has `project.base_update`.
+- Works with git 2.34 (Ubuntu 22.04) again: deleting a merged task's branch and the worktree crate's own checks
+  asked `git worktree list -z`, which git before 2.36 refuses. CI now runs the worktree crate's tests on Ubuntu
+  22.04's git.
 - Saying no to an ACP agent (Antigravity CLI, Copilot CLI) with words: the protocol carries only the no, so the agent
   never heard them. The words now go to it as your next message, naming the request ("Say no, and why" says so). An
   agent that stops on the no without a reply, as Antigravity CLI does, no longer shows as a failed turn, and the calls

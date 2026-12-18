@@ -89,6 +89,10 @@ pub const ACTIONS: &[Action] = &[
     a("project.new_folder", "made a new folder {path}"),
     a("project.track", "started tracking a folder with git"),
     a(
+        "project.base_update",
+        "moved the project's {base} forward to {upstream} ({commits} commits)",
+    ),
+    a(
         "project.check_command",
         "set the check command to {command}",
     ),

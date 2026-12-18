@@ -9,6 +9,11 @@
 //!   the fetch ends after [`FETCH_TIMEOUT`]. A fetch that fails is a quiet record entry, not a note.
 //! - A project whose base follows no remote branch and a quick chat do nothing, and nothing does with
 //!   `base.check_remote` off.
+//! - The note carries a button, Update BASE ([`Engine::update_base`]): it fetches again and moves the base forward to
+//!   the remote branch, only as a fast-forward (`worktree::fast_forward`: nothing of the person's is lost or
+//!   rewritten), then brings the task up to date from it when its work is at rest. With `base.check_remote = "update"`
+//!   that is done by itself before the task's worktree is made, and before Update from the base merges, instead of
+//!   the look; where it cannot be done, the task says why, with the button.
 
 use super::*;
 
@@ -26,11 +31,7 @@ pub(super) enum Look {
 
 /// The note a task gets when its project's `base` is `n` commits behind `branch` of `remote`.
 fn behind_words(look: Look, base: &str, remote: &str, branch: &str, n: u64) -> String {
-    let changes = if n == 1 {
-        "1 change".to_string()
-    } else {
-        format!("{n} changes")
-    };
+    let changes = changes(n);
     let head = format!(
         "This project's {base} is {changes} behind {remote}'s {branch} (fetched just now)."
     );
@@ -70,10 +71,21 @@ impl Engine {
         if !on {
             return;
         }
-        std::thread::spawn(move || me.base_remote_now(task_id, session_id, look, &dir, &base));
+        let project_id = task.project_id;
+        std::thread::spawn(move || {
+            me.base_remote_now(task_id, session_id, look, project_id, &dir, &base)
+        });
     }
 
-    fn base_remote_now(&self, task_id: i64, session_id: i64, look: Look, dir: &str, base: &str) {
+    fn base_remote_now(
+        &self,
+        task_id: i64,
+        session_id: i64,
+        look: Look,
+        project_id: i64,
+        dir: &str,
+        base: &str,
+    ) {
         let repo = Path::new(dir);
         let Some(up) = worktree::upstream_of(repo, base) else {
             return;
@@ -105,8 +117,184 @@ impl Engine {
             task_id,
             session_id,
             "note",
-            json!({"text": behind_words(look, base, &up.remote, up.branch.strip_prefix("refs/heads/").unwrap_or(&up.branch), behind), "warn": true}),
+            json!({"text": behind_words(look, base, &up.remote, up.branch.strip_prefix("refs/heads/").unwrap_or(&up.branch), behind), "warn": true,
+                "base_behind": {"project": project_id, "task": task_id, "base": base, "upstream": upstream, "behind": behind}}),
         );
+    }
+
+    /// With `base.check_remote = "update"`: bring the project's base up to date with its remote branch before a task's
+    /// worktree is made (`look` Start) or Update from the base merges it (`look` Update), and say in the task what
+    /// came of it. Called before the task's session may exist: the note is given back to be said once it does. `None`
+    /// when the setting is not `update`, or the project has no base that follows a remote branch: then the look of
+    /// [`Engine::look_at_base_remote`] is made as before.
+    pub(super) fn base_up_first(&self, task_id: i64, project: &Value, look: Look) -> Option<Value> {
+        let by_itself = crate::settings::Settings::load()
+            .map(|s| s.base_updates_itself())
+            .unwrap_or(false);
+        if !by_itself || project["kind"] == chats::CHATS {
+            return None;
+        }
+        let dir = project["path"].as_str().unwrap_or("");
+        let base = project["base_branch"].as_str().unwrap_or("");
+        if dir.is_empty() || base.is_empty() {
+            return None;
+        }
+        let repo = Path::new(dir);
+        let up = worktree::upstream_of(repo, base)?;
+        let upstream = up.short();
+        let project_id = project["id"].as_i64().unwrap_or(0);
+        if let Err(why) = worktree::fetch_upstream(repo, &up, FETCH_TIMEOUT) {
+            if let Err(e) = self.rec(
+                "workroom",
+                "task.base_fetch_failed",
+                &subject(task_id),
+                json!({"base": base, "upstream": upstream, "why": clip(&why, 500)}),
+            ) {
+                eprintln!("workroom: NOT RECORDED (task.base_fetch_failed): {e}");
+            }
+            // Quiet, as the look is: the work goes on from the base as it is.
+            return Some(Value::Null);
+        }
+        let branch = up
+            .branch
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&up.branch)
+            .to_string();
+        Some(match worktree::fast_forward(repo, base, &up) {
+            Ok(worktree::FastForward::UpToDate) => Value::Null,
+            Ok(worktree::FastForward::Moved { from, to, count }) => {
+                self.base_moved(
+                    task_id, project_id, base, &upstream, &from, &to, count, "workroom",
+                );
+                json!({"text": format!(
+                    "Brought the project's {base} up to date with {}'s {branch} first ({}; now at {}).",
+                    up.remote, changes(count), &to[..to.len().min(10)]
+                )})
+            }
+            Err(why) => {
+                let behind = worktree::behind_upstream(repo, base, &up).unwrap_or(0);
+                json!({"text": format!(
+                    "{} It could not be brought up to date by itself: {why}.",
+                    behind_words(look, base, &up.remote, &branch, behind)
+                ), "warn": true,
+                    "base_behind": {"project": project_id, "task": task_id, "base": base, "upstream": upstream, "behind": behind}})
+            }
+        })
+    }
+
+    /// The base was moved forward: the record has it, by `actor` (the person's button, or Workroom by the setting).
+    #[allow(clippy::too_many_arguments)]
+    fn base_moved(
+        &self,
+        task_id: i64,
+        project_id: i64,
+        base: &str,
+        upstream: &str,
+        from: &str,
+        to: &str,
+        count: u64,
+        actor: &str,
+    ) {
+        let subject = if task_id > 0 {
+            subject(task_id)
+        } else {
+            format!("project/{project_id}")
+        };
+        if let Err(e) = self.rec(
+            actor,
+            "project.base_update",
+            &subject,
+            json!({"project": project_id, "base": base, "upstream": upstream, "from": from, "to": to, "commits": count}),
+        ) {
+            eprintln!("workroom: NOT RECORDED (project.base_update): {e}");
+        }
+    }
+
+    /// The person's Update BASE, from the note that a project's base is behind its remote branch: fetch that branch
+    /// again and move the base forward to it, only as a fast-forward. With `task` (the task whose note it was), that
+    /// task is then brought up to date from the base too, when its work is at rest; else its conversation says how.
+    pub fn update_base(self: &Arc<Self>, project_id: i64, body: &Value) -> R<Value> {
+        let project = self.row("projects", project_id)?;
+        if project["kind"] == chats::CHATS {
+            return Err(no(400, "quick chats have no base branch"));
+        }
+        let task_id = body["task"].as_i64().unwrap_or(0);
+        if task_id > 0 && self.task(task_id)?.project_id != project_id {
+            return Err(no(400, "that task is not in this project"));
+        }
+        let dir = project["path"].as_str().unwrap_or("");
+        let base = project["base_branch"].as_str().unwrap_or("");
+        let repo = Path::new(dir);
+        let up = worktree::upstream_of(repo, base).ok_or_else(|| {
+            no(409, format!("{base} follows no remote branch, so there is nothing to bring it up to date with"))
+        })?;
+        let upstream = up.short();
+        worktree::fetch_upstream(repo, &up, FETCH_TIMEOUT).map_err(|why| {
+            no(
+                409,
+                format!("{upstream} could not be fetched: {}", clip(&why, 400)),
+            )
+        })?;
+        let branch = up
+            .branch
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&up.branch)
+            .to_string();
+        let moved = worktree::fast_forward(repo, base, &up)
+            .map_err(|why| no(409, format!("{base} was not moved: {why}")))?;
+        let mut said = match &moved {
+            worktree::FastForward::UpToDate => {
+                format!(
+                    "The project's {base} already has everything from {}'s {branch}.",
+                    up.remote
+                )
+            }
+            worktree::FastForward::Moved { from, to, count } => {
+                self.base_moved(
+                    task_id, project_id, base, &upstream, from, to, *count, "person",
+                );
+                format!(
+                    "Brought the project's {base} up to date with {}'s {branch}: {}, now at {}.",
+                    up.remote,
+                    changes(*count),
+                    &to[..to.len().min(10)]
+                )
+            }
+        };
+        if task_id > 0 {
+            let task = self.task(task_id)?;
+            let made = !task.worktree.is_empty() && Path::new(&task.worktree).is_dir();
+            let at_rest =
+                task.state == TaskState::Idle && matches!(self.running_session(task_id), Ok(None));
+            if made && at_rest {
+                match self.update(task_id) {
+                    Ok(_) => said.push_str(&format!(" The task was updated from {base} too.")),
+                    Err(e) => {
+                        said.push_str(&format!(" The task was not updated from it: {}.", e.text))
+                    }
+                }
+            } else if made {
+                said.push_str(&format!(" The task still has the older copy: use Update from {base} once its turn has ended."));
+            }
+            self.emit(
+                task_id,
+                0,
+                "note",
+                json!({"text": said, "base_updated": true}),
+            );
+        }
+        Ok(
+            json!({"ok": true, "said": said, "moved": matches!(moved, worktree::FastForward::Moved { .. })}),
+        )
+    }
+}
+
+/// "1 change", "218 changes".
+fn changes(n: u64) -> String {
+    if n == 1 {
+        "1 change".to_string()
+    } else {
+        format!("{n} changes")
     }
 }
 

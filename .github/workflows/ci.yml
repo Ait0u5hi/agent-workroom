@@ -122,9 +122,37 @@ jobs:
       - name: make test-phone
         run: make test-phone
 
+  old-git:
+    # The git of the oldest Ubuntu Workroom runs on (22.04: git 2.34). A flag newer git added (`worktree list -z`, 2.36)
+    # once broke merges and the check there while the newer git of the other jobs passed. The worktree crate holds the
+    # git calls; its tests run here against that git.
+    name: git of Ubuntu 22.04
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    timeout-minutes: 20
+    steps:
+      - name: Install git and a C compiler
+        run: |
+          for try in 1 2 3; do apt-get update -q && break; echo "::warning::apt-get update failed (try $try of 3)"; sleep 20; done
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends git ca-certificates curl build-essential
+          git --version
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust (the version rust-toolchain.toml names)
+        run: |
+          curl --proto '=https' --tlsv1.2 -fsSL --retry 3 -o /tmp/rustup-init https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init
+          chmod +x /tmp/rustup-init
+          /tmp/rustup-init -y -q --profile minimal --default-toolchain none
+      - name: The worktree crate's tests on git 2.34
+        run: |
+          . "$HOME/.cargo/env"
+          git --version | grep -q '^git version 2\.34\.' || { echo "::error::expected Ubuntu 22.04's git 2.34: $(git --version)"; exit 1; }
+          cargo test -p worktree --locked
+
   checks:
     # The check the branch rules require. It runs whatever the others did, and passes only when each of them passed.
-    needs: [lint, flow, page, phone]
+    needs: [lint, flow, page, phone, old-git]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -133,7 +161,7 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          echo "lint, flow, page, phone: $RESULTS"
+          echo "lint, flow, page, phone, old-git: $RESULTS"
           for r in $RESULTS; do [ "$r" = success ] || { echo "::error::a part of make ci did not pass ($r)"; exit 1; }; done
 
   secrets:

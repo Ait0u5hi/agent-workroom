@@ -193,6 +193,22 @@ pub fn is_worktree(dir: &Path) -> bool {
     }
 }
 
+/// The worktree that has `branch` checked out, if one has: the project folder itself or a worktree added to it. Asked
+/// of `for-each-ref`'s `worktreepath` (git 2.23), not of `worktree list -z`, which git before 2.36 does not know: Ubuntu
+/// 22.04 has git 2.34.
+pub fn checked_out_at(repo: &Path, branch: &str) -> Result<Option<PathBuf>, String> {
+    let path = one_line(
+        repo,
+        &[
+            "for-each-ref",
+            "--count=1",
+            "--format=%(worktreepath)",
+            &format!("refs/heads/{branch}"),
+        ],
+    )?;
+    Ok((!path.is_empty()).then(|| PathBuf::from(path)))
+}
+
 /// Delete a task's branch, but only where nothing is lost by it: the base branch holds its last commit, and no
 /// worktree has it checked out. Says whether it was deleted. A branch that is not there is not deleted again.
 pub fn remove_branch_if_held(repo: &Path, branch: &str, base: &str) -> Result<bool, String> {
@@ -216,8 +232,7 @@ pub fn remove_branch_if_held(repo: &Path, branch: &str, base: &str) -> Result<bo
     if !held {
         return Ok(false);
     }
-    let listed = git(repo, &["worktree", "list", "--porcelain", "-z"])?;
-    if listed.split('\0').any(|l| l == format!("branch {name}")) {
+    if checked_out_at(repo, branch)?.is_some() {
         return Ok(false);
     }
     // Deleted only if it is still at the commit just looked at.

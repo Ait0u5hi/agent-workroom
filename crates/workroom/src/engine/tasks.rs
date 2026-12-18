@@ -521,6 +521,8 @@ impl Engine {
             .ok_or_else(|| no(409, format!("no free branch name like {stem}")))?;
         let worktree = self.home.join("worktrees").join(format!("t{task_id}"));
         let base = project["base_branch"].as_str().unwrap_or("");
+        // With base.check_remote = "update", the base is brought up to date with its remote branch first.
+        let first = self.base_up_first(task_id, &project, base_remote::Look::Start);
         let base_sha =
             worktree::worktree_add(repo, &worktree, &branch, base).map_err(|e| no(409, e))?;
         let shown = worktree.to_string_lossy().into_owned();
@@ -553,8 +555,14 @@ impl Engine {
             )
         };
         self.emit(task_id, sid, "note", json!({ "text": made }));
-        // Off the turn's path: a note follows when the base is behind the remote branch it follows.
-        self.look_at_base_remote(task_id, sid, base_remote::Look::Start);
+        match first {
+            Some(Value::Null) => {}
+            Some(note) => {
+                self.emit(task_id, sid, "note", note);
+            }
+            // Off the turn's path: a note follows when the base is behind the remote branch it follows.
+            None => self.look_at_base_remote(task_id, sid, base_remote::Look::Start),
+        }
         Ok(sid)
     }
 
@@ -792,6 +800,8 @@ impl Engine {
             // Anything Workroom brought back and could not commit goes onto the branch first.
             self.commit_rest(task_id, 0, wt, "work not yet committed, before an update")
                 .map_err(|e| no(409, e))?;
+            // With base.check_remote = "update", the base is brought up to date with its remote branch first.
+            let first = self.base_up_first(task_id, &project, base_remote::Look::Update);
             let base_tip =
                 worktree::head_of(Path::new(project["path"].as_str().unwrap_or("")), base)
                     .map_err(|e| no(409, e))?;
@@ -801,8 +811,14 @@ impl Engine {
                 &format!("Merge {base} into {branch} (Workroom)"),
             )
             .map_err(|e| no(409, e))?;
-            // Off the update's path, whatever it brought: a note follows when the base is behind its remote.
-            self.look_at_base_remote(task_id, 0, base_remote::Look::Update);
+            match first {
+                Some(Value::Null) => {}
+                Some(note) => {
+                    self.emit(task_id, 0, "note", note);
+                }
+                // Off the update's path, whatever it brought: a note follows when the base is behind its remote.
+                None => self.look_at_base_remote(task_id, 0, base_remote::Look::Update),
+            }
             match outcome {
                 worktree::Updated::UpToDate => {
                     self.emit(task_id, 0, "note", json!({"text": format!("The task's branch already has everything from {base}.")}));

@@ -175,3 +175,135 @@ pub fn push_remote(repo: &Path, base: &str) -> Option<(String, String)> {
 pub fn behind_upstream(repo: &Path, base: &str, up: &Upstream) -> Result<u64, String> {
     commits_between(repo, &format!("refs/heads/{base}"), &up.tracking)
 }
+
+/// What [`fast_forward`] did to the base.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FastForward {
+    /// The base already had every commit of the remote-tracking ref.
+    UpToDate,
+    /// The base moved from `from` to `to`, `count` commits further on.
+    Moved {
+        from: String,
+        to: String,
+        count: u64,
+    },
+}
+
+/// Bring `base` up to the commit the remote-tracking ref of `up` holds, the way `git pull --ff-only` does: only when
+/// that adds commits and takes none away, so nothing of the person's is lost or rewritten. Refused, with words to act
+/// on, when the base has commits of its own the remote lacks, and while a rebase or bisect in any worktree is on it.
+/// Where a worktree (the project folder, usually) has the base checked out, it is moved there by `git merge
+/// --ff-only`, which brings the files along and refuses when a change not committed would be overwritten; changes
+/// it does not touch stay as they are. Elsewhere only the branch moves, and only from the commit just read. No hook
+/// runs. Fetch first ([`fetch_upstream`]).
+pub fn fast_forward(repo: &Path, base: &str, up: &Upstream) -> Result<FastForward, String> {
+    if !up.tracking.starts_with("refs/remotes/") {
+        return Err(format!("{} is not a remote-tracking ref", up.tracking));
+    }
+    let name = format!("refs/heads/{base}");
+    let from = head_of(repo, base)?;
+    let to = one_line(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("{}^{{commit}}", up.tracking),
+        ],
+    )?;
+    if from == to {
+        return Ok(FastForward::UpToDate);
+    }
+    let own = commits_between(repo, &to, &from)?;
+    if own > 0 {
+        return Err(format!(
+            "{base} has {} of its own that {} does not have, so it cannot just move forward: merge or rebase it yourself",
+            if own == 1 { "1 commit".to_string() } else { format!("{own} commits") },
+            up.short()
+        ));
+    }
+    let count = commits_between(repo, &from, &to)?;
+    if let Some(what) = busy_on(repo, &name)? {
+        return Err(format!(
+            "a {what} on {base} is not finished in one of the project's worktrees; finish or abort it first"
+        ));
+    }
+    match checked_out_at(repo, base)? {
+        None => {
+            git(
+                repo,
+                &[
+                    "update-ref",
+                    "-m",
+                    &format!("fast-forward to {}", up.short()),
+                    &name,
+                    &to,
+                    &from,
+                ],
+            )?;
+        }
+        Some(wt) => {
+            // Still the base, at the commit read above: a checkout or commit since then is not moved over.
+            if one_line(&wt, &["symbolic-ref", "-q", "HEAD"])
+                .ok()
+                .as_deref()
+                != Some(name.as_str())
+                || one_line(&wt, &["rev-parse", "--verify", "HEAD"])
+                    .ok()
+                    .as_deref()
+                    != Some(from.as_str())
+            {
+                return Err(format!(
+                    "{base} changed in {} while it was being brought up to date; try again",
+                    wt.display()
+                ));
+            }
+            let (code, out, err) = run(
+                &wt,
+                &[
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "merge",
+                    "--ff-only",
+                    "--no-stat",
+                    "--quiet",
+                    &to,
+                ],
+            )?;
+            if code != 0 {
+                let said = if err.trim().is_empty() { out } else { err };
+                return Err(format!(
+                    "{base} is checked out in {}, and git would not move it there: {}",
+                    wt.display(),
+                    said.trim()
+                ));
+            }
+        }
+    }
+    Ok(FastForward::Moved { from, to, count })
+}
+
+/// A rebase or a bisect on `branch` (a full ref name) in any worktree of the repository: what it is, if there is one.
+/// The branch is not checked out then, but the end of either would set it again.
+fn busy_on(repo: &Path, branch: &str) -> Result<Option<&'static str>, String> {
+    let common = one_line(repo, &["rev-parse", "--git-common-dir"])?;
+    let common = repo.join(common);
+    let mut dirs = vec![common.clone()];
+    if let Ok(entries) = std::fs::read_dir(common.join("worktrees")) {
+        dirs.extend(entries.flatten().map(|e| e.path()));
+    }
+    let names = |path: PathBuf| {
+        std::fs::read_to_string(path).is_ok_and(|s| {
+            let s = s.trim();
+            s == branch || s == branch.trim_start_matches("refs/heads/")
+        })
+    };
+    for d in dirs {
+        if names(d.join("rebase-merge/head-name")) || names(d.join("rebase-apply/head-name")) {
+            return Ok(Some("rebase"));
+        }
+        if names(d.join("BISECT_START")) {
+            return Ok(Some("bisect"));
+        }
+    }
+    Ok(None)
+}

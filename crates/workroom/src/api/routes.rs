@@ -53,6 +53,8 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "projects", id, "check-command"]) => {
             engine.set_check_command(id_of(id)?, &body)
         }
+        // Move the project's base forward to the remote branch it follows (a fast-forward only), and the task named.
+        ("POST", ["api", "projects", id, "update-base"]) => engine.update_base(id_of(id)?, &body),
         ("POST", ["api", "projects", id, "rules", rule, "remove"]) => {
             engine.remove_project_rule(id_of(id)?, id_of(rule)?)
         }
