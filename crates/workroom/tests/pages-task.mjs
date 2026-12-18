@@ -85,6 +85,10 @@ try {
   const now = await b.evaluate(`[location.hash, document.querySelector('#t-key')?.dataset.id, document.querySelector('#t-title')?.innerText].join(' | ')`);
   ok(now === `#task-${c} | ${c} | Charlie checks the figures`, "a late answer for a task left behind does not bring it back over the one now open", now);
 
+  // A task that cannot be pushed (no branch yet, no remote) is answered as not offered, not refused: the page asks for
+  // every task it shows, and a refusal would be an error in the browser.
+  const not = await get(`/api/tasks/${a}/publish`);
+  ok(not.offered === false && /no branch/.test(not.why), "a task with nothing to push is not offered Push, and says why", JSON.stringify(not));
   // A task with work, in a project whose origin is a repository of its own.
   const remote = `${w.base}/remote.git`;
   git(w.base, "init", "-q", "--bare", remote);

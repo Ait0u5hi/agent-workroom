@@ -114,9 +114,16 @@ impl Engine {
     }
 
     /// What Push branch and Open draft PR would run for a task, for the page to show before the person decides.
+    /// A task that cannot be pushed (no remote, no branch yet) is answered `offered: false` with why, not refused: the
+    /// page asks for every task it shows, and a refusal would be an error in the browser's console.
     pub fn publish_view(&self, task_id: i64) -> R<Value> {
-        let p = self.publish_plan(task_id)?;
+        let p = match self.publish_plan(task_id) {
+            Ok(p) => p,
+            Err(e) if e.status == 409 => return Ok(json!({"offered": false, "why": e.text})),
+            Err(e) => return Err(e),
+        };
         Ok(json!({
+            "offered": true,
             "dir": p.dir.to_string_lossy(),
             "remote": p.remote,
             "url": p.url,

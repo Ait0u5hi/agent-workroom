@@ -187,7 +187,7 @@ function HandOn({ id, task }: { id: number; task: any }) {
   const q = useQuery({ queryKey: ["publish", id, task.head_sha ?? "", task.title], queryFn: () => api("GET", `/api/tasks/${id}/publish`).catch(() => null), enabled: on });
   const [dialog, confirm] = useConfirm();
   const p: any = q.data;
-  if (!on || !p) return null;
+  if (!on || !p?.offered) return null;
   const run = async (action: "push" | "draft_pr", lines: string[]) => {
     const yes = await confirm({
       name: `task-${action.replace("_", "-")}`, yes: action === "push" ? "Push" : "Push and open", no: "Not now",
