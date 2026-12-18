@@ -131,7 +131,8 @@ export function kit(b) {
   };
 }
 
-// `browserArgs`: more switches for the browser (openBrowser).
+// `browserArgs`: more switches for the browser (openBrowser), or a function of the program's folder that gives them,
+// for switches that name what the program made at its start.
 export async function startWorkroom(name, { browserArgs = [] } = {}) {
   if (!browser()) {
     console.log(`${name}: NOT RUN, there is no Chromium or Chrome on this machine`);
@@ -142,7 +143,7 @@ export async function startWorkroom(name, { browserArgs = [] } = {}) {
   const { url, base, ok } = w;
   let b;
   try {
-    b = await openBrowser(`${base}/chrome`, browserArgs);
+    b = await openBrowser(`${base}/chrome`, typeof browserArgs === "function" ? browserArgs(base) : browserArgs);
     // The first-run steps are done in this browser.
     await b.goto(url);
     await b.evaluate("localStorage.setItem('workroom.setup', 'done')");

@@ -10,6 +10,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   that blocks an item has ended. A loop of tasks that would wait on each other is refused. API: `GET|POST
   /api/tasks/N/links`, `POST /api/links/ID/remove`, `links` in `/api/state`; record `link.add`, `link.remove`.
   A task's Details also say the goal it is in.
+- Workroom serves its page over HTTPS itself when it listens beyond this machine (`https.serve`, default `auto`), so
+  the microphone, the clipboard and the page password work safely from another computer or a phone with no proxy or VPN.
+  The certificate is signed by a local authority Workroom makes the first time (in `https/` beside the settings file);
+  each device trusts it once from the page `/https`, which serves its certificate and the steps for iPhone, Android,
+  Windows, Mac and Linux. Or give a certificate of your own (`https.cert`, `https.key`). Plain HTTP still answers this
+  machine's own browser at `127.0.0.1`; from elsewhere it is sent to the HTTPS address. This reverses the earlier
+  choice that Workroom brings no HTTPS of its own.
 - Dictation: a microphone beside every box you write to an agent in (New task, the reply box of a task or quick chat,
   a team chat, a board card's message). Press it and speak: what is heard shows above it, and the words go into the
   box, after what is there, to read over and send; press it again to stop, and sending stops it too. The words come

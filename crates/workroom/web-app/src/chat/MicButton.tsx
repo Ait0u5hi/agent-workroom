@@ -77,8 +77,9 @@ export function MicButton({ id, onWords, className, disabled, side = "top", alig
         ) : panel === "insecure" ? (
           <Words title="The microphone needs a secure address">
             Browsers give the microphone only to a page at an https address, or at this computer's own address (localhost).
-            This page is at <span className="font-mono">{location.host}</span>. Open Workroom through https: put a proxy
-            or a VPN that serves https in front of it (the README's “Open it from another computer or phone”).
+            This page is at <span className="font-mono">{location.host}</span> over plain http. Workroom serves https
+            itself: on the computer it runs on, run <span className="font-mono">workroom config set https.serve on</span> and
+            start it again, then open <span className="font-mono">/https</span> here to trust it once.
           </Words>
         ) : panel === "none" ? (
           <Words title="This browser cannot turn speech into text">

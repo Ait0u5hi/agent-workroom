@@ -17,6 +17,7 @@ mod folders;
 mod fsutil;
 mod goals;
 mod hooks;
+mod https;
 mod keys;
 mod keys_cli;
 mod orgs;

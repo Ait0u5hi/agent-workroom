@@ -52,6 +52,7 @@ The person actions covered so far, and their tests:
 | Add a network place bare or from a preset; pick a read-only folder | `crates/workroom/tests/pages-network.mjs` |
 | Add a folder of documents in a synced folder | `crates/workroom/tests/pages-folders.mjs` |
 | Attach files and press Copy at a plain-http network address | `crates/workroom/tests/pages-plain-http.mjs` |
+| Open the page from another computer over Workroom's own HTTPS, trust its authority at `/https` | `crates/workroom/tests/pages-https.mjs` |
 
 Add a row when you add such a test.
 

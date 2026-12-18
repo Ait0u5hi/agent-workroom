@@ -44,7 +44,7 @@ type Unread = (u16, &'static str, Option<String>);
 /// Read one request: the head up to the blank line, then as many body bytes as it declares. `most` says, from the
 /// path and the head, how long a body it may have.
 pub(super) fn read_request(
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     most: &dyn Fn(&str, &HashMap<String, String>) -> usize,
 ) -> Result<Request, Unread> {
     let mut hook = None;
@@ -53,7 +53,7 @@ pub(super) fn read_request(
 
 /// `most` says, from the path and the head, how long a body this request may have ([`MAX_BODY`] at most).
 fn read_request_for(
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     too_large_for: &mut Option<String>,
     most: &dyn Fn(&str, &HashMap<String, String>) -> usize,
 ) -> Result<Request, (u16, &'static str)> {
@@ -148,6 +148,7 @@ fn read_request_for(
         query,
         headers,
         body,
+        secure: stream.secure(),
     })
 }
 
@@ -164,7 +165,7 @@ fn timed_out(e: &std::io::Error) -> bool {
     )
 }
 
-fn wait_at_most(stream: &TcpStream, since: Instant, secs: u64) -> bool {
+fn wait_at_most(stream: &Conn, since: Instant, secs: u64) -> bool {
     let Some(left) = Duration::from_secs(secs).checked_sub(since.elapsed()) else {
         return false;
     };
@@ -196,13 +197,13 @@ fn reason(status: u16) -> &'static str {
 pub(super) const PAGE_RULES: &str = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; \
                           base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
-pub(super) fn respond(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u8]) {
+pub(super) fn respond(stream: &mut Conn, status: u16, content_type: &str, body: &[u8]) {
     respond_with(stream, status, content_type, body, "")
 }
 
 /// A response with more header lines, each ending in CRLF.
 pub(super) fn respond_with(
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     status: u16,
     content_type: &str,
     body: &[u8],
@@ -285,7 +286,7 @@ pub(super) fn kept_reply(req: &Request, body: &'static str) -> (u16, String, &'s
 }
 
 pub(super) fn respond_kept(
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     req: &Request,
     content_type: &str,
     body: &'static str,
@@ -296,7 +297,7 @@ pub(super) fn respond_kept(
 
 /// Like respond_with, but the caller says how long it may be kept and under which page rules.
 fn respond_cached(
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     status: u16,
     content_type: &str,
     body: &[u8],
@@ -358,7 +359,7 @@ pub(super) fn page_with_nonce(nonce: &str) -> (String, String) {
     (INDEX_HTML.replace("__CSP_NONCE__", nonce), rules)
 }
 
-pub(super) fn respond_page(stream: &mut TcpStream) {
+pub(super) fn respond_page(stream: &mut Conn) {
     let Ok(nonce) = password::random_hex::<16>() else {
         return respond(
             stream,
@@ -378,7 +379,7 @@ pub(super) fn respond_page(stream: &mut TcpStream) {
     )
 }
 
-pub(super) fn respond_json(stream: &mut TcpStream, status: u16, body: &Value) {
+pub(super) fn respond_json(stream: &mut Conn, status: u16, body: &Value) {
     respond(
         stream,
         status,

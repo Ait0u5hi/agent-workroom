@@ -28,3 +28,11 @@ code { font-family:var(--mono); font-size:12px; }
 @media (max-width: 640px), (pointer: coarse) {
   input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea, [contenteditable=true] { font-size:16px !important; }
 }
+/* The page that helps a device trust this Workroom's local authority (/https). */
+main.wide { max-width:560px; }
+main.wide h1 { font-size:18px; margin:0 0 12px; }
+main.wide h2 { font-size:14px; margin:20px 0 6px; }
+main.wide ol { margin:0 0 8px; padding-left:20px; color:var(--wb-muted); }
+main.wide li { margin:0 0 4px; }
+a.button { display:inline-block; font-weight:600; padding:9px 12px; border-radius:7px; background:var(--wb-accent); color:var(--primary-foreground); text-decoration:none; }
+#fingerprint { word-break:break-all; }
