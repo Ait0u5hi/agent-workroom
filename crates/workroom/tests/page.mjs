@@ -617,15 +617,17 @@ try {
   ok(small.length === 0, "on a phone every field is at least 16px, so Safari does not zoom the page in", JSON.stringify(small));
   // Safari's keyboard leaves the window as tall as it was and covers its bottom; the page learns the part that shows from
   // window.visualViewport. With the part that shows set as Safari reports it, the box sits just above the keyboard.
-  // The page sets these itself on each visualViewport event, and one that the focus brings can come after the test's:
-  // they are set again until the page holds them.
-  await b.evaluate("document.querySelector('#followup [contenteditable]').focus()"); await b.settle();
-  await b.until(`(() => { const s = document.documentElement.style; if (s.getPropertyValue('--vvh') !== '420px' || s.getPropertyValue('--vvt') !== '0px') { s.setProperty('--vvh', '420px'); s.setProperty('--vvt', '0px'); return false; }
-    return Math.round(document.querySelector('#app').getBoundingClientRect().height) === 420; })()`, "the page to take the keyboard's height", 5000);
+  // visualViewport is made to report what Safari does with its keyboard up (420 px showing, from the top), and the page
+  // reads it as it does on a phone, on every event that comes, so a late one reads the same.
+  await b.evaluate(`(() => { const vv = window.visualViewport; Object.defineProperty(vv, "height", { get: () => 420, configurable: true });
+    Object.defineProperty(vv, "offsetTop", { get: () => 0, configurable: true }); document.querySelector('#followup [contenteditable]').focus();
+    vv.dispatchEvent(new Event("resize")); })()`);
+  await b.until("Math.round(document.querySelector('#app').getBoundingClientRect().height) === 420 && document.documentElement.dataset.keyboard === 'up'", "the page to take the keyboard's height", 5000);
   await b.settle();
   const kb = await phoneLayout();
   ok(kb.boxTop >= 0 && kb.boxBottom <= 421 && kb.boxBottom > 360 && kb.chatHeight >= 40 && kb.atEnd, "with Safari's keyboard up, the reply box sits above the keyboard and the chat shows above it", JSON.stringify(kb));
-  await b.evaluate("document.activeElement?.blur(); document.documentElement.style.setProperty('--vvh', `${innerHeight}px`)"); await b.settle();
+  await b.evaluate(`(() => { const vv = window.visualViewport; delete vv.height; delete vv.offsetTop; document.activeElement?.blur(); vv.dispatchEvent(new Event("resize")); })()`);
+  await b.until("Math.round(document.querySelector('#app').getBoundingClientRect().height) === innerHeight", "the page to take the whole height again", 5000); await b.settle();
   // The phone frame (page.css #app): nothing on any phone screen runs off the side. A task with words too long for the
   // screen (one unbroken word, a long title, a changed file with a long line) is opened on every view, sheet and dialog
   // at the smallest and a common phone width. A box that scrolls up and down (a view, the conversation, a dialog) must not
