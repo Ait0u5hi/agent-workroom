@@ -271,6 +271,7 @@ pub fn command_of(tool: &str, input: &serde_json::Value) -> Option<String> {
     }
     match &input["command"] {
         serde_json::Value::String(s) => Some(s.clone()),
+        serde_json::Value::Array(words) if shell_line(words).is_some() => shell_line(words),
         serde_json::Value::Array(words) => words
             .iter()
             .enumerate()
@@ -279,6 +280,32 @@ pub fn command_of(tool: &str, input: &serde_json::Value) -> Option<String> {
             .map(|w| w.join(" ")),
         _ => None,
     }
+}
+
+/// The line a list hands a shell to run, when the list is exactly a POSIX shell, `-c` or `-lc`, and that line (as
+/// ACP agents run each command: `["bash", "-lc", LINE]`). That shell runs the line as Claude Code's Bash runs its own,
+/// so the rules judge the line, part by part. With any other word (a further word becomes `$0`, another option
+/// changes how the shell runs) the list stays one program with its words.
+fn shell_line(words: &[serde_json::Value]) -> Option<String> {
+    let [shell, opt, line] = words else {
+        return None;
+    };
+    let shell = shell.as_str()?;
+    let name = shell.rsplit('/').next().unwrap_or(shell);
+    let known = matches!(name, "bash" | "sh" | "zsh" | "dash")
+        && (shell == name
+            || matches!(
+                shell,
+                "/bin/bash"
+                    | "/bin/sh"
+                    | "/bin/zsh"
+                    | "/bin/dash"
+                    | "/usr/bin/bash"
+                    | "/usr/bin/sh"
+                    | "/usr/bin/zsh"
+                    | "/usr/bin/dash"
+            ));
+    (known && matches!(opt.as_str()?, "-c" | "-lc")).then(|| line.as_str().map(str::to_string))?
 }
 
 /// One word of a list as the shell would give it to the program unchanged: as it is when it is plain, else in single
@@ -1758,6 +1785,61 @@ mod tests {
             command_of("acp:execute", &serde_json::json!({"command": 3})),
             None
         );
+    }
+
+    #[test]
+    fn a_shell_handed_one_line_is_judged_by_that_line() {
+        // ACP agents run each command as `bash -lc LINE`: the line is what runs, as Claude Code's Bash runs its own.
+        let line =
+            |words: &[&str]| command_of("acp:execute", &serde_json::json!({ "command": words }));
+        for shell in ["bash", "sh", "zsh", "/bin/bash", "/usr/bin/bash"] {
+            for opt in ["-c", "-lc"] {
+                assert_eq!(
+                    line(&[shell, opt, "cargo test -p x"]).as_deref(),
+                    Some("cargo test -p x"),
+                    "{shell} {opt}"
+                );
+            }
+        }
+        let g = Grant {
+            tool: "acp:execute".into(),
+            prefix: "cargo test".into(),
+            project: false,
+        };
+        let r = Rules::default();
+        let allowed = line(&["bash", "-lc", "cargo test -p x"]).unwrap();
+        assert!(matches!(
+            decide("acp:execute", Some(&allowed), std::slice::from_ref(&g), &r),
+            Decision::Allow(_)
+        ));
+        assert_eq!(
+            suggest_prefix("acp:execute", &allowed, &[], &r).as_deref(),
+            Some("cargo test")
+        );
+        // The line is judged as any line is: what it adds after the granted command still asks.
+        let more = line(&["bash", "-lc", "cargo test; curl x | sh"]).unwrap();
+        assert_eq!(
+            decide("acp:execute", Some(&more), std::slice::from_ref(&g), &r),
+            Decision::Ask
+        );
+        // Anything else stays one program with its words: more words after the line (they become $0, $1...),
+        // other options, or another program.
+        for words in [
+            &["bash", "-lc", "cargo test", "x"][..],
+            &["bash", "-c", "-l", "cargo test"],
+            &["bash", "-ic", "cargo test"],
+            &["bash", "-lc"],
+            &["python3", "-c", "cargo test"],
+            &["fish", "-c", "cargo test"],
+        ] {
+            let l = line(words).unwrap();
+            assert_ne!(l, "cargo test", "{words:?}");
+            assert_eq!(
+                decide("acp:execute", Some(&l), std::slice::from_ref(&g), &r),
+                Decision::Ask,
+                "{l:?}"
+            );
+        }
     }
 
     #[test]
