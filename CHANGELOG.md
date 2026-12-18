@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Update main (the button on the note that a project's base is behind its remote) no longer refuses a base with
+  commits of its own: where work was finished into main here and is not on the remote yet, and the remote moved on,
+  it merges the remote branch into main with a merge commit, keeping those commits, and the task is updated from it.
+  A conflict is taken back and named; a change not committed in the way is named. By itself (`base.check_remote =
+  update`) Workroom still only fast-forwards, and the note now says the button merges. Record: `project.base_merge`.
+  A base ahead of its remote with nothing to bring in counts as up to date instead of being refused.
 - Pictures for agents, everywhere a person writes to one: New task, a task's reply box (quick chats too), a team chat
   and the board's card panel each take a pasted picture (a screenshot copied with the computer's own keys), a dropped
   file, the file chooser, and a Screenshot button that uses the browser's screen capture where the browser allows it
