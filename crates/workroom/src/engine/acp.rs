@@ -520,7 +520,7 @@ impl Engine {
                     sid,
                     "result",
                     json!({"subtype": result["subtype"], "is_error": result["is_error"],
-                        "text": clip(result["result"].as_str().unwrap_or(""), 20000),
+                        "text": clip(result["result"].as_str().unwrap_or(""), MAX_SAY_BYTES),
                         "cost_usd": total.map(|t| super::turn::turn_cost(t, ctx.cost_before)),
                         "num_turns": null, "duration_ms": null}),
                 );
@@ -694,7 +694,7 @@ impl Engine {
                 ctx.task_id,
                 ctx.sid,
                 "say",
-                json!({"text": clip(&message, 20000)}),
+                json!({"text": clip(&message, MAX_SAY_BYTES)}),
             );
             end.said = message;
         }

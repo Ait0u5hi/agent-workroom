@@ -400,7 +400,6 @@ impl Engine {
             let pending = self.row("sessions", sid)?["work_pending"] != "";
             self.drop_live(sid, !pending);
         }
-        let task_id = task["id"].as_i64().unwrap_or(0);
         let fail = |what: &str, e: String| no(500, format!("{what}: {e}"));
         if let Some(why) = agent.program_problem() {
             return Err(no(409, why));

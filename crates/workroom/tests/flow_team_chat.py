@@ -109,11 +109,13 @@ def team_chat(base, others):
     n = len(v["lines"])
     # (The stand-in agent says what a `say` line says, so each answer carries one `say` fewer for the next.)
     h.ok("POST", f"/api/rooms/{rid}/say", {"text": "@alpha\n" + "say " * 15 + "your turn @beta and @alpha"})
-    v = room_wait(rid, lambda v: any(l["extra"].get("kind") == "capped" for l in v["lines"][n:]), secs=90)
+    # Waited for until the room has settled too: the stop line can come in a moment before the last answer is put away.
+    v = room_wait(rid, lambda v: any(l["extra"].get("kind") == "capped" for l in v["lines"][n:]) and settled(v), secs=90)
     answers = [l for l in v["lines"][n:] if l["who"] == "agent"]
     check(len(answers) == 12 and v["lines"][-1]["text"].startswith("Stopped after 12 answers to one message.") and v["next"] == []
           and v["answering"] is None,
-          "agents that keep asking each other are stopped after twelve answers to one message", str(said(v)[n:])[-3:])
+          "agents that keep asking each other are stopped after twelve answers to one message",
+          f"{len(answers)} answers, next={v['next']}, answering={v['answering']}, last={str(said(v)[n:])[-300:]}")
 
     # An @handle nobody in the room has is refused, and nothing is said.
     n = len(v["lines"])

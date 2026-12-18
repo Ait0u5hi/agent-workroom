@@ -87,6 +87,36 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   17 sizes, from 320 to 1920 px wide and with the column closed, and fails on words, controls or icons that overlap,
   words cut off at the window's edge, and a box that hides part of what it holds.
 
+- Prevented `drop_task_copies` from deleting a task's check copy while a check is running for that task (fixes
+  `os error 2` during `fence.hand_in` when a reopened finished task ends a no-change turn or is discarded/tidied
+  mid-check).
+- Removed the unused `shell/ErrorBoundary.tsx` (superseded by `@/components/workbench/error-boundary`), applied
+  `composer::pin_models` in `probe.rs`'s legacy `agent_report` backfill, and split `engine/composer.rs` into
+  `engine/composer/{mod,attachments,offers,queue}.rs` with no behaviour changes.
+- Clarified the "Update from main" vs. "Update main" notes and tooltip: when a task already matches the project's local
+  base branch while that base is behind its remote, the note now says so instead of claiming the update brought in an
+  older copy or telling the person to update the task again after pressing `Update main`.
+- Pasting or attaching files in New task or the reply box no longer crashes the page on plain-HTTP non-localhost
+  addresses (fallback id generator when `crypto.randomUUID` is unavailable), a top-level error boundary prevents blank
+  screens on unexpected UI errors, and the signed-in HTTP body limit is raised from 2 MB to 12 MB so multiple allowed
+  attachments fit.
+- New task now blocks submitting attached images after switching to an agent that does not accept images, moves the
+  attachment-limit toast out of the state updater, closes decoded `ImageBitmap` instances, and matches image MIME types
+  case-insensitively on the server.
+- Agent replies and results are kept up to 100 KB (was 20 KB) so long replies with links are not cut mid-Markdown.
+- Rule settings now say "stricter now, looser next turn" instead of "used now", matching the gate's behaviour.
+- Faster database reads: added missing indexes (including `sessions`, `turns`, `permissions`, `rules`,
+  `project_rules`, `tasks`, `frames`, `notices`, and `events(kind, task_id, id)`), ran `GET /api/state` and
+  `task_view` each in a single DB snapshot (eliminating per-task event queries, linear scans, and redundant
+  `agent_report` blobs on `/api/state`), cached `PRAGMA table_info` lookups per table inside a migration transaction,
+  replaced a JSON `LIKE` check with `json_extract`, wrapped task+attachment inserts in one transaction, scoped
+  `read_settled_notices` to `task_id`, and avoided re-parsing every broadcast SSE event per subscriber.
+- Rich pastes in New task keep plain text when files are also on the clipboard, `Shell` shares one task-matching
+  helper between Jump and mobile search, and the agent note / edit-tool hint no longer claim every shell command waits
+  for approval when `rules.commands` is set to allow.
+- The live event stream reconnects with exponential backoff and jitter instead of retrying every 1.5 s and only
+  re-reads state once connected again.
+- Toast live-region setup moved out of render into an effect with cleanup.
 - The page works when it is opened at a plain-http address that is not this machine's own name (another computer on
   the network, a Tailscale name, a host name, after the page password). There the browser leaves out
   `crypto.randomUUID` and the Clipboard API, and attaching a file in New task or the reply box blanked the whole page;

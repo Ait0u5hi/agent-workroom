@@ -87,7 +87,12 @@ impl Engine {
                             let text = block["text"].as_str().unwrap_or("");
                             if !text.trim().is_empty() {
                                 end.said = text.to_string();
-                                self.emit(task_id, sid, "say", json!({"text": clip(text, 20000)}));
+                                self.emit(
+                                    task_id,
+                                    sid,
+                                    "say",
+                                    json!({"text": clip(text, MAX_SAY_BYTES)}),
+                                );
                             }
                         }
                         "thinking" => {
@@ -177,7 +182,7 @@ impl Engine {
                     sid,
                     "result",
                     json!({
-                        "subtype": v["subtype"], "is_error": v["is_error"], "text": clip(v["result"].as_str().unwrap_or(""), 20000),
+                        "subtype": v["subtype"], "is_error": v["is_error"], "text": clip(v["result"].as_str().unwrap_or(""), MAX_SAY_BYTES),
                         // On a model server of the person's own the program's cost is an estimate from another
                         // company's price list: it is not shown, and `no_cost` says why.
                         "cost_usd": v["total_cost_usd"].as_f64().filter(|_| !ctx.own_server).map(|t| turn_cost(t, end.result.as_ref()

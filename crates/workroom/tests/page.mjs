@@ -93,7 +93,7 @@ try {
   await b.click('#settings-nav [data-section="rules"]');
   await b.click('[data-key="rules.commands"] button[data-value="deny"]');
   await b.until(`document.querySelector('[data-key="rules.commands"] button[data-value="deny"]').getAttribute('aria-pressed') === 'true'`, "the rule to be saved");
-  await b.until(`/used now/.test(document.querySelector('[data-key="rules.commands"] .setting-label').textContent)`, "the rule's row to say when it is used");
+  await b.until(`/stricter now, looser next turn/.test(document.querySelector('[data-key="rules.commands"] .setting-label').textContent)`, "the rule's row to say when it is used");
   ok(/commands = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && await b.evaluate("document.querySelector('#settings-restart').hidden"),
     "a rule is one click of Allow, Ask or Deny, saved to the file and used at once", await b.text('[data-key="rules.commands"]'));
   await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.agent.rules.commands === 'deny')", "the running program to use the rule");
