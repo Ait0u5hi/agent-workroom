@@ -59,7 +59,7 @@ try {
   // Settings: seen and changed on the page, saved to the file, used without a restart.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 27 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 28 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Files and projects"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
@@ -83,6 +83,13 @@ try {
   }
   ok(/fallback = "claude,b"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && (await fallbackItems()) === "claude,b" && !(await b.evaluate(`!!document.querySelector('[data-key="agent.fallback"] .setting-error')`)),
     "two accounts added one at a time are saved as agent.fallback = claude,b, with nothing refused", `${await fallbackItems()} ${await b.text('[data-key="agent.fallback"]')}`);
+  // Keeping agents ready between turns: off by default, a number of minutes typed in, used from the next turn, with
+  // nothing asked again (a kept program is held still; it can do nothing it could not do in a turn).
+  await b.type('[data-key="agent.warm_minutes"] input', "5"); await b.evaluate(`document.querySelector('[data-key="agent.warm_minutes"] input').blur()`);
+  await b.until(`/Saved/.test(document.querySelector('[data-key="agent.warm_minutes"] .setting-label').textContent)`, "the minutes to be saved");
+  ok(/warm_minutes = "5"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && /used from the next turn/.test(await b.text('[data-key="agent.warm_minutes"] .setting-label'))
+    && /Keep agents ready between turns for/.test(await b.text('[data-key="agent.warm_minutes"] .setting-label')),
+    "agents are kept ready between turns for the minutes typed on the Agent settings, saved to the file and used from the next turn", await b.text('[data-key="agent.warm_minutes"]'));
   await b.click('#settings-nav [data-section="rules"]');
   await b.click('[data-key="rules.commands"] button[data-value="deny"]');
   await b.until(`document.querySelector('[data-key="rules.commands"] button[data-value="deny"]').getAttribute('aria-pressed') === 'true'`, "the rule to be saved");
