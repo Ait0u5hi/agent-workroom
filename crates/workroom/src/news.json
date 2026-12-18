@@ -1,5 +1,37 @@
 [
   {
+    "id": "2026-12-18-sign-out",
+    "date": "2026-12-18",
+    "title": "Sign out of the page",
+    "body": "A browser signed in with the page password now has Sign out in the page's menu, so you can leave a borrowed device signed out.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-18-cut-turns-said",
+    "date": "2026-12-18",
+    "title": "A cut turn says it was cut",
+    "body": "A turn ended by a restart or by Stop now reads as cut, not \"ready for you\", in the item's head, in Needs you and in a notification, and Finish says the last turn did not finish. The bell also marks what is settled (answered, merged, stopped) as read by itself.",
+    "open": "needs",
+    "moved": []
+  },
+  {
+    "id": "2026-12-18-team-chat-box",
+    "date": "2026-12-18",
+    "title": "Team chats keep the message box in view",
+    "body": "On a laptop or desktop, a team chat keeps its message box at the bottom, with what was said scrolling above it. A message naming an @handle nobody in the chat has is refused, naming each one; put other @words in backticks.",
+    "open": "team",
+    "moved": []
+  },
+  {
+    "id": "2026-12-18-fallback-and-moves",
+    "date": "2026-12-18",
+    "title": "Fallback accounts one at a time, and moving projects",
+    "body": "Settings, Agent: add the accounts to go on with at a usage limit one at a time. Moving a project to another organization now asks which of its workflows the project uses there. Drag a board card by its title too.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-17-where-agents-reach",
     "date": "2026-12-17",
     "title": "Where each account reaches",
@@ -83,7 +115,10 @@
     "body": "The home view that shows what runs, what waits on you and what just happened is called the Overview. Nothing in it moved; old #cockpit links still open it.",
     "open": "overview",
     "moved": [
-      {"was": "Cockpit, in the left column and the phone's tab bar", "now": "Overview, in the same place"}
+      {
+        "was": "Cockpit, in the left column and the phone's tab bar",
+        "now": "Overview, in the same place"
+      }
     ]
   },
   {
@@ -117,8 +152,14 @@
     "body": "The left column groups the views, with a switcher for the organization you work in. New pages: Organizations, Agents (each framed as a person), Workflows (a graph you drag), Board, Schedules and webhooks, Accounts, Usage and budgets, Tools.",
     "open": "",
     "moved": [
-      {"was": "Settings, a row of the left column", "now": "the bottom left corner"},
-      {"was": "Record and Sandbox, rows of the left column", "now": "the ··· menu beside Settings"}
+      {
+        "was": "Settings, a row of the left column",
+        "now": "the bottom left corner"
+      },
+      {
+        "was": "Record and Sandbox, rows of the left column",
+        "now": "the ··· menu beside Settings"
+      }
     ]
   }
 ]
