@@ -227,8 +227,9 @@ impl Engine {
         }
         // Nobody chose: the task runs as `agent.default` where the person set one (a model server of their own,
         // say), never a sign-in they did not pick. A webhook's, a schedule's and another item's new items too.
+        // Where it is not offered now, the work is refused, and says why: it does not run as the project's own login.
         if kind.is_empty() {
-            kind = self.agents().default_word(dir);
+            kind = self.agents().default_for(dir).map_err(|why| no(409, why))?;
         }
         let Some(agent) = self.agent_of_kind(dir, &kind) else {
             let offered: Vec<String> = self

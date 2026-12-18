@@ -275,5 +275,27 @@ def accounts(base, others):
               "a word a setting does not take, set where Workroom started, does not refuse the saving of another setting, and is said",
               f"{status} {said} {shown['problem']}")
         hw.kill(signal.SIGTERM)
+
+        # New work that nobody chose an agent for runs as agent.default; where that is not offered now (its program
+        # is gone), it is refused and says why, and is not run as the project's own login instead.
+        prog = base / "acct-progs" / "local-acp"
+        prog.parent.mkdir(parents=True); shutil.copy(FAKE_ACP, prog)
+        dcfg = base / "default-settings" / "config.toml"
+        dcfg.parent.mkdir(parents=True)
+        dcfg.write_text(f'[agent]\nkinds = "loc"\ndefault = "loc"\n\n[accounts.loc]\nkind = "acp"\nprogram = "{prog}"\n')
+        hd = Workroom(base / "h-acct-default", {"WORKROOM_CONFIG": str(dcfg)})
+        hd.start(); others.append(hd)
+        dproject = hd.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-acct-default"))})["id"]
+        first = hd.ok("POST", "/api/tasks", {"project_id": dproject, "title": "Runs as loc", "prompt": "say hi"})
+        prog.unlink()
+        dcfg.write_text(dcfg.read_text() + "\n")
+        time.sleep(0.2)
+        status, said = hd.call("POST", "/api/tasks", {"project_id": dproject, "title": "Nobody chose", "prompt": "say hi"})
+        titles = [t["title"] for t in hd.ok("GET", "/api/state")["tasks"]]
+        check(first["kind"] == "loc" and status == 409 and "loc (agent.default), which is not offered" in said.get("error", "")
+              and "Nobody chose" not in titles,
+              "new work nobody chose an agent for is refused while agent.default is not offered, not run as the project's own login",
+              f"{first.get('kind')} {status} {said}")
+        hd.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the account checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

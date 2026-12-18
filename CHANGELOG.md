@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- New work nobody chose an agent for (a webhook's, a schedule's or another item's item, a quick chat) is refused,
+  and says why, while `agent.default` names an agent that is not offered for its project now (its program is gone,
+  or the project's own `agent.kinds` leaves it out), instead of running as the project's own login, which may be
+  a paid sign-in. A project with its own `agent.kind` runs that, whatever `agent.default` says.
 - A word a setting does not take (an old `messages.reach` word written by hand, or set in WORKROOM_MESSAGES_REACH)
   no longer makes every save of any other setting fail, nor a restart from the page, nor keeps agents on the
   wider value from before when the file is read again: it reads as its narrowest (`off`, `wait`), and Settings

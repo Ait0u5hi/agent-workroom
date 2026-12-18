@@ -3454,8 +3454,28 @@ mod tests {
             "",
             "the project's own is the empty word"
         );
+        // One that is not offered there is refused, and says why: the work is not run as the project's own login.
         agents.default = "spare".into();
-        assert_eq!(agents.default_word("/srv/x"), "", "spare is not offered");
+        let why = agents.default_for("/srv/x").unwrap_err();
+        assert!(
+            why.contains("spare (agent.default), which is not offered"),
+            "{why}"
+        );
+        assert_eq!(
+            agents.default_word("/srv/x"),
+            "",
+            "shown as the project's own"
+        );
+        // A project's own agent.kind wins over the default of every project, offered there or not.
+        agents.default = "work".into();
+        agents
+            .own
+            .insert("/srv/own".into(), vec![("agent.kind", "copilot".into())]);
+        assert_eq!(agents.default_for("/srv/own"), Ok(String::new()));
+        agents
+            .own
+            .insert("/srv/own".into(), vec![("rules.edits", "ask".into())]);
+        assert_eq!(agents.default_for("/srv/own"), Ok("work".into()));
         // The setting names what is offered, or the start is refused: a task must not quietly run as another.
         let with = |word: &'static str| {
             move |n: &str| {

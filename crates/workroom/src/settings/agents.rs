@@ -451,21 +451,48 @@ impl Agents {
         self.offered(dir).into_iter().find(|a| a.id == kind)
     }
 
-    /// The word a task on the project in `dir` runs as when nobody chooses: `agent.default` where the project is
-    /// offered it, else the empty word, the project's own. A project whose own agent is set apart (its own
-    /// `agent.kind`) keeps it when the default is not offered there.
+    /// The word a task on the project in `dir` runs as when nobody chooses, for what shows it: [`Agents::default_for`],
+    /// with the project's own (the empty word) where that refuses.
     pub fn default_word(&self, dir: &str) -> String {
+        self.default_for(dir).unwrap_or_default()
+    }
+
+    /// The word a task on the project in `dir` runs as when nobody chooses: the empty word, the project's own, when
+    /// `agent.default` is empty, names what the project runs, or the project sets its own `agent.kind` (a project's
+    /// own setting wins over the one of every project, as everywhere else); else `agent.default`, where it is offered
+    /// there. Where it is not (its program is not found now, or the project's own `agent.kinds` leaves it out), why,
+    /// in words for the person: the work is not given the project's own login instead, which may be a paid sign-in
+    /// the person kept from work nobody pointed at it.
+    pub fn default_for(&self, dir: &str) -> Result<String, String> {
         if self.default.is_empty() {
-            return String::new();
+            return Ok(String::new());
+        }
+        let own_kind = self.own.get(dir).is_some_and(|values| {
+            values
+                .iter()
+                .any(|(k, v)| *k == "agent.kind" && !v.is_empty())
+        });
+        if own_kind {
+            return Ok(String::new());
         }
         let offered = self.offered(dir);
         if offered.first().is_some_and(|a| a.id == self.default) {
-            return String::new();
+            return Ok(String::new());
         }
         if offered.iter().any(|a| a.id == self.default) {
-            return self.default.clone();
+            return Ok(self.default.clone());
         }
-        String::new()
+        Err(format!(
+            "new work runs as {} (agent.default), which is not offered {} now (its program is not found, or \
+             agent.kinds leaves it out), so it is not started as another: choose who runs it, or set agent.default to \
+             one that is offered",
+            self.default,
+            if self.projects.contains_key(dir) {
+                "for this project"
+            } else {
+                "here"
+            },
+        ))
     }
 
     /// The account an agent runs as, when it is one of the file's.
