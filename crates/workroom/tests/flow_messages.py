@@ -90,9 +90,11 @@ def messages(base, others):
     check("woken by a question" in says(v) and len(v["events"]) > turns_before, "the question started the recipient's agent", str(says(v)[-3:]))
 
     # A recipient at work is given a message in the turn it is working on, between its steps.
+    programs = lambda v: sum(1 for e in v["events"] if e["kind"] == "note" and e["data"].get("text", "").startswith("Agent started"))
+    programs_before = programs(h.task(qa))
     h.ok("POST", f"/api/tasks/{qa}/prompt", {"text": "sleep 4"})
-    h.wait(qa, lambda v: v["task"]["state"] == "working")
-    time.sleep(0.5)
+    # Its program has started and been given the turn's words: from then on a message goes into the turn.
+    h.wait(qa, lambda v: v["task"]["state"] == "working" and programs(v) > programs_before)
     v = turn(sec, f'wr send_message {{"to": {qa}, "text": "while you work"}}')
     check("in the turn it is working on now" in said_json(v).get("said", ""), "the sender is told the working recipient was given it now", str(said_json(v)))
     v = h.wait(qa, lambda v: idle(v) and any("while you work" in x for x in says(v)))
@@ -130,7 +132,7 @@ def messages(base, others):
     h.wait(sec, idle); h.wait(qa, idle)
     status, dropped = h.call("POST", f"/api/messages/{again['id']}/drop")
     status2, _ = h.call("POST", f"/api/messages/{again['id']}/release")
-    time.sleep(1)
+    time.sleep(1)  # the dropped message must NOT start a turn: give one the time it would take to show
     m = [x for x in h.ok("GET", f"/api/tasks/{again['to_task']}/messages")["messages"] if x["id"] == again["id"]][0]
     check(status == 200 and m["state"] == "dropped" and status2 != 200 and idle(h.task(sec)) and idle(h.task(qa)),
           "a message the person drops is given to nobody, and cannot be let go afterwards", f"{status} {dropped} {status2} {m['state']}")
@@ -156,7 +158,7 @@ def messages(base, others):
     told_answerer = said_json(h.wait(answerer, idle)).get("said", "")
     check("the call takes it" in told_answerer and "given it now" not in told_answerer,
           "the answering agent is told its answer goes to the waiting call, not that it was given already", told_answerer)
-    time.sleep(1)
+    time.sleep(1)  # the answer must NOT start a turn of the asker's: give one the time it would take to show
     v = h.wait(asker, idle)
     entries = h.entries()
     check(len(v["turns"]) == before + 1 and any(e["action"] == "message.deliver" and e["detail"].get("how") == "reply_wait" for e in entries),

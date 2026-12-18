@@ -135,7 +135,7 @@ def team_chat(base, others):
           "while one agent answers, the next in line is shown, and the room is busy", str(v["next"]))
     v = h.ok("POST", f"/api/rooms/{rid}/stop")
     h.wait(chats["alpha"], idle)
-    time.sleep(1)
+    time.sleep(1)  # nobody else may be asked: give a next answer the time it would take to start
     v = h.ok("GET", f"/api/rooms/{rid}")
     check(v["answering"] is None and v["next"] == [] and v["lines"][-1]["text"] == "Stopped by you."
           and idle(h.task(chats["beta"])) and not any(l["who"] == "agent" and "sleep" in l["text"] for l in v["lines"]),
@@ -145,7 +145,7 @@ def team_chat(base, others):
     n = len(v["lines"])
     h.ok("POST", f"/api/tasks/{chats['beta']}/prompt", {"text": "say only to beta"})
     h.wait(chats["beta"], lambda t: idle(t) and any("only to beta" in e["data"].get("text", "") for e in t["events"] if e["kind"] == "prompt"))
-    time.sleep(1)
+    time.sleep(1)  # nothing may reach the room: give it the time it would take to show
     check(len(h.ok("GET", f"/api/rooms/{rid}")["lines"]) == n, "a message to an agent's own chat adds nothing to the room")
 
     # The record has the room, each message of the person's and each answer.

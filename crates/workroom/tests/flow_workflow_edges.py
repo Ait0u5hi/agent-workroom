@@ -53,7 +53,7 @@ def workflow_edges(base, others):
         g = new("Late gatherer", "later")
         v = h.wait(g, lambda v: rested(v) and v["workflow"]["children"])
         move(v["workflow"]["children"][0]["id"], "closed")
-        time.sleep(0.5)
+        time.sleep(0.5)  # the item must NOT move before it is in the step: give a move the time to show
         still = h.task(g)["task"]["step"]
         move(g, "gather")
         v = h.wait(g, at("end"), secs=20)
@@ -82,7 +82,7 @@ def workflow_edges(base, others):
         h.wait(k, lambda v: v["task"]["state"] == "working")
         late = h.prompt(k, "say late note")["queued_now"]
         v = h.wait(k, lambda v: rested(v) and v["workflow"]["waiting"], secs=60)
-        time.sleep(1)
+        time.sleep(1)  # the waiting message must NOT go by itself: give it the time it would take to go
         v = h.task(k)
         kept = (len(v["turns"]), [q["text"] for q in v["queued"]], v["workflow"]["waiting"])
         h.ok("POST", f"/api/tasks/{k}/queued/{late}/now")

@@ -78,7 +78,7 @@ def flow(h, home, repo):
     v0 = h.task(t1)
     listed = next(x for x in h.ok("GET", "/api/state")["tasks"] if x["id"] == t1)
     gone = {what: h.call("POST", f"/api/tasks/{t1}/{what}", {"text": "writenow no.txt no"})[0] for what in ("review", "sendback")}
-    time.sleep(0.5)
+    time.sleep(0.5)  # no turn may start: give one the time it would take to show
     v = h.task(t1)
     check(gone == {"review": 404, "sendback": 404} and len(v["turns"]) == len(v0["turns"]) and [s["role"] for s in v["sessions"]] == ["author"] and v["task"]["state"] == "idle"
           and "review" not in v and "review" not in listed and "review_current" not in listed and not (wt / "no.txt").exists(),
@@ -270,7 +270,7 @@ def flow(h, home, repo):
     # asked again with nothing changed, the last check's answer is given again; an edit of the same size whose
     # modification time is put back is still caught, since its status-change time moved
     first = h.ok("GET", "/api/record/verify")
-    time.sleep(1.1)
+    time.sleep(1.1)  # the record check's time is in whole seconds: a fresh check must come a second later
     again = h.ok("GET", "/api/record/verify")
     fresh = h.ok("GET", "/api/record/verify?fresh=1")
     check(again["checked_ts"] == first["checked_ts"] and fresh["checked_ts"] > first["checked_ts"] and fresh["ok"],

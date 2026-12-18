@@ -96,7 +96,7 @@ def base_remote(base, others):
         h.ok("POST", "/api/settings", {"key": "base.check_remote", "value": "off"})
         t_off = h.new_task(pid, "say hello", title="Look off", start=True)
         h.wait(t_off, idle, secs=60)
-        time.sleep(2)
+        time.sleep(2)  # a look at the remote must NOT come: give it the time the one above took
         check(behind_notes(t_off) == [] and h.entries("task.base_behind", task=t_off) == [] and h.entries("task.base_fetch_failed", task=t_off) == []
               and git(off, "rev-parse", "refs/remotes/origin/main").strip() != git(origin, "rev-parse", "main").strip(),
               "with base.check_remote off, nothing is fetched and nothing said")

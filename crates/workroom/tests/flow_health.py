@@ -1,6 +1,6 @@
 """The flow check's `health` part, in a Workroom of its own: `flow.py WORKROOM --only health` runs it alone.
 What the parts share is in flowlib.py."""
-import signal, time
+import signal
 from flowlib import check, until, Workroom
 
 
@@ -11,7 +11,8 @@ def health(base, others):
         home = base / "h-health"
         h = Workroom(home, accept=False)
         h.start(); others.append(h)
-        time.sleep(6)  # the clock thread's first look
+        # The clock thread's first look has ended: its last part, the day's first backup, is in the record.
+        until(lambda: h.entries("workroom.backup"), "the clock thread's first look", 20, 0.2)
         status, v = h.call("GET", "/api/health")
         c = {k: x[0] for k, x in v.get("checks", {}).items()}
         check(status == 200 and set(c) == {"database:responsive", "record:intact", "disk:free", "clock:looked", "consent:accepted", "backup:recent"}

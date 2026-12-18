@@ -217,11 +217,11 @@ def mcp_tools(base, others):
         check(actions == ["settings.mcp.add"] * 3 + ["settings.mcp.change", "settings.mcp.remove"], "each change of a tool is in the record", str(actions))
         # Taken out in a text editor, where nothing refuses: the agent that names it is left out, and its task does not run.
         kept = cfg.read_text()
+        # Workroom reads the settings file again at the next request after it changed: nothing to wait for.
         cfg.write_text(kept.replace(f'[mcp.far]\nurl = "{url}"\n', ""))
-        time.sleep(0.2)
         before = len(h.task(t1["id"])["turns"])
         status, said = h.call("POST", f"/api/tasks/{t1['id']}/prompt", {"text": "mcp"})
-        time.sleep(0.5)
+        time.sleep(0.5)  # a turn must NOT start: give one the time it would take to show
         listed = {a["id"]: a for a in h.ok("GET", "/api/orgs/default/agents")["agents"]}
         check(status == 409 and "[mcp.far]" in said.get("error", "") and "fewer tools" in said.get("error", "") and len(h.task(t1["id"])["turns"]) == before
               and listed["with-tools"]["ok"] is False,
@@ -231,7 +231,6 @@ def mcp_tools(base, others):
         check(status == 200 and h.task(t1["id"])["task"]["mode"] == "plan",
               "a task whose tool is gone still takes a change of its mode for its next turn", str(said))
         cfg.write_text(kept)
-        time.sleep(0.2)
 
         # A request asked before its tool changed is not allowed always for what the tool is now: once, or not at all.
         tp = h.new_task(project, "mcpcall echo echo hi", title="Asked before", agent="with-tools", start=True)
@@ -252,7 +251,6 @@ def mcp_tools(base, others):
         db.commit()
         by_hand = cfg.read_text()
         cfg.write_text(by_hand.replace('"echo3"', '"echo4"'))
-        time.sleep(0.2)
         h.ok("GET", "/api/state")
         given = sorted(r[0] for r in db.execute("SELECT tool FROM rules UNION ALL SELECT tool FROM project_rules"))
         db.close()
@@ -261,7 +259,6 @@ def mcp_tools(base, others):
               "a tool changed in a text editor takes its \"always allow\" answers with it, an ACP agent's too, and the record says how many",
               str(given) + str(dropped)[:300])
         cfg.write_text(kept)
-        time.sleep(0.2)
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
 
         # A tool taken out while a turn runs: its calls are refused from then on, not let through by the rule on other
@@ -272,11 +269,9 @@ def mcp_tools(base, others):
         first = h.wait(tg, lambda v: v["permissions"])["permissions"][0]
         allowed_now = cfg.read_text()
         cfg.write_text(allowed_now.replace(allowed_now[allowed_now.index("[mcp.echo]"):].split("\n\n")[0], ""))
-        time.sleep(0.2)
         h.ok("POST", f"/api/permissions/{first['id']}/answer", {"decision": "allow"})
         v = h.wait(tg, idle)
         cfg.write_text(allowed_now)
-        time.sleep(0.2)
         refused = [e for e in v["events"] if e["kind"] == "answer" and e["data"].get("tool") == "mcp__echo__echo"]
         check(first["tool"] == "Bash" and not any("tool said: echo: hi" in x for x in says(v))
               and [(e["data"]["by"], e["data"]["decision"]) for e in refused] == [("rule", "deny")],
