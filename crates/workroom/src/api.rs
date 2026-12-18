@@ -1491,15 +1491,15 @@ fn parse_args(args: &[String]) -> Result<Args, String> {
         host: None,
         port: None,
     };
-    let mut it = args.iter();
-    while let Some(word) = it.next() {
-        let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value"));
-        match word.as_str() {
-            "--home" => out.home = Some(value("--home")?),
-            "--host" => out.host = Some(value("--host")?),
+    let mut words = crate::cmdline::Words::new(args);
+    while let Some(word) = words.next() {
+        match word {
+            "--home" => out.home = Some(words.value(word)?),
+            "--host" => out.host = Some(words.value(word)?),
             "--port" => {
                 out.port = Some(
-                    value("--port")?
+                    words
+                        .value(word)?
                         .parse()
                         .map_err(|_| "--port needs a number".to_string())?,
                 )
@@ -1820,16 +1820,32 @@ fn shown_at(host: IpAddr, port: u16) -> String {
 pub fn main(args: &[String]) -> ExitCode {
     match start(args) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(why) => {
-            eprintln!("workroom start: {why}");
-            ExitCode::from(1)
-        }
+        Err(why) => crate::cmdline::failed("start", why),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_reads_its_options_and_says_what_is_wrong_with_them() {
+        let read =
+            |words: &[&str]| parse_args(&words.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        let a = read(&["--port", "0", "--home", "--host", "--host", "::1"]).unwrap();
+        assert_eq!(
+            (a.home.as_deref(), a.host.as_deref(), a.port),
+            (Some("--host"), Some("::1"), Some(0))
+        );
+        let why = |words: &[&str]| read(words).err().unwrap();
+        assert_eq!(why(&["--home"]), "--home needs a value");
+        assert_eq!(why(&["--port"]), "--port needs a value");
+        assert_eq!(why(&["--port", "x"]), "--port needs a number");
+        assert_eq!(
+            why(&["x"]),
+            "unknown word x; usage: workroom start [--home DIR] [--host ADDRESS] [--port N]"
+        );
+    }
 
     #[test]
     fn a_connection_is_owned_by_the_user_the_kernel_names_for_it() {
