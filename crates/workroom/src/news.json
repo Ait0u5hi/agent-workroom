@@ -3,7 +3,7 @@
     "id": "2026-12-18-at-a-past-task",
     "date": "2026-12-18",
     "title": "Hand on what another task found",
-    "body": "Type @ in a task's reply box: under the files, Tasks lists your other tasks, of every project. Pick one and its summary (what was asked, the agent's last reply, the files it changed) goes with your message, so this task's agent can use what the other one found.",
+    "body": "Type @ in a task's reply box: above the files, your newest other tasks are listed, of every project; words after @ find more. Pick one and its summary (what was asked, the agent's last reply, the files it changed) goes with your message, so this task's agent can use what the other one found.",
     "open": "",
     "moved": []
   },

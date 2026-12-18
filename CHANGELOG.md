@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `@` in the reply box shows your five newest other tasks first, under Recent tasks, above the work copy's files, so
+  a repository with many files no longer pushes them out of sight; a word after `@` still looks through more.
 - @ a past task: typing `@` in a task's reply box lists your other tasks, of every project, under Tasks, after the
   files. One picked goes with the message as its summary (`task-N-its-title.md`), which Workroom builds from the task
   (`GET /api/tasks/N/summary`): title, project, state, first prompt, the agent's last reply and the files it changed.

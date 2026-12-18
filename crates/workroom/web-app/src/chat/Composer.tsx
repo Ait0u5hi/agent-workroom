@@ -238,6 +238,9 @@ function QueueRow({ x, i, n, v, bridge }: { x: Queued; i: number; n: number; v: 
 
 // A / or @ list: no taller than the room above the box, so on a short screen it does not run off the top.
 // assistant-ui draws a closed list's children too (its behaviour lives there), so the list itself shows only when open.
+// How many tasks a bare @ shows above the files: the newest, of every project.
+const RECENT_TASKS = 5;
+
 function Pop({ kind, head, children }: { kind: string; head?: ReactNode; children: ReactNode }) {
   const { open } = usePopover();
   return open ? <PopList kind={kind} head={head}>{children}</PopList> : null;
@@ -276,10 +279,12 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
         bridge.files(q).then((r) => { if (asked.current === q) setFiles({ q, list: r?.files ?? [], why: r?.why }); });
       }
       const found = files.list.map((f) => ({ id: f.path, type: "file", label: f.path, description: f.changed ? "changed in this task" : undefined }));
-      // A message that takes no attachment now takes no task either.
-      const tasks = v.plusDisabled ? [] : bridge.tasks(q);
+      // A message that takes no attachment now takes no task either. Tasks come first, above the files: a bare @ shows
+      // the newest few, so a long list of files never hides them; words after the @ look through more.
+      const all = v.plusDisabled ? [] : bridge.tasks(q);
+      const tasks = q.trim() ? all : all.slice(0, RECENT_TASKS);
       pastTasks.current = new Map(tasks.map((t) => [String(t.id), t]));
-      return [...found, ...tasks.map((t) => ({ id: String(t.id), type: "task", label: t.title, description: t.project }))];
+      return [...tasks.map((t) => ({ id: String(t.id), type: "task", label: t.title, description: t.project })), ...found];
     },
   }), [files, bridge, v.plusDisabled]);
   // A task picked under @: its chip leaves the words, and its summary, as the server builds it, joins the attachments.
@@ -305,8 +310,8 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
       return [...ours, ...theirs];
     },
   }), [v.slash, bridge]);
-  const items = (list: readonly TriggerItem[], ico: (it: TriggerItem) => string, attr: string) => list.map((it, i) => (
-    <ComposerPrimitive.TriggerPopoverItem key={`${it.type}:${it.id}`} item={it} index={i} className="o" {...{ [attr]: it.id }}>
+  const items = (list: readonly TriggerItem[], ico: (it: TriggerItem) => string, attr: string, from = 0) => list.map((it, i) => (
+    <ComposerPrimitive.TriggerPopoverItem key={`${it.type}:${it.id}`} item={it} index={from + i} className="o" {...{ [attr]: it.id }}>
       <span className="ico">{ico(it)}</span><div>{it.label}{it.description ? <small>{it.description}</small> : null}</div>
     </ComposerPrimitive.TriggerPopoverItem>
   ));
@@ -327,8 +332,9 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
     const found = list.filter((x) => x.type === "file"), tasks = list.filter((x) => x.type === "task");
     return (
       <>
-        {found.length ? items(found, (it) => (it.id.endsWith("/") ? "▤" : (it.id.split(".").pop() ?? "").slice(0, 3)), "data-path") : <div className="empty">No file matches.</div>}
-        {tasks.length ? <><hr /><div className="g">Tasks · their summary goes with your message</div>{taskRows(tasks, found.length)}</> : null}
+        {tasks.length ? <><div className="g">{asked.current.trim() && asked.current !== "\u0000" ? "Tasks" : "Recent tasks"} · their summary goes with your message</div>{taskRows(tasks, 0)}<hr /></> : null}
+        <div className="g">{files.why ? files.why : `Files in the work copy${files.q && files.q !== "\u0000" ? ` · “${files.q}”` : ""}`}</div>
+        {found.length ? items(found, (it) => (it.id.endsWith("/") ? "▤" : (it.id.split(".").pop() ?? "").slice(0, 3)), "data-path", tasks.length) : <div className="empty">No file matches.</div>}
       </>
     );
   };
@@ -396,9 +402,9 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
           </ComposerPrimitive.TriggerPopover>
           <ComposerPrimitive.TriggerPopover char="@" adapter={fileAdapter} className="cm-pop">
             <ComposerPrimitive.TriggerPopover.Directive formatter={formatter} onInserted={(it) => { if (it.type === "task") void pickTask(it); }} />
-            <Pop kind="at" head={<div className="g">{files.why ? files.why : `Files in the work copy${files.q && files.q !== "\u0000" ? ` · “${files.q}”` : ""}`}</div>}>
+            <Pop kind="at">
               <ComposerPrimitive.TriggerPopoverItems>
-                {(list) => (list.length ? atList(list) : <div className="empty">No file or task matches.</div>)}
+                {(list) => (list.length ? atList(list) : <>{files.why ? <div className="g">{files.why}</div> : null}<div className="empty">No file or task matches.</div></>)}
               </ComposerPrimitive.TriggerPopoverItems>
             </Pop>
           </ComposerPrimitive.TriggerPopover>
