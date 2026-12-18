@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A browser that has chosen no organization works out where the work is once when the page opens: a turn that ends in
+  another organization's project no longer switches the organization pages under you and closes a half-written new
+  agent (or workflow, schedule or team chat).
 - An item on a workflow of your own that the workflow flagged, or that asked you, and that you then merged or discarded
   by hand leaves Needs you and the count in the side column, as the board already showed.
 - A page check that cannot start (the program does not say where it is, a first call is refused, the browser does not
