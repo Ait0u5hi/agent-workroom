@@ -906,6 +906,20 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         status, d, _ = raw("POST", "/api/projects/check", host=away, cookie=token, body={"path": "/nonexistent"}, extra={"Origin": "https://evil.example"})
         check(status == 403, "a signed-in browser still takes changes only from the page's own origin", d)
         check(any(e.get("action") == "page.sign_in" for e in w.entries()), "a sign-in is written to the record")
+        # A restart (an update, a deploy) keeps the sign-in: what is kept is a hash of the token, never the token.
+        kept = cfg.parent / "page-sessions"
+        check(kept.exists() and stat.S_IMODE(kept.stat().st_mode) == 0o600 and token.split("=", 1)[1] not in kept.read_text(),
+              "the sign-in is kept beside the password, readable by its owner alone, without its token")
+        w.kill(signal.SIGTERM)
+        w.proc = subprocess.Popen([WORKROOM, "start", "--home", str(home27), "--host", "0.0.0.0", "--port", "0"], env=w.env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        first = w.proc.stdout.readline()
+        w.proc.stdout.readline(), w.proc.stdout.readline()
+        w.url = first.split(" is at ")[1].strip().rstrip("/")
+        port = int(w.url.rsplit(":", 1)[1])
+        raw = functools.partial(raw.func, port)
+        status, d, _ = raw("GET", "/api/state", host=away, cookie=token)
+        check(status == 200 and "tasks" in d, "a signed-in browser is still signed in after Workroom restarts", f"{status} {d[:200]}")
         try:
             other = [a for a in socket.gethostbyname_ex(socket.gethostname())[2] if not a.startswith("127.")]
         except OSError:
@@ -920,7 +934,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         token = cookie.split(";")[0]
         r = run("password", "clear")
         status, d, _ = raw("GET", "/api/state", host=away, cookie=token)
-        check(r.returncode == 0 and status == 403, "clearing the password ends every session at once", f"{r.stdout} {status} {d}")
+        check(r.returncode == 0 and status == 403 and not kept.exists(), "clearing the password ends every session at once, kept ones too", f"{r.stdout} {status} {d}")
         w.kill(signal.SIGTERM)
 
     def part23():
