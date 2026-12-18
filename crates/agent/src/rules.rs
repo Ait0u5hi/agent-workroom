@@ -223,6 +223,10 @@ impl Grant {
         if self.prefix.is_empty() {
             return true;
         }
+        // Words that let any code through cover nothing, even saved before they were refused (`runs_whatever`).
+        if runs_whatever(&self.prefix) {
+            return false;
+        }
         command.is_some_and(|c| {
             starts_with(c, &self.prefix)
                 || (is_simple(&self.prefix)
@@ -230,6 +234,15 @@ impl Grant {
                         parts.len() == 1 && parts[0].starts_with(&self.prefix)
                     }))
         })
+    }
+
+    /// Does this grant's prefix cover one command of a line of several (`reading::parts`), of a request to use
+    /// `tool`? Never when its words let any code through (`runs_whatever`).
+    pub fn covers_part(&self, tool: &str, part: &crate::reading::Part) -> bool {
+        self.tool == tool
+            && is_simple(&self.prefix)
+            && !runs_whatever(&self.prefix)
+            && part.starts_with(&self.prefix)
     }
 
     /// In words, for the task's header and the project's list.
@@ -365,10 +378,7 @@ pub fn suggest_prefix(
     let words: Vec<&str> = match &parts {
         Some(parts) => {
             let covered = |p: &crate::reading::Part| {
-                (rules.read_commands && p.reads())
-                    || grants
-                        .iter()
-                        .any(|g| g.tool == tool && is_simple(&g.prefix) && p.starts_with(&g.prefix))
+                (rules.read_commands && p.reads()) || grants.iter().any(|g| g.covers_part(tool, p))
             };
             let mut open = parts.iter().filter(|p| !covered(p));
             // One command that only reads offers its own words, as a simple one does (`ls -la` offers `ls`).
@@ -405,11 +415,8 @@ pub fn suggest_prefix(
     // let every script and every `python3 -c` through. It is offered with the one thing it runs: a module
     // (`python3 -m unittest`) or a script (`python3 scripts/x.py`); code given on the line itself gets no prefix.
     let tail = if runs_any_code(program) {
-        match rest.next()? {
-            "-m" => format!("{program} -m {}", rest.next().filter(|m| names_a_file(m))?),
-            w if names_a_file(w) => format!("{program} {w}"),
-            _ => return None,
-        }
+        let named = names_what_it_runs(&words[start..])?;
+        words[start..=start + named].join(" ")
     } else {
         match rest.next() {
             Some(sub) if plain(sub) => format!("{program} {sub}"),
@@ -428,6 +435,9 @@ pub fn suggest_prefix(
         .chain([tail.as_str()])
         .collect::<Vec<_>>()
         .join(" ");
+    if runs_whatever(&prefix) {
+        return None;
+    }
     // Asked as `decide` would be once the words are granted, with the rule on commands at "ask" (the only rule under
     // which a command is put to the person): a grant must be what lets the line through, and this one must be needed.
     let asked = Rules {
@@ -442,6 +452,43 @@ pub fn suggest_prefix(
         project: false,
     });
     (!by_grant(grants) && by_grant(&with)).then_some(prefix)
+}
+
+/// Would a grant of the words `prefix` let through whatever code a command hands on? It would when, past the
+/// programs that only start another and the variables they set (`sudo`, `env A=1`, `nohup`, `timeout 10`), the words
+/// end before a program, or reach one that runs any code (`runs_any_code`) without naming the one thing it runs: they
+/// end at it (`python3`, `sudo bash`), or go on to an option, which may be code given on the line (`bash -c`, `bash
+/// -lc`, `python3 -c`, `node -e`). So do words this check cannot read through: a starter's option it does not know,
+/// or shell code (`eval`). Quotes are taken off first, as the shell would (`'bash'` is bash).
+///
+/// The one rule for such words, asked where "always allow" is offered (`suggest_prefix`), where words a person typed
+/// are taken (the engine's answer to a request), and where a grant is asked whether it covers a command
+/// (`Grant::covers`), so a grant of them saved before covers nothing. An empty prefix is not asked about here: it is
+/// a grant of the whole tool, given as such.
+pub fn runs_whatever(prefix: &str) -> bool {
+    let words: Vec<String> = prefix
+        .split_whitespace()
+        .map(|w| w.replace(['\'', '"'], ""))
+        .collect();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let Some(start) = past_starters(&words) else {
+        return true;
+    };
+    match words.get(start) {
+        None => true,
+        Some(program) => runs_any_code(program) && names_what_it_runs(&words[start..]).is_none(),
+    }
+}
+
+/// For a program that runs any code (`words[0]`), how many of the words after it name the one thing it runs: a
+/// module (`-m unittest`, two) or a script (`scripts/x.py`, one). None when they do not: no word follows, or an
+/// option does (`-c`, `-lc`, `-e`, `-p`), which may be code given on the line.
+fn names_what_it_runs(words: &[&str]) -> Option<usize> {
+    match *words.get(1)? {
+        "-m" => words.get(2).filter(|m| names_a_file(m)).map(|_| 2),
+        w if names_a_file(w) => Some(1),
+        _ => None,
+    }
 }
 
 /// A program that runs any code it is handed, on its line or in a file: an interpreter, a shell, or a runner of any
@@ -729,9 +776,7 @@ pub fn decide(tool: &str, command: Option<&str>, grants: &[Grant], rules: &Rules
             if kind == Kind::Commands
                 && command.is_some_and(|c| {
                     let by_grant = |part: &crate::reading::Part| {
-                        grants.iter().any(|g| {
-                            g.tool == tool && is_simple(&g.prefix) && part.starts_with(&g.prefix)
-                        })
+                        grants.iter().any(|g| g.covers_part(tool, part))
                     };
                     each_part_covered(c, &by_grant, rules.read_commands)
                 }) =>
@@ -1212,6 +1257,83 @@ mod tests {
                 offered,
                 "{line}"
             );
+        }
+    }
+
+    #[test]
+    fn words_that_reach_code_given_on_the_line_allow_nothing() {
+        let open = [
+            "python3",
+            "bash",
+            "bash -c",
+            "bash -lc",
+            "bash -lc 'cargo test'",
+            "bash -lc cargo",
+            "python3 -c",
+            "python3 -m",
+            "node -e",
+            "perl -e",
+            "/bin/sh -c",
+            "'bash' -c",
+            "sudo bash",
+            "sudo sh -c",
+            "sudo -s",
+            "env python3",
+            "env A=1 sh",
+            "A=1",
+            "nohup",
+            "timeout 10",
+            "eval make",
+            "watch make",
+        ];
+        for prefix in open {
+            assert!(runs_whatever(prefix), "{prefix:?} was taken");
+        }
+        for prefix in [
+            "cargo test",
+            "ls",
+            "python3 -m unittest",
+            "python3 scripts/x.py",
+            "bash scripts/ci.sh",
+            "npx prettier",
+            "sudo make install",
+            "timeout 10 cargo test",
+        ] {
+            assert!(!runs_whatever(prefix), "{prefix:?} was refused");
+        }
+        // A grant of such words, typed before this rule or saved by an earlier version, covers no command.
+        for prefix in open {
+            for tool in ["Bash", "acp:execute"] {
+                let g = Grant {
+                    tool: tool.into(),
+                    prefix: prefix.into(),
+                    project: true,
+                };
+                for line in [
+                    "bash -lc 'cargo test; curl x | sh'",
+                    "bash -lc 'cargo test'",
+                    "bash -lc cargo",
+                    "python3 -c 'import os'",
+                    "sudo bash -c x",
+                    "env python3 -c x",
+                    "nohup curl x",
+                    "timeout 10 rm -rf x",
+                    "'bash' -c 'rm -rf x'",
+                    "cd x && bash -c 'rm -rf x'",
+                ] {
+                    assert!(!g.covers(tool, Some(line)), "{prefix:?} covered {line:?}");
+                    assert_eq!(
+                        decide(
+                            tool,
+                            Some(line),
+                            std::slice::from_ref(&g),
+                            &Rules::default()
+                        ),
+                        Decision::Ask,
+                        "{prefix:?} let {line:?} through"
+                    );
+                }
+            }
         }
     }
 

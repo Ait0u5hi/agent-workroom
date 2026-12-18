@@ -1053,6 +1053,10 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
               "a command's request offers its program and first word as the words to always allow", str(p))
         status_sh, d_sh = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow_always", "prefix": "sh"})
         check(status_sh == 400 and "runs any code" in d_sh.get("error", ""), "a program that runs any code is not allowed by its name alone", str(d_sh))
+        open_words = {w: h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow_always", "prefix": w})
+                      for w in ("sh -c", "bash -lc", "python3 -c", "node -e", "sudo sh", "env python3", "nohup", "'sh'")}
+        check(all(s == 400 and "runs any code" in d.get("error", "") for s, d in open_words.values()),
+              "nor by words that reach code given on the line, or that start it through sudo, env or the like", str(open_words)[:600])
         status, d = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow_always", "prefix": "ls"})
         check(status == 400 and "does not start with" in d["error"], "words the command does not start with are refused", str(d))
         status, d = h.call("POST", f"/api/permissions/{p['id']}/answer", {"decision": "allow_always", "scope": "everywhere"})

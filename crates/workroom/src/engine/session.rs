@@ -51,13 +51,15 @@ impl Engine {
             if prefix.chars().count() > 200 {
                 return Err(no(400, "the words to allow are at most 200 characters"));
             }
-            // A program that runs any code it is handed, alone, would let every script and every line of code through.
-            if prefix.split_whitespace().count() == 1 && rules::runs_any_code(&prefix) {
+            // Words that end at a program that runs any code it is handed, or reach its code given on the line
+            // (`bash -lc`, `sudo bash`, `env python3`), would let every script and every line of code through. The
+            // same rule as the words offered (`rules::runs_whatever`).
+            if rules::runs_whatever(&prefix) {
                 return Err(no(
                     400,
                     format!(
-                        "\"{prefix}\" alone runs any code it is given, so it would allow everything: name what it runs \
-                         too (\"{prefix} -m unittest\", \"{prefix} scripts/check.py\"), or allow this once"
+                        "\"{prefix}\" runs any code it is given, so it would allow everything: name the script or \
+                         module it runs (\"python3 -m unittest\", \"bash scripts/check.sh\"), or allow this once"
                     ),
                 ));
             }
