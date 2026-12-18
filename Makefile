@@ -51,9 +51,14 @@ public:
 	$(PYTHON) scripts/check_public_text.py .
 
 # The page's design files (crates/workroom/web/design) are copies from the design source, pinned in DESIGN-SOURCE:
-# a change made here instead of there is refused.
+# a change made here instead of there is refused. The kit's own guard (kit-guard.mjs, installed with the kit) refuses an
+# edited kit file too, and the page's source where it breaks a lesson the kit learned: crypto.randomUUID or
+# navigator.clipboard called bare (both missing on a plain-http address that is not localhost), or a root with no
+# ErrorBoundary. Needs Node.js; without it the guard says so and passes, but not in CI.
 design:
 	$(PYTHON) scripts/check_design_copy.py
+	@if command -v node >/dev/null; then node $(WEB)/src/components/workbench/kit-guard.mjs $(WEB); \
+	else echo "design: kit-guard NOT RUN, there is no Node.js on this machine"; [ -z "$${CI:-}" ]; fi
 
 # The checks' own tests: each rule must refuse a planted example.
 test-checks:

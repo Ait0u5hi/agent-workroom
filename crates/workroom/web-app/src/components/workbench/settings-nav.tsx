@@ -31,7 +31,7 @@ export function SettingsNav({ pages, active, onOpen, onBack, backLabel = "Back t
         if (!here.length) return null;
         return (
           <div key={g}>
-            <p className="px-2 pb-1 font-mono text-[11px] text-muted-foreground">{g}</p>
+            <p className="px-2 pb-1 text-xs font-medium text-muted-foreground">{g}</p>
             <ul>
               {here.map((p) => (
                 <li key={p.id}>

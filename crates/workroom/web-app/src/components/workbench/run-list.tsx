@@ -30,7 +30,7 @@ export function RunList({ title = "Runs", runs, views = ["List"], onOpen, empty,
                 type="button"
                 onClick={() => { logAction("run.open", { id: r.id, state: r.state }); onOpen?.(r); }}
                 className={cn(
-                  "wb-press grid w-full grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 px-5 py-3.5 text-left transition-[background-color,transform] hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:grid-cols-[1fr_120px_130px_180px]",
+                  "wb-press grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-5 py-3.5 text-left transition-[background-color,transform] hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:grid-cols-[1fr_120px_130px_180px]",
                   r.state === "running" && "bg-primary/[0.04]",
                 )}
               >
@@ -50,8 +50,8 @@ export function RunList({ title = "Runs", runs, views = ["List"], onOpen, empty,
                       style={{ width: `${r.pct}%` }}
                     />
                   </span>
-                  <span className="mt-1 flex justify-between font-mono text-[11px] text-muted-foreground">
-                    <span className="wb-num">{r.pct}%</span><span>{r.when}</span>
+                  <span className="mt-1 flex justify-between gap-2 font-mono text-[11px] text-muted-foreground">
+                    <span className="wb-num shrink-0">{r.pct}%</span><span className="min-w-0 truncate">{r.when}</span>
                   </span>
                 </span>
               </button>

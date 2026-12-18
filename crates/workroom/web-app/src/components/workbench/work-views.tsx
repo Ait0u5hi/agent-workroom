@@ -31,8 +31,8 @@ export function WorkViews({ title = "Runs", runs, views = ["List", "Board", "Tim
     <section className="wb-enter wb-lift rounded-2xl bg-card" style={{ animationDelay: "200ms" }}>
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3 pt-4">
         <h2 className="text-balance font-display text-2xl font-bold tracking-tight">{title}</h2>
-        <Tabs value={view} onValueChange={pick}>
-          <TabsList className="rounded-full">
+        <Tabs value={view} onValueChange={pick} className="min-w-0 max-w-full">
+          <TabsList className="max-w-full overflow-x-auto rounded-full">
             {views.map((v) => <TabsTrigger key={v} value={v} className="rounded-full">{v}</TabsTrigger>)}
           </TabsList>
         </Tabs>
@@ -63,7 +63,7 @@ export function RunBoard({ runs, onOpen }: { runs: Run[]; onOpen?: (run: Run) =>
         return (
           <div key={c.state} className="min-w-[240px] snap-start rounded-xl bg-muted/50 p-2 md:min-w-0">
             <div className="flex items-center justify-between px-2 py-1.5 text-sm font-semibold">
-              <span>{c.label}</span><span className="font-mono text-xs text-muted-foreground">{here.length}</span>
+              <span>{c.label}</span><span className="text-xs tabular-nums text-muted-foreground">{here.length}</span>
             </div>
             <ul className="space-y-2">
               {here.map((r) => (
@@ -101,9 +101,11 @@ const t = (d?: string | Date) => (d ? new Date(d).getTime() : NaN);
 const hhmm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 /** Bars against a time axis with a "now" line (Linear, GitHub roadmap). Runs without times are listed last. */
-export function RunTimeline({ runs, onOpen, now = new Date() }: { runs: TimedRun[]; onOpen?: (run: Run) => void; now?: Date }) {
+export function RunTimeline({ runs, onOpen, now }: { runs: TimedRun[]; onOpen?: (run: Run) => void; now?: Date }) {
   const timed = runs.filter((r) => !Number.isNaN(t(r.start)));
-  const n = now.getTime();
+  // Read the clock once on mount, not on every render (render stays pure); pass `now` to move the line.
+  const [mounted] = useState(() => Date.now());
+  const n = now ? now.getTime() : mounted;
   const lo = Math.min(n, ...timed.map((r) => t(r.start)));
   const end = Math.max(n, ...timed.map((r) => (Number.isNaN(t(r.end)) ? n : t(r.end))));
   // Leave a fifth of the axis after now, so a running bar has room to read and grow.

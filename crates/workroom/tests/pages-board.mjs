@@ -80,7 +80,7 @@ try {
 
   // ------------------------------------------------------------------------- a move with a note for the next agent
   await openCard(letter);
-  await b.click("[aria-label=To]"); await choose("Drafting");
+  await b.click("[aria-label^='To:']"); await choose("Drafting");
   await b.type("#cp-note", "Keep it under a page.\nsay I will keep it under a page.");
   ok(/Move with the note/.test(await b.text("#cp-move-go")), "with a note written, the button says it moves with the note", await b.text("#cp-move-go"));
   await b.click("#cp-move-go");
@@ -107,7 +107,7 @@ try {
   // Moved from the panel, then the person goes on to another view at once: the note about the move is put away there,
   // not carried along to the next page.
   await b.evaluate("document.querySelector('#cp-move').scrollIntoView({ block: 'center' })");
-  await b.tap("[aria-label=To]"); await choose("To do");
+  await b.tap("[aria-label^='To:']"); await choose("To do");
   await b.tap("#cp-move-go");
   await b.until("/Moved to To do/.test(document.querySelector('#toast-text')?.textContent ?? '') && !document.querySelector('#toast').hidden", "the note of the move", 10000);
   await b.key("Escape");
@@ -156,7 +156,7 @@ try {
     "at a person's step the panel offers the step's choices as buttons, beside why it waits", await b.text(PANEL));
   // The move's row comes with the panel's step list, which can draw after the choices.
   await b.until("/Run again/.test(document.querySelector('#cp-move-go')?.textContent ?? '')", "the panel's move row");
-  ok(/Waiting for me \(here now\)/.test(await b.text("#cp-move [aria-label=To]")) && /Run again/.test(await b.text("#cp-move-go")),
+  ok(/Waiting for me \(here now\)/.test(await b.text("#cp-move [aria-label^='To:']")) && /Run again/.test(await b.text("#cp-move-go")),
     "the move's picker starts at the step the item is in, so nothing moves by default", await b.text("#cp-move"));
   await w.shot?.("board-panel-choices.png");
   await b.click("#cp-choices [data-outcome=approve]");

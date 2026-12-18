@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { copyText } from "@/components/workbench/copy";
 import { toast } from "@/shell/toast";
 
 /** A value to hand to another program or a terminal (a command, an address, a key), with a button that copies it.
@@ -9,11 +10,11 @@ import { toast } from "@/shell/toast";
 export function CopyText({ text, what = "command", className, id }: { text: string; what?: string; className?: string; id?: string }) {
   const [copied, setCopied] = useState(false);
   const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(text);
+    // copyText also copies on a plain-http address that is not localhost, where the Clipboard API is missing.
+    if (await copyText(text)) {
       setCopied(true); setTimeout(() => setCopied(false), 1500);
       toast(`Copied the ${what}.`);
-    } catch { toast(`The browser did not let the page copy. Select the ${what} and copy it yourself.`, true); }
+    } else toast(`The browser did not let the page copy. Select the ${what} and copy it yourself.`, true);
   };
   return (
     <div className={cn("flex min-w-0 items-center gap-2 rounded-lg bg-muted py-1 pl-3 pr-1", className)}>

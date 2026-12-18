@@ -44,24 +44,25 @@ export const browser = () => ["chromium-browser", "chromium", "google-chrome"]
   .map((b) => (process.env.PATH ?? "").split(":").map((d) => path.join(d, b)).find((f) => fs.existsSync(f))).find(Boolean);
 
 // A browser that has not started in 20 s is started once more, with a new profile: on a busy machine (checks run side by
-// side) the first start now and then never gets as far as listening.
-export async function openBrowser(profileParent) {
+// side) the first start now and then never gets as far as listening. `args` are more of the browser's own switches (a
+// name mapped to this machine: pages-plain-http.mjs).
+export async function openBrowser(profileParent, args = []) {
   try {
-    return await openBrowserOnce(profileParent);
+    return await openBrowserOnce(profileParent, args);
   } catch (e) {
     if (e.message !== "Chromium did not start") throw e;
     console.log("note   Chromium did not start in 20 s; starting it once more");
-    return await openBrowserOnce(profileParent);
+    return await openBrowserOnce(profileParent, args);
   }
 }
 
-async function openBrowserOnce(profileParent) {
+async function openBrowserOnce(profileParent, args) {
   fs.mkdirSync(profileParent, { recursive: true });
   const profile = fs.mkdtempSync(path.join(profileParent, "chromium-"));
   const bin = browser();
   if (!bin) throw new Error("no Chromium found on this machine; cannot show the page");
   // --password-store=basic: without it the browser can wait a long time for the desktop's keyring.
-  const child = spawn(bin, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-proxy-server", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--disable-extensions", "--password-store=basic", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--window-size=1440,1000", "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
+  const child = spawn(bin, ["--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run", "--no-proxy-server", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--disable-default-apps", "--disable-extensions", "--password-store=basic", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--window-size=1440,1000", ...args, "about:blank"], { stdio: ["ignore", "ignore", "pipe"] });
   let port = 0;
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (d) => { const m = d.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//); if (m) port = Number(m[1]); });
@@ -141,6 +142,8 @@ async function openBrowserOnce(profileParent) {
     errors, evaluate, until, settle,
     // A command of the DevTools Protocol, for what the helpers here do not do (answering a file chooser).
     send,
+    // Every event of the browser's own, to `h`, until the function this returns is called (answering paused requests).
+    listen(h) { heard.add(h); return () => heard.delete(h); },
     // The next event of the browser's own with this method (such as "Page.fileChooserOpened"), as its params. Ask for
     // it before doing what sends it.
     next(method, ms = 10000) {

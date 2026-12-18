@@ -6,6 +6,9 @@ paths made local. That is what `npx shadcn add` writes; the CLI could not reach 
 container that built this. shadcn/ui is MIT licensed (Copyright (c) 2023 shadcn). Edit them as an app would; the
 kit (`../workbench/`) is the part pinned to the workbench.
 
+`attachment.tsx`, `marker.tsx`, `trace.tsx`, `collapsible.tsx` and `code-block.tsx` came with the kit of 2026-12-18,
+which uses them, as the design source's app has them (its `code-block.tsx` copies with the kit's `copyText`).
+
 Changed here for Workroom: `sonner.tsx` is left out (the page's toasts are its own strip, `src/lib/sonner-shim.ts`), and
 the side column turns into a sheet at Workroom's phone width, 640px and less (`hooks/use-mobile.ts` and the `md:`
 classes of `sidebar.tsx`, now `min-[641px]:`). Motion follows the

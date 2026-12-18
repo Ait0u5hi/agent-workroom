@@ -14,6 +14,7 @@ import { go } from "../lib/route";
 import { modelsOf } from "../task/chatView";
 import { attachWords, chipLetters, filesIn, MAX_ATTACH, readAttachment, wireOf, type Picked } from "../chat/attach";
 import { toast } from "../shell/toast";
+import { newId } from "@/components/workbench/id";
 
 // The choices on file edits for a new task, as the person's rules leave them.
 export const editsOptions = (rule: string): Option[] => (rule === "allow" ? [["accept-edits", "Allowed by your rules", "Your rules let agents change files without asking"]]
@@ -204,9 +205,12 @@ export function NewTask({ el }: { el: HTMLElement }) {
     for (const file of list) {
       let p: Picked;
       try { p = await readAttachment(file, images); } catch (e) { toast((e as Error).message, true); continue; }
+      // The key is made here, not in the updater: the browser has no randomUUID on a plain-http address that is not
+      // localhost, and StrictMode runs an updater twice. newId works in every context.
+      const key = newId();
       setFiles((now) => {
         if (now.length >= MAX_ATTACH) { toast(`A task's prompt takes at most ${MAX_ATTACH} files and pictures.`, true); return now; }
-        return [...now, { key: crypto.randomUUID(), p }];
+        return [...now, { key, p }];
       });
     }
   };

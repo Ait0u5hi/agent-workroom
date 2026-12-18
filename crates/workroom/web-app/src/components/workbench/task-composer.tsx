@@ -16,12 +16,15 @@ export function TaskComposer({ chips: initial, onStart, placeholder = "Describe 
   placeholder?: string; className?: string;
 }) {
   const [text, setText] = useState("");
+  const [missing, setMissing] = useState(false);
   const [chips, setChips] = useState(initial);
   const settings = Object.fromEntries(chips.map((c) => [c.name, c.value]));
   const start = () => {
     const t = text.trim();
-    if (!t) return;
-    const title = t.split("\n")[0].slice(0, 80);
+    // Never pre-disabled (kernel/polish.md P19): an empty Start says what is missing instead.
+    if (!t) { setMissing(true); return; }
+    const first = t.split("\n")[0];
+    const title = first.length > 80 ? `${first.slice(0, 79).trimEnd()}…` : first;
     logAction("task.start", { title, ...settings });
     onStart({ text: t, title, settings });
     setText("");
@@ -32,7 +35,8 @@ export function TaskComposer({ chips: initial, onStart, placeholder = "Describe 
   return (
     <div className={cn("wb-lift rounded-2xl bg-card p-3 focus-within:ring-2 focus-within:ring-ring", className)}>
       <Textarea
-        value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey} placeholder={placeholder} aria-label="New task"
+        value={text} onChange={(e) => { setText(e.target.value); setMissing(false); }} aria-invalid={missing || undefined}
+        aria-describedby={missing ? "wb-task-missing" : undefined} onKeyDown={onKey} placeholder={placeholder} aria-label="New task"
         className="min-h-24 resize-none border-0 bg-transparent p-2 dark:bg-transparent text-base shadow-none focus-visible:ring-0"
       />
       <div className="flex flex-wrap items-center gap-2 pt-2">
@@ -41,8 +45,10 @@ export function TaskComposer({ chips: initial, onStart, placeholder = "Describe 
             onChange={(v) => setChips((all) => all.map((x) => (x.name === c.name ? { ...x, value: v } : x)))} />
         ))}
         <Button variant="ghost" size="icon" className="rounded-full" aria-label="Attach" onClick={() => logAction("task.attach")}><Paperclip className="size-4" /></Button>
-        <span className="ml-auto hidden font-mono text-[11px] text-muted-foreground sm:inline">⌘↵ to start</span>
-        <Button className="wb-glow rounded-full" disabled={!text.trim()} onClick={start}><ArrowUp className="size-4" /> Start</Button>
+        {missing
+          ? <span id="wb-task-missing" role="alert" className="ml-auto text-sm text-destructive">Say what the task is first.</span>
+          : <span className="ml-auto hidden font-mono text-[11px] text-muted-foreground sm:inline">⌘↵ to start</span>}
+        <Button className="wb-glow wb-press rounded-full" onClick={start}><ArrowUp className="size-4" /> Start</Button>
       </div>
     </div>
   );

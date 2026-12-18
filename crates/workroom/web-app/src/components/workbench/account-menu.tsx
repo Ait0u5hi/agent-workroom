@@ -21,7 +21,7 @@ export function AccountMenu({ name, detail, onSettings, onTheme, extra = [] }: {
         <AgentAvatar name={name} kind="person" />
         <span className="min-w-0 flex-1 leading-tight">
           <span className="block truncate text-sm font-semibold">{name}</span>
-          {detail && <span className="block truncate font-mono text-[11px] text-muted-foreground">{detail}</span>}
+          {detail && <span className="block truncate text-xs text-muted-foreground">{detail}</span>}
         </span>
         <ChevronsUpDown className="size-4 text-muted-foreground" />
       </DropdownMenuTrigger>

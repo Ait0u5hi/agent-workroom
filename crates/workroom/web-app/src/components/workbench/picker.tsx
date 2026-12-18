@@ -25,7 +25,7 @@ export function Picker({ name, options, value, onChange, placeholder = "Choose",
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
-        aria-label={typeof label === "string" ? label : undefined}
+        aria-label={typeof label === "string" && variant !== "chip" ? `${label}: ${cur?.label ?? placeholder}` : undefined}
         className={cn(
           "inline-flex min-w-0 items-center gap-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
           variant === "chip"
@@ -35,7 +35,7 @@ export function Picker({ name, options, value, onChange, placeholder = "Choose",
         )}
       >
         {cur?.icon && <cur.icon className="size-4 shrink-0 text-muted-foreground" />}
-        {label && variant === "chip" && <span className="text-muted-foreground">{label}</span>}
+        {label && variant === "chip" && <><span className="text-muted-foreground">{label}</span>{" "}</>}
         <span className={cn("truncate", !cur && "text-muted-foreground")}>{cur?.label ?? placeholder}</span>
         <ChevronsUpDown className="ml-auto size-3.5 shrink-0 opacity-50" />
       </PopoverTrigger>
