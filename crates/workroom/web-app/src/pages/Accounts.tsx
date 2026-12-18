@@ -78,7 +78,10 @@ export default function AccountsPage() {
               action={<Button variant="outline" className="h-10 rounded-full" onClick={() => setEditing({ account: null })}><Plus className="size-4" /> Add account</Button>} />
           ) : (
             <div>
-              <div className="hidden grid-cols-[minmax(0,1fr)_11rem_minmax(0,15rem)_7.5rem_2.5rem] gap-4 border-b px-5 pb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground md:grid">
+              {/* A table where the page beside the side column is at least 62rem wide (four fixed columns, their gaps
+                  and room for the name), and one row under another where it is narrower: by the page's width, not the
+                  window's, which also counts the side column. */}
+              <div className="hidden grid-cols-[minmax(0,1fr)_11rem_minmax(0,15rem)_7.5rem_2.5rem] gap-4 border-b px-5 pb-2 text-xs font-medium uppercase tracking-wide text-muted-foreground @min-[62rem]/main:grid">
                 <span>Account</span><span>State</span><span>What it reports</span><span>Used by</span><span className="sr-only">Actions</span>
               </div>
               {groups.map((g) => (
@@ -130,8 +133,8 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
   ];
   const needsSignIn = way === "signin" && a.found && a.signed_in !== "yes" && !a.sign_in_hidden && a.sign_in_command;
   return (
-    <li data-account={a.id} className="relative grid gap-3 px-5 py-4 md:grid-cols-[minmax(0,1fr)_11rem_minmax(0,15rem)_7.5rem_2.5rem] md:items-center md:gap-4">
-      <div className="flex min-w-0 items-start gap-3 pr-10 md:pr-0">
+    <li data-account={a.id} className="relative grid grid-cols-1 gap-3 px-5 py-4 @min-[62rem]/main:grid-cols-[minmax(0,1fr)_11rem_minmax(0,15rem)_7.5rem_2.5rem] @min-[62rem]/main:items-center @min-[62rem]/main:gap-4">
+      <div className="flex min-w-0 items-start gap-3 pr-10 @min-[62rem]/main:pr-0">
         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Icon className="size-4" /></span>
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
@@ -146,14 +149,14 @@ function AccountRow({ a, users, onEdit, onRemove, onKey, onRemoveKey }: {
           <Detail a={a} way={way} />
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-2 md:grid md:justify-items-start md:gap-1.5"><StateBadge a={a} /><Offered a={a} /></div>
+      <div className="flex flex-wrap items-center gap-2 @min-[62rem]/main:grid @min-[62rem]/main:justify-items-start @min-[62rem]/main:gap-1.5"><StateBadge a={a} /><Offered a={a} /></div>
       <Reported a={a} way={way} />
       <UsedBy users={users} />
       {actions.length > 0 ? (
-        <div className="absolute right-3 top-3 md:static"><RowMenu label={`More for ${a.label}`} actions={actions} /></div>
-      ) : <span className="hidden md:block" />}
+        <div className="absolute right-3 top-3 @min-[62rem]/main:static"><RowMenu label={`More for ${a.label}`} actions={actions} /></div>
+      ) : <span className="hidden @min-[62rem]/main:block" />}
       {needsSignIn && (
-        <div className="md:col-span-5">
+        <div className="@min-[62rem]/main:col-span-5">
           <p className="mb-1.5 text-xs text-muted-foreground">Sign it in from a terminal on the machine Workroom runs on. Workroom never sees your password.</p>
           <CopyText text={a.sign_in_command!} className="max-w-2xl" />
         </div>
@@ -260,7 +263,7 @@ function Reported({ a, way }: { a: Account; way: Way }) {
   } else {
     body = <span className="line-clamp-2" title={u.why}>{u.why ?? "Nothing reported."}</span>;
   }
-  return <div className="min-w-0 text-xs text-muted-foreground"><span className="font-medium text-foreground md:hidden">Reports: </span>{body}</div>;
+  return <div className="min-w-0 text-xs text-muted-foreground"><span className="font-medium text-foreground @min-[62rem]/main:hidden">Reports: </span>{body}</div>;
 }
 
 function QuotaLine({ q }: { q: Quota }) {
@@ -282,11 +285,12 @@ function QuotaLine({ q }: { q: Quota }) {
 }
 
 function UsedBy({ users }: { users: NamedAgent[] }) {
-  if (!users.length) return <div className="text-xs text-muted-foreground"><span className="font-medium text-foreground md:hidden">Used by: </span>No named agent</div>;
+  if (!users.length) return <div className="text-xs text-muted-foreground"><span className="font-medium text-foreground @min-[62rem]/main:hidden">Used by: </span>No named agent</div>;
   const names = users.map((u) => (u.org === "default" ? u.name : `${u.name} (${u.org})`));
   return (
     <div className="flex min-w-0 items-center gap-2" title={names.join(", ")}>
       <span className="sr-only">Used by {names.join(", ")}</span>
+      <span className="text-xs font-medium text-foreground @min-[62rem]/main:hidden" aria-hidden>Used by:</span>
       <span className="flex -space-x-1.5" aria-hidden>{users.slice(0, 3).map((u) => <AgentAvatar key={`${u.org}/${u.id}`} name={u.name} className="ring-2 ring-card" />)}</span>
       {users.length > 3 ? <span className="wb-num text-xs text-muted-foreground" aria-hidden>+{users.length - 3}</span>
         : users.length === 1 ? <span className="truncate text-xs text-muted-foreground" aria-hidden>{names[0]}</span> : null}

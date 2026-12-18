@@ -455,7 +455,7 @@ function Programs() {
       {q.isError ? <div className="rounded-2xl border bg-card"><ErrorState name="agent-programs" title="The programs didn’t answer" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>
         : !q.data ? <div className="rounded-2xl border bg-card"><LoadingRows rows={3} label="Asking each program for its version and sign-in" /></div>
         : (
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]">
             {programs.map((p) => {
               const s = programState(p);
               const signIn = p.found && s.tone === "amber" && p.sign_in_command;
@@ -529,7 +529,7 @@ export default function AgentsPage() {
       purpose={<>The agents of <span className="font-semibold text-foreground">{orgName}</span>. Each one is a program with its account, model, tools and standing instructions chosen once, and a name. Your rules still decide what any of them may do.</>}
       actions={<Button id="ag-new" className="wb-glow wb-press h-9 rounded-full px-4" onClick={() => show("")}><Plus />New agent</Button>}>
       <OtherOrgs id="ag-elsewhere" org={org} orgs={orgs} count={(o) => o.agents.length} />
-      <div className={cn("grid items-start gap-5", panelOpen && !isMobile && "lg:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)]")}>
+      <div className={cn("grid items-start gap-5", panelOpen && !isMobile && "@min-[48rem]/main:grid-cols-[minmax(17rem,22rem)_minmax(0,1fr)]")}>
         <div id="named-agents" className="flex min-w-0 flex-col gap-3">
           {q.isError ? <div className="rounded-2xl border bg-card"><ErrorState name="agents" title="The agents didn’t load" body={(q.error as Error).message} onRetry={() => void q.refetch()} /></div>
             : !q.data ? <div className="rounded-2xl border bg-card"><LoadingRows rows={3} label="Reading the agents" /></div>
@@ -540,7 +540,7 @@ export default function AgentsPage() {
                   action={<Button className="wb-press h-9 rounded-full" onClick={() => show("")}><Plus />New agent</Button>} />
               </div>
             ) : (
-              <div className={cn("grid gap-3", !(panelOpen && !isMobile) && "sm:grid-cols-2 xl:grid-cols-3")}>
+              <div className={cn("grid gap-3", !(panelOpen && !isMobile) && "grid-cols-[repeat(auto-fill,minmax(min(100%,20rem),1fr))]")}>
                 {agents.map((a, i) => (
                   <AgentCard key={a.id} a={a} kinds={kinds} accounts={accounts} selected={open === a.id} canStart={canStart} project={project} delay={Math.min(i, 8) * 30} onOpen={() => show(a.id)} />
                 ))}
