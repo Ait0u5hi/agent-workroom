@@ -178,31 +178,46 @@ impl Engine {
             )
         })?;
         let mut members = Vec::new();
+        let made = self.fill_room(room, &name, &org, &ids, &agents, project, &mut members);
+        if let Err(e) = made {
+            // Nothing half made is left, whichever step failed: the chats made so far go, and so does the room. A
+            // second try makes the team chat once.
+            for m in &members {
+                let _ = self.discard(*m);
+            }
+            let _ = self.db(|c| {
+                db::exec(
+                    c,
+                    "DELETE FROM room_members WHERE room_id = ?1",
+                    params![room],
+                )
+            });
+            let _ = self.db(|c| db::exec(c, "DELETE FROM rooms WHERE id = ?1", params![room]));
+            return Err(e);
+        }
+        self.room_changed(room);
+        self.room_view(room)
+    }
+
+    /// The chats of a room just made, each put in it, and the room in the record. `members` holds the chats made so
+    /// far, for the caller to take away again when a step fails.
+    #[allow(clippy::too_many_arguments)]
+    fn fill_room(
+        self: &Arc<Self>,
+        room: i64,
+        name: &str,
+        org: &str,
+        ids: &[String],
+        agents: &[crate::agent_files::NamedAgent],
+        project: i64,
+        members: &mut Vec<i64>,
+    ) -> R<()> {
         for (pos, a) in agents.iter().enumerate() {
-            let made = self.create_task(&json!({
+            let task = self.create_task(&json!({
                 "project_id": project, "chat": true, "org": org, "agent": a.id,
                 "title": format!("{} in {name}", a.name),
                 "prompt": format!("Team chat \"{name}\": {} speaks here.", a.name),
-            }));
-            let task = match made {
-                Ok(t) => t,
-                Err(e) => {
-                    // Nothing half made is left: the chats made so far go, and so does the room.
-                    for m in &members {
-                        let _ = self.discard(*m);
-                    }
-                    let _ = self.db(|c| {
-                        db::exec(
-                            c,
-                            "DELETE FROM room_members WHERE room_id = ?1",
-                            params![room],
-                        )
-                    });
-                    let _ =
-                        self.db(|c| db::exec(c, "DELETE FROM rooms WHERE id = ?1", params![room]));
-                    return Err(e);
-                }
-            };
+            }))?;
             let tid = task["id"].as_i64().unwrap_or(0);
             members.push(tid);
             self.db(|c| {
@@ -225,9 +240,7 @@ impl Engine {
                 500,
                 format!("the team chat could not be written to the record: {e}"),
             )
-        })?;
-        self.room_changed(room);
-        self.room_view(room)
+        })
     }
 
     /// Every team chat, newest first, with its agents and whether a round is going on.
@@ -410,6 +423,23 @@ impl Engine {
         let current = {
             let _one = lock(&TURNING);
             let room = self.room_row(id)?;
+            let current = room["current"].as_i64().unwrap_or(0);
+            // In the record first: a stop that cannot be written changes nothing, and the answer goes on as before,
+            // not stopped in the room and still running in the agent's chat.
+            self.rec(
+                "person",
+                "room.stop",
+                &format!("room/{id}"),
+                json!({"answering": current}),
+            )
+            .map_err(|e| {
+                no(
+                    500,
+                    format!(
+                        "the stop could not be written to the record ({e}), so nothing was stopped"
+                    ),
+                )
+            })?;
             self.db(|c| {
                 db::exec(
                     c,
@@ -424,15 +454,8 @@ impl Engine {
                 "Stopped by you.",
                 json!({"kind": "stopped"}),
             )?;
-            room["current"].as_i64().unwrap_or(0)
+            current
         };
-        self.rec(
-            "person",
-            "room.stop",
-            &format!("room/{id}"),
-            json!({"answering": current}),
-        )
-        .map_err(|e| no(500, e))?;
         if current != 0 && matches!(self.running_session(current), Ok(Some(_))) {
             let _ = self.stop(current);
         }

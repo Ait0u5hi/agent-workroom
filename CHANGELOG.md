@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A team chat's Stop that cannot be written to the record now stops nothing and says so, instead of clearing the
+  room while the agent went on answering. A team chat that fails part way while it is made leaves nothing behind,
+  whichever step failed, so trying again makes it once.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
   whether there is work to finish.
 - `cargo test` leaves no folders behind in the temp folder.

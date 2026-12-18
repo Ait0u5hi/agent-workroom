@@ -1,6 +1,6 @@
 """The flow check's `team_chat` part, in a Workroom of its own: `flow.py WORKROOM --only team_chat` runs it alone.
 What the parts share is in flowlib.py."""
-import time
+import shutil, sqlite3, time
 from flowlib import check, idle, until, Workroom
 
 
@@ -138,3 +138,35 @@ def team_chat(base, others):
           "an answer cut by a restart is marked lost in the room", str(said(v)[-3:]))
     h.ok("POST", f"/api/rooms/{rid}/stop")
     h.wait(chats["beta"], idle, secs=60)
+
+    # A stop that cannot be written to the record changes nothing: the answer goes on, and the room still says so.
+    h.ok("POST", f"/api/rooms/{rid}/say", {"text": "@alpha\nsleep 30"})
+    room_wait(rid, lambda v: v["answering"] == "Alpha" and h.task(chats["alpha"])["task"]["state"] == "working")
+    n = len(h.ok("GET", f"/api/rooms/{rid}")["lines"])
+    lock = home / "record" / "ledger.ndjson.lock"
+    lock.unlink(); lock.mkdir()
+    try:
+        status, got = h.call("POST", f"/api/rooms/{rid}/stop")
+    finally:
+        shutil.rmtree(lock)
+    v = h.ok("GET", f"/api/rooms/{rid}")
+    check(status == 500 and "nothing was stopped" in got.get("error", "") and v["answering"] == "Alpha" and len(v["lines"]) == n
+          and h.task(chats["alpha"])["task"]["state"] == "working",
+          "a stop the record cannot take stops nothing and says so", f"{status} {got} {said(v)[-2:]}")
+    h.ok("POST", f"/api/rooms/{rid}/stop")
+    h.wait(chats["alpha"], idle)
+
+    # A team chat that cannot be made in full leaves nothing behind, whichever step failed, and is made once later.
+    db = sqlite3.connect(home / "workroom.db")
+    db.execute("CREATE TRIGGER refuse_member BEFORE INSERT ON room_members BEGIN SELECT RAISE(ABORT, 'refused by the test'); END")
+    db.commit()
+    rooms = len(h.ok("GET", "/api/rooms")["rooms"])
+    try:
+        status, got = h.call("POST", "/api/rooms", {"agents": ["beta", "gamma"], "name": "Third"})
+    finally:
+        db.execute("DROP TRIGGER refuse_member"); db.commit(); db.close()
+    left = [t for t in h.ok("GET", "/api/state")["tasks"] if t["title"].endswith(" in Third") and t["state"] != "discarded"]
+    check(status == 500 and len(h.ok("GET", "/api/rooms")["rooms"]) == rooms and left == [],
+          "a team chat whose agents cannot be put in it is not left half made", f"{status} {got} {left}")
+    h.ok("POST", "/api/rooms", {"agents": ["beta", "gamma"], "name": "Third"})
+    check([r["name"] for r in h.ok("GET", "/api/rooms")["rooms"]].count("Third") == 1, "tried again, it is made once")
