@@ -21,7 +21,10 @@ that account in `agent.kinds`, not by `agent.kind`.
 
 A project that runs another kind than the rest gets that kind's program as it is found on `PATH`, its sign-in file and
 its network list, unless the project sets its own network list. `agent.program`, `agent.args`, `agent.login_file` and
-`agent.egress` at the top of the settings file are for the kind set there.
+`agent.egress` at the top of the settings file are for the kind set there. Words of your own in `agent.args` (for
+the main agent or one a task may choose) are named in "Before you start" with the program, which asks again when they
+change, since they can take away the program's own sandbox or its questions; going back to the kind's own words asks
+nothing.
 
 ## Choosing the agent for one task
 

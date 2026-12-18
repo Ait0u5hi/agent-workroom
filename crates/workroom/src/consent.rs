@@ -31,6 +31,9 @@ pub struct Facts {
     /// Which agent program runs (`agent.kind`).
     pub kind: AgentKind,
     pub program: String,
+    /// The words the person gave to start an ACP agent (`agent.args`), when they are not Workroom's own for its kind:
+    /// they can take away the program's own sandbox or its questions, so they are accepted with it.
+    pub args: Option<Vec<String>>,
     pub network: Vec<String>,
     pub data: String,
     pub tools: Vec<String>,
@@ -109,6 +112,7 @@ impl Facts {
             // As named, not by its real path: claude's own install keeps each version in its own file, and an
             // update must not ask again.
             program: agent.program_named.to_string_lossy().into_owned(),
+            args: args_given(agent),
             network: agent
                 .egress
                 .iter()
@@ -249,7 +253,8 @@ impl Facts {
 
     pub fn to_json(&self) -> Value {
         json!({
-            "kind": self.kind.word(), "program": self.program, "network": self.network, "data": self.data,
+            "kind": self.kind.word(), "program": self.program, "args": self.args, "network": self.network,
+            "data": self.data,
             "tools": self.tools, "extra_ro": self.extra_ro, "sign_in": self.sign_in,
             "sign_in_none": self.sign_in_none, "rules": self.rules,
             "projects": self.projects, "choices": self.choices, "new_work": self.new_work,
@@ -300,6 +305,9 @@ fn reach_within(then: &Value, now: &Value) -> bool {
     let same = |k: &str| then.get(k).is_some() && then[k] == now[k];
     same("kind")
         && same("program")
+        // Words of the person's own to start it are the ones accepted; Workroom's own (null) need nothing. An
+        // acceptance from before they were kept had Workroom's own.
+        && (now["args"].is_null() || then.get("args") == Some(&now["args"]))
         && (now["sign_in"].is_null() || same("sign_in"))
         && ["network", "tools", "extra_ro"]
             .iter()
@@ -459,6 +467,18 @@ fn project_line(dir: &str, keys: &[&str], agent: &AgentEntry) -> String {
     format!("{dir}: {}", parts.join("; "))
 }
 
+/// The words that start an ACP agent when the person gave them (`agent.args`) and they are not Workroom's own for
+/// its kind; None for Workroom's own, and for Hermes Agent, which Workroom starts by Hermes' own start-up.
+fn args_given(agent: &AgentEntry) -> Option<Vec<String>> {
+    (agent.hermes.is_none()
+        && agent
+            .args
+            .iter()
+            .map(String::as_str)
+            .ne(agent.kind.acp_args().iter().copied()))
+    .then(|| agent.args.clone())
+}
+
 /// What another agent offered for a task is and reaches, in words: its kind, where it is offered, its program, its
 /// sign-in and its network list.
 fn choice_line(dir: &str, agent: &AgentEntry) -> String {
@@ -517,8 +537,10 @@ fn choice_line(dir: &str, agent: &AgentEntry) -> String {
             .collect();
         format!("; its install shown read-only: {}", folders.join(", "))
     });
+    let words =
+        args_given(agent).map_or(String::new(), |a| format!(" started as `{}`", a.join(" ")));
     format!(
-        "{}{account}{place}: {}; {sign_in}; {network}{shown}",
+        "{}{account}{place}: {}{words}; {sign_in}; {network}{shown}",
         agent.kind.name(),
         agent.program_named.to_string_lossy()
     )
@@ -989,7 +1011,15 @@ pub fn text(f: &Facts) -> Value {
                     f.kind.name()
                 )
             };
-            row(&label, vec![f.program.clone()], true)
+            let program = match &f.args {
+                Some(words) => format!(
+                    "{} {} (words of your own, agent.args)",
+                    f.program,
+                    words.join(" ")
+                ),
+                None => f.program.clone(),
+            };
+            row(&label, vec![program], true)
         },
         match &f.sign_in {
             Some(file) => row(
@@ -1391,6 +1421,7 @@ mod tests {
         Facts {
             kind: AgentKind::Claude,
             program: "/usr/local/bin/claude".into(),
+            args: None,
             network: vec!["api.anthropic.com:443".into()],
             data: "/srv/workroom".into(),
             tools: vec![],
@@ -1708,11 +1739,79 @@ mod tests {
     }
 
     #[test]
+    fn words_given_to_start_an_acp_agent_are_accepted_with_it() {
+        let agent = |args: &[&str]| AgentEntry {
+            id: "antigravity".into(),
+            kind: AgentKind::Antigravity,
+            args: args.iter().map(|a| a.to_string()).collect(),
+            program: "/usr/local/bin/agy".into(),
+            program_named: "/usr/local/bin/agy".into(),
+            login_file: None,
+            egress: vec![("aicode.googleapis.com".into(), 443)],
+            extra_ro: vec![],
+            tools: vec![],
+            user_home: None,
+            rules: Rules::default(),
+            kept: vec![],
+            server: None,
+            mcp: vec![],
+            hermes: None,
+        };
+        let usual: Vec<&str> = AgentKind::Antigravity.acp_args().to_vec();
+        let mut changed = usual.clone();
+        changed.retain(|w| *w != "--sandbox");
+        changed.push("--yolo");
+        let data = Path::new("/srv/workroom");
+        let (plain, given) = (
+            Facts::of(&agent(&usual), data),
+            Facts::of(&agent(&changed), data),
+        );
+        // Words of the person's own (`agent.args`) can take away the program's own sandbox or its questions: they are
+        // part of what is accepted, and said.
+        assert!(
+            !covers(&plain.to_json(), &given),
+            "words given since ask again"
+        );
+        assert_ne!(hash(&plain), hash(&given));
+        let text = render(&given)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(text.contains("--yolo"), "{text}");
+        let mut other = changed.clone();
+        other.push("--more");
+        assert!(
+            !covers(&given.to_json(), &Facts::of(&agent(&other), data)),
+            "other words ask again"
+        );
+        assert!(covers(&given.to_json(), &given));
+        // Going back to Workroom's own words asks nothing, and an acceptance from before the words were kept holds
+        // for them, not for words of the person's.
+        assert!(covers(&given.to_json(), &plain));
+        let mut older = plain.to_json();
+        older.as_object_mut().unwrap().remove("args");
+        assert!(covers(&older, &plain) && !covers(&older, &given));
+        // A task's other agent too.
+        let choices = |args: &[&str]| {
+            BTreeMap::from([(("".to_string(), "antigravity".to_string()), agent(args))])
+        };
+        let (a, b) = (
+            facts().with_choices(&choices(&usual)),
+            facts().with_choices(&choices(&changed)),
+        );
+        assert!(!covers(&a.to_json(), &b));
+    }
+
+    #[test]
     fn another_agent_offered_for_a_task_is_named_with_its_reach_and_asks_again() {
         let copilot = AgentEntry {
             id: "copilot".into(),
             kind: AgentKind::Copilot,
-            args: vec!["--acp".into()],
+            args: AgentKind::Copilot
+                .acp_args()
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
             program: "/usr/local/bin/copilot".into(),
             program_named: "/usr/local/bin/copilot".into(),
             login_file: None,

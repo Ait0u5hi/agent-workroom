@@ -238,7 +238,14 @@ fn run(args: &[String]) -> Result<bool, String> {
             );
         }
     }
-    println!("\nStart Workroom with: workroom start");
+    println!(
+        "\nStart Workroom with: {} start",
+        crate::service::this_command()
+    );
+    println!(
+        "Or keep it running in the background, also after a restart: {} service install",
+        crate::service::this_command()
+    );
     Ok(true)
 }
 
