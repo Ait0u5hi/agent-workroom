@@ -95,7 +95,7 @@ pub const ACCESS_READ: &str = "read";
 /// last message of the agent that worked on the item before, and the end of the last command's output.
 pub const SHOWS: [&str; 3] = ["diff", "last_message", "command_output"];
 /// What a step's actions may hang on.
-pub const TRIGGERS: [&str; 4] = ["enter", "turn_end", "comment", "children_done"];
+pub const TRIGGERS: [&str; 5] = ["enter", "turn_end", "comment", "children_done", "unblocked"];
 /// The actions that are one word.
 pub const PLAIN_ACTIONS: [&str; 3] = ["start_agent", "use_outcome", "wait_for_person"];
 /// The actions that take a value.

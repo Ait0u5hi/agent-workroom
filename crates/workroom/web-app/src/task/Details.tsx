@@ -10,6 +10,7 @@ import { runsAsName, taskAgentName } from "./chatView";
 import type { DiffFile } from "./Review";
 import { spentWords, timeSpent } from "../lib/time";
 import { CopyText } from "@/components/app/copy";
+import { Links } from "./Links";
 
 // What passes without a question in this task: the person's rules, the choice made with the task, and every "always
 // allow" since.
@@ -59,6 +60,8 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
       <KV id="d-facts" className="kv" pairs={[
         ["State", pill],
         ["Project", chat ? CHAT_WORDS : project.name],
+        // The goal it counts toward, as it was when the task was put in it.
+        !chat && task.goal ? ["Goal", <span id="d-goal">{task.goal_name || task.goal}</span>] : null,
         !chat && task.branch ? ["Branch", task.branch, "mono small"] : null,
         // Where the task's work is on this machine, to open in an editor or a terminal: its git worktree. Gone once the
         // task is finished or discarded.
@@ -84,6 +87,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
         !chat && ["check", !project.check_command ? "none set (the project's settings)" : !c ? "not run yet" : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier commit)"}`,
           !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" ? "warn" : "bad"],
         ["denied", String(denied), denied ? "bad" : ""]]} />
+      {chat ? null : <Links taskId={task.id} st={st} />}
       <h4 className="sec">{chat ? "Files" : "Changed so far"}</h4>
       <div id="d-files" className="files mono small">
         {files.length ? files.slice(0, 12).map((f) => <div key={f.path} className="f"><span className="p" title={f.path}>{f.path}</span><span className="add">{`+${f.add}`}</span>{f.del ? <span className="del">{`−${f.del}`}</span> : null}</div>)
