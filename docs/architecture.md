@@ -262,7 +262,7 @@ agents, has the organization's id as `detail.org`; an agent at work outside the 
 machine. (Each entry's own top-level `org`, which the record has had from its first entry, is still `local` for
 every entry of this machine: it names the installation, not one of the person's organizations.)
 
-A workflow (`workflows.rs`, `engine/workflows.rs`, [workflows.md](workflows.md)) is one YAML file in the
+A workflow (`workflows/`, `engine/workflows.rs`, [workflows.md](workflows.md)) is one YAML file in the
 `workflows/` folder of an organization: the steps a task goes through, written by the person. Workroom has no steps
 of its own to add; with no file a task is on the built-in workflow `simple`, whose steps follow the task's state as
 it was before. What is promised of them:

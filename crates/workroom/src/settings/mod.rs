@@ -69,7 +69,7 @@
 //!   workroom config project DIR get org | set org ID | unset org
 //!   workroom config orgs
 //!
-//! A project may name the workflow its new tasks get (`workflows.rs`), one of its organization's:
+//! A project may name the workflow its new tasks get (`workflows/`), one of its organization's:
 //! `workflow = "ID"` in the same table. Without it they get the organization's `default.yaml`, or the built-in
 //! workflow. Like `org`, it changes nothing an agent can reach or do.
 //!
@@ -162,7 +162,7 @@ const PROJECTS: &str = "projects";
 pub const PROJECT_ORG: &str = "org";
 
 /// The workflow a project's new tasks get: one more key of a project's table, `workflow = "ID"`, naming a
-/// workflow of the project's organization (`workflows.rs`). Like `org` it is not one of `PROJECT_KEYS`. Without it
+/// workflow of the project's organization (`workflows/`). Like `org` it is not one of `PROJECT_KEYS`. Without it
 /// they get the organization's default.
 pub const PROJECT_WORKFLOW: &str = "workflow";
 
