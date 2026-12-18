@@ -52,6 +52,37 @@ pub(super) fn carry_paths(text: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Said after a check that ended with 127: where the sandbox finds programs, and where to look for one it does not.
+const NOT_THERE: &str =
+    " in the check's sandbox, which shows the system's /usr and the folders of agent.tools; \
+     `workroom doctor` names tools of this machine that agents are not shown";
+
+/// Words that programs print when they wanted the network and found none, in small letters.
+const NO_NETWORK: [&str; 10] = [
+    "could not resolve host",
+    "temporary failure in name resolution",
+    "name or service not known",
+    "network is unreachable",
+    "enotfound",
+    "eai_again",
+    "getaddrinfo",
+    "failed to connect to",
+    "no matching package named",
+    "attempting to make an http request, but --offline",
+];
+
+/// When a failed check's output says that it wanted the network: what that means here. A check has no network, so
+/// what it downloads must be in its sandbox already.
+pub(super) fn offline_hint(output: &str) -> Option<String> {
+    let low = output.to_lowercase();
+    NO_NETWORK.iter().any(|w| low.contains(w)).then(|| {
+        "; its output says it wanted the network, which a check does not have: what it downloads must be in the \
+         sandbox already (folders the check carries in, or a read-only package cache in agent.extra_ro; \
+         `workroom doctor` names the caches of this machine that agents are not shown)"
+            .to_string()
+    })
+}
+
 /// The end of a text, cut on a character, with what was cut said in front.
 pub(super) fn tail(text: &str, max: usize) -> String {
     if text.len() <= max {
@@ -549,19 +580,23 @@ impl Engine {
                 exit_code: Some(code),
                 output,
                 why: format!(
-                    "it ended with {code}: a program it names {}, so nothing was checked",
+                    "it ended with {code}: a program it names {}, so nothing was checked{}",
                     if code == 127 {
                         "is not there"
                     } else {
                         "could not be started"
-                    }
+                    },
+                    if code == 127 { NOT_THERE } else { "" }
                 ),
             },
             Outcome::Program(code) => CheckEnd {
                 state: "failed",
+                why: format!(
+                    "it ended with {code}{}",
+                    offline_hint(&output).unwrap_or_default()
+                ),
                 exit_code: Some(code),
                 output,
-                why: format!("it ended with {code}"),
             },
             Outcome::Fence(why) => CheckEnd {
                 state: "error",
@@ -897,5 +932,18 @@ mod tests {
             t.ends_with(" end") && t.contains("bytes before this not shown"),
             "{t}"
         );
+    }
+
+    #[test]
+    fn a_check_that_wanted_the_network_is_told_it_has_none() {
+        for said in [
+            "error: no matching package named `serde` found\nlocation searched: registry `crates-io`",
+            "npm ERR! request to https://registry.npmjs.org/x failed, reason: getaddrinfo EAI_AGAIN",
+            "fatal: unable to access 'https://example.invalid/': Could not resolve host: example.invalid",
+        ] {
+            let hint = offline_hint(said).expect(said);
+            assert!(hint.contains("a check does not have"), "{hint}");
+        }
+        assert!(offline_hint("test result: FAILED. 1 passed; 2 failed").is_none());
     }
 }

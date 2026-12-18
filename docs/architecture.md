@@ -204,7 +204,8 @@ as, is refused a tool folder or a read-only bind (`agent.extra_ro`) that holds o
 any kind's default sign-in or a folder of the home folder that holds keys (a folder of downloaded packages in one, such as
 `~/.cargo/registry`, may be shown), checked again before every turn. Such a bind lands in the sandbox's home folder
 (`/tmp/home`), never in an agent's own folder, which the sandbox lets it write; an agent whose `HOME` is its own folder
-is given the tool's variable for the place (`CARGO_HOME`, `RUSTUP_HOME`), and only for a tool a bind is there for. And Workroom moves work between accounts only
+is given the tool's variable for the place (`CARGO_HOME`, `RUSTUP_HOME`, `npm_config_cache`,
+`PLAYWRIGHT_BROWSERS_PATH`), and only for a tool a bind is there for. And Workroom moves work between accounts only
 where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default),
 and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
 outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder

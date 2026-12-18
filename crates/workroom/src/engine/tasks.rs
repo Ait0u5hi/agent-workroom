@@ -28,6 +28,22 @@ impl Engine {
         let real = project_folder(body)?;
         let track = self.may_track(&real);
         let mut checks = crate::first_project::checks(&real, &track);
+        // The usual tools of its kinds that this machine has and agents are not shown yet: a check has no network.
+        let kinds = crate::first_project::kind_names(&real);
+        if let (false, Some(home), Ok(settings)) = (
+            kinds.is_empty(),
+            crate::paths::user_home(),
+            crate::settings::Settings::load(),
+        ) {
+            let agent = self.agent_for(&real.to_string_lossy());
+            checks.extend(crate::doctor::sandbox_tools_checks(
+                &settings,
+                &agent,
+                &home,
+                &self.home,
+                Some(&kinds),
+            ));
+        }
         if let Err(why) = self.login_in(&real) {
             checks.insert(
                 0,

@@ -310,7 +310,10 @@ they had written is brought back, and a follow-up resumes the conversation.
 
 An agent has the programs in `/usr/bin` and nothing from your home folder. To give it more, such as a Node.js or Rust
 installation, name the tool's own folder: `workroom config set agent.tools /path/to/node`, with a colon between two
-folders. Agents can read everything in such a folder.
+folders. Agents can read everything in such a folder. Their commands and the project's check have no network, so a
+build needs its packages there too: `workroom doctor`, and adding a project, name the toolchains and package caches
+this machine has that agents are not shown (rustup's toolchain, cargo's packages, Node.js, npm's cache, Playwright's
+browsers), with the exact `workroom config set` line that shows them read-only.
 
 ## What to know first
 

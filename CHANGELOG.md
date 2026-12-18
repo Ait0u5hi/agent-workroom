@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `workroom doctor`, the Setup page and adding a project name the toolchains and package caches this machine has that
+  agents and checks are not shown (rustup's toolchain, cargo's packages, Node.js, npm's cache, Playwright's browsers;
+  a browser that is a snap is said not to start in the sandbox), with the exact `workroom config set` line that shows
+  them read-only; nothing the sandbox rules refuse is offered. For an agent other than Claude Code it says which binds
+  in `/tmp/home` its tools find (`HOME` is its own folder), and Workroom now also sets `npm_config_cache` and
+  `PLAYWRIGHT_BROWSERS_PATH` for binds there. A check whose output says it wanted the network, or that ended with 127,
+  says what that means in the sandbox (#215, #240, #262).
 - Starting a turn on a large project is quicker on Btrfs, XFS and other file systems that can clone a file's blocks:
   the work copy's files are cloned copy-on-write instead of read and written. Each is still a file of its own; other
   file systems copy the bytes as before (#259).

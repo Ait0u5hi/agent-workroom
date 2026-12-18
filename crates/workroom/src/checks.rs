@@ -2,7 +2,8 @@
 //! checks (`POST /api/projects/check`), `GET /api/health` and the record's own check (`GET /api/record/verify`).
 //!
 //! A check has a name, a status (`pass`, `warn` or `fail`, the words of the IETF health-check draft that
-//! `/api/health` follows), what was seen in words, and, under a warning or failure, the lines that fix it. As data it
+//! `/api/health` follows), what was seen in words, and, under a warning or failure, the lines that fix it (under a
+//! pass, the lines of something it offers, such as the setting that shows a tool to agents). As data it
 //! is always the same object, from [`Check::json`]:
 //!
 //!   {"name": "socat", "status": "fail", "words": "socat is not installed ...", "fix": ["sudo apt-get install socat"]}

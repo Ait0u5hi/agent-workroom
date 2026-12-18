@@ -1,4 +1,5 @@
 """The flow check's `adding`, run by flow.py after its first walk, in the same Workroom. What the parts share is in flowlib.py."""
+import os
 import pathlib
 from flowlib import check, git
 
@@ -34,6 +35,22 @@ def adding(h, base, home, repo):
     p = h.ok("POST", "/api/projects", {"path": str(plain), "start_tracking": True})
     tracked = git(plain, "ls-files").split()
     check(p["base_branch"] == "main" and tracked == ["notes.md"], "with start_tracking it is tracked, its build output left out, and added", tracked)
+    # A Rust project's folder is told about cargo's packages on this machine, which agents are not shown: a check has
+    # no network. The offer is the exact setting, a read-only bind into the sandbox's home folder.
+    rust = base / "rusty"
+    rust.mkdir()
+    (rust / "Cargo.toml").write_text("[package]\nname = \"rusty\"\n")
+    cargo_home = pathlib.Path(os.environ.get("CARGO_HOME") or pathlib.Path.home() / ".cargo")
+    seen = h.ok("POST", "/api/projects/check", {"path": str(rust)})
+    tools = [c for c in seen["checks"] if c["name"] == "sandbox tools"]
+    if (cargo_home / "registry").is_dir():
+        fix = "\n".join(tools[0].get("fix", [])) if tools else ""
+        check("cargo's downloaded packages" in (tools[0]["words"] if tools else "")
+              and f"agent.extra_ro {(cargo_home / 'registry').resolve()}=/tmp/home/.cargo/registry" in fix
+              and not any("Node.js" in c["words"] for c in tools),
+              "a Rust project's folder is offered this machine's cargo packages, read-only, and nothing for Node.js", seen)
+    else:
+        print("  (this machine has no cargo packages: the offer is not looked for)")
     seen = h.ok("POST", "/api/projects/check", {"path": str(home)})
     check(not seen["ok"] and not seen["track"], "Workroom's own data folder is never offered tracking", seen)
     # A typed path is read as the folder pickers read one: from the home folder too.
