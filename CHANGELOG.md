@@ -4,8 +4,6 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
-- docs/finding-bugs.md: a flaky check is a bug (one rerun at most, then it goes on a list and its cause is fixed),
-  and a person step that uses what browsers keep for secure pages is also checked at a plain-http network address.
 - Dictation: a microphone beside every box you write to an agent in (New task, the reply box of a task or quick chat,
   a team chat, a board card's message). Press it and speak: what is heard shows above it, and the words go into the
   box, after what is there, to read over and send; press it again to stop, and sending stops it too. The words come
