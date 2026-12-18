@@ -85,7 +85,10 @@ def harder(base, others):
             held += status == 200 and v["turns"][-1]["state"] == "stopped" and "late" not in says(v)
             units.append(v["turns"][-1]["unit"])
         check(held == 3 and processes_of(home, h) == [], "a stop asked while a turn is starting ends that turn, every time", f"{held} of 3")
-        time.sleep(1.0)
+        # systemd settles each turn's scope after its processes are gone: inactive (or unloaded), or failed.
+        settled = lambda u: subprocess.run(["systemctl", "--user", "show", "-p", "ActiveState", "--value", u],
+                                           capture_output=True, text=True).stdout.strip() in ("", "inactive", "failed")
+        until(lambda: all(settled(u) for u in units if u), "systemd to settle the stopped turns' scopes", 10)
         failed_units = [u for u in units if u and subprocess.run(["systemctl", "--user", "is-failed", "--quiet", u]).returncode == 0]
         check(failed_units == [], "and no failed scope of such a turn is left in systemd's list", str(failed_units))
 
@@ -106,7 +109,7 @@ def harder(base, others):
         both = [threading.Thread(target=lambda key=key, text=text: got.__setitem__(key, h.call("POST", f"/api/tasks/{t}/prompt", {"text": text})))
                 for key, text in (("one", "sleep 1\nsay one"), ("two", "sleep 1\nsay two"))]
         [x.start() for x in both]; [x.join() for x in both]
-        time.sleep(0.3)
+        # Both are answered: a turn either one started is written by then, in the step that answers it.
         running = [x for x in h.task(t)["turns"] if x["state"] == "running"]
         codes = sorted(got[k][0] for k in got)
         v = h.wait(t, lambda v: idle(v) and not v["queued"] and len({"one", "two"} & set(says(v))) == codes.count(200))
@@ -167,7 +170,7 @@ def harder(base, others):
         t_done = t
         t = new("Sign-in gone", "authfail always")
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, lambda v: idle(v) and len(v["turns"]) >= 2)
-        time.sleep(1.0); v = h.task(t)
+        time.sleep(1.0); v = h.task(t)  # a third try must NOT come: give one the time it would take to show
         check([x["state"] for x in v["turns"]] == ["failed", "failed"] and any(e["kind"] == "note" and "Run `claude` yourself" in e["data"]["text"] for e in v["events"]),
               "when the sign-in stays lost Workroom tries once more and then says what to do, and does not go on trying", str(v["turns"]))
         listed = {x["id"]: x.get("last_turn") for x in h.ok("GET", "/api/state")["tasks"]}
@@ -232,7 +235,9 @@ def harder(base, others):
         h3 = Workroom(home3, {"WORKROOM_AGENT_PROGRAM": str(noread)}).start(); others.append(h3)
         p3 = h3.ok("POST", "/api/projects", {"path": str(repo3)})
         t = h3.new_task(p3["id"], "x" * 400_000, title="Does not read", start=True)
-        time.sleep(1.0)
+        # The program runs in its sandbox (not only the sandbox around it), and Workroom is writing it its input.
+        until(lambda: [p for p in processes_of(home3, h3) if "/opt/workroom/agent/" in p[1] and "bwrap" not in p[1]],
+              "the program that does not read to run", 20, 0.05)
         began = time.time()
         status, _ = h3.call("POST", f"/api/tasks/{t}/stop")
         took = time.time() - began
@@ -691,6 +696,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         h.ok("POST", f"/api/tasks/{t2}/start"); v = h.wait(t2, done)
         check(v["check"]["state"] == "failed" and v["check"]["exit_code"] not in (0, None) and v["check"]["why"],
               "a check that ends with another code fails, and says how", str(v["check"]))
+        # A second check must NOT run: give one the time it would take to show.
         h.ok("POST", f"/api/tasks/{t2}/prompt", {"text": "say nothing changed"}); v = h.wait(t2, idle); time.sleep(1.0)
         check(len(record_of(h, t2, "check.run")) == 1, "a turn that leaves the commit as it was is not checked again")
         # What is in the worktree and in no commit (an empty folder a tool left, a file written after the commit)
@@ -722,7 +728,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         check(v["check"]["state"] == "passed" and "installed-package" in v["check"]["output"] and "carried in deps" in v["check"]["output"],
               "named, it is carried in from the worktree, and the output says so", str(v["check"]))
         # The check is a task's: Workroom runs it on no branch of the person's own, and compares it with nothing.
-        time.sleep(1.0)
+        time.sleep(1.0)  # a check of the base must NOT come: give one the time it would take to show
         p_now = next(x for x in h.ok("GET", "/api/state")["projects"] if x["id"] == p22["id"])
         status, _ = h.call("POST", f"/api/projects/{p22['id']}/check-base")
         check("base_check" not in p_now and "base_check" not in h.task(t5) and status == 404
@@ -780,6 +786,7 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         status, d = h.call("POST", f"/api/tasks/{t2}/check")
         check(status == 409 and "no check command" in d.get("error", ""), "with no command there is no check", str(d))
         t3 = new("Unchecked", "writenow ok.txt fine", proj=p22)
+        # No check must run: give one the time it would take to show.
         h.ok("POST", f"/api/tasks/{t3}/start"); v = h.wait(t3, idle); time.sleep(1.0)
         check(v.get("check") is None and not record_of(h, t3, "check.run"), "and no check runs after a turn", str(v.get("check")))
 

@@ -51,7 +51,7 @@ def workflow_actions(base, others):
 
         # Nothing runs that the file does not say: a task made into a step with no actions rests there.
         a = new("Loops", "loop")
-        time.sleep(0.3)
+        time.sleep(0.3)  # nothing may run by itself: give it the time it would take to show
         v = h.task(a)
         check(v["task"]["state"] == "new" and v["sessions"] == [] and v["workflow"]["busy"] is False and v["workflow"]["waiting"] is False
               and v["workflow"]["step"]["id"] == "todo" and h.entries("workflow.action", task=a) == [],
@@ -137,7 +137,7 @@ def workflow_actions(base, others):
         s, _ = pick(b, "reject")
         v = h.wait(b, at("approve"), secs=90)
         s2, _ = pick(b, "approve")
-        time.sleep(0.5)
+        time.sleep(0.5)  # nothing may run in the final step: give it the time it would take to show
         v2 = h.task(b)
         check(s == 200 and json.loads(v["task"]["visits"])["build"] == 2 and len(v["turns"]) == 2 and s2 == 200 and v2["task"]["step"] == "finished"
               and v2["task"]["state"] == "idle" and not v2["workflow"]["busy"] and len(v2["turns"]) == 2 and v2["task"]["merge_sha"] == "",
@@ -148,7 +148,7 @@ def workflow_actions(base, others):
             step_yaml("inbox", "Inbox", "backlog", on={"comment": ["start_agent"], "turn_end": ["use_outcome"]}, outcomes={"done": "closed"}),
             step_yaml("closed", "Closed", "done")))
         c = new("Talks", "talk")
-        time.sleep(0.3)
+        time.sleep(0.3)  # nothing may run before a message: give it the time it would take to show
         quiet = h.task(c)
         h.prompt(c, "say hello there\noutcome maybe")
         v = h.wait(c, lambda v: rested(v) and v["workflow"]["needs_person"])
@@ -214,7 +214,7 @@ def workflow_actions(base, others):
               "a task made into a step that says create_items makes its items, in the same project, each in the first step of its own workflow, and the record says which item made them",
               json.dumps(kids))
         move(kids[0]["id"], "closed")
-        time.sleep(0.5)
+        time.sleep(0.5)  # the parent must NOT move on one item ended: give a move the time to show
         still = row(p)["step"]
         move(kids[1]["id"], "closed")
         v = h.wait(p, at("all-done"))
@@ -303,7 +303,7 @@ def workflow_actions(base, others):
             except OSError: pass
         h.accept = False
         h.start()
-        time.sleep(1.5)
+        time.sleep(1.5)  # nothing may run again after the start: give it the time it would take to show
         v, vm = h.task(sl), h.task(mid)
         check(v["task"]["step"] == "run" and v["workflow"]["needs_person"] and not v["workflow"]["busy"] and "restarted while a command of the workflow ran" in v["workflow"]["why"]
               and "not run again" in v["workflow"]["why"] and len(h.acted(sl, "run_command")) == 1 and [e["detail"]["run_again"] for e in h.entries("workflow.interrupted", task=sl)] == [False]
@@ -338,7 +338,7 @@ def workflow_actions(base, others):
         # The built-in workflow is as it was: no action, no word to pick, nothing by itself.
         plain = h.new_task(pa, "say hi\noutcome done", title="Plain", start=True)
         h.wait(plain, idle)
-        time.sleep(0.5)
+        time.sleep(0.5)  # nothing may run by itself: give it the time it would take to show
         v = h.task(plain)
         s, said = pick(plain, "merge")
         check((v["task"]["workflow"], v["task"]["step"], v["task"]["state"]) == ("simple", "doing", "idle") and v["workflow"]["builtin"] and v["workflow"]["offered"] == []

@@ -74,13 +74,12 @@ def accounts(base, others):
               "a folder that holds the agent's sign-in file, or a kind's default one, is not made a project", str(said) + str(said2))
         # An account written by hand with its login folder in a project of the database: the file is not used.
         kept = cfg.read_text()
+        # Workroom reads the settings file again at the next request after it changed: nothing to wait for.
         cfg.write_text(kept + '\n[accounts.d]\nkind = "claude"\nlogin_dir = "~/site/.d"\n')
-        time.sleep(0.2)
         problem = h.ok("GET", "/api/accounts")["problem"] or ""
         check("meets the project" in problem and "d" not in {a["id"] for a in h.ok("GET", "/api/accounts")["accounts"]},
               "an account written by hand with its login in a project Workroom knows leaves the file unused, and says why", problem)
         cfg.write_text(kept)
-        time.sleep(0.2)
 
         # The list: the default login and the account, each asked with its own folder, neither file opened.
         rows = {a["id"]: a for a in h.ok("GET", "/api/accounts")["accounts"]}
@@ -237,7 +236,7 @@ def accounts(base, others):
         check("b" not in reports and "claude" in reports,
               "a removed account's models and modes are not offered from a report its task kept", str(sorted(reports)))
         outcomes = [h.call("POST", f"/api/tasks/{later}/start"), h.call("POST", f"/api/tasks/{tb['id']}/prompt", {"text": "signinwait 1 sign-in"})]
-        time.sleep(1.0)
+        time.sleep(1.0)  # a turn must NOT start: give one the time it would take to show
         after = h.task(tb["id"])
         check(all(status == 409 and "no longer offer" in said.get("error", "") for status, said in outcomes)
               and len(after["turns"]) == len(vb["turns"]) and h.task(later)["turns"] == [],
@@ -309,8 +308,7 @@ def accounts(base, others):
         dproject = hd.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-acct-default"))})["id"]
         first = hd.ok("POST", "/api/tasks", {"project_id": dproject, "title": "Runs as loc", "prompt": "say hi"})
         prog.unlink()
-        dcfg.write_text(dcfg.read_text() + "\n")
-        time.sleep(0.2)
+        dcfg.write_text(dcfg.read_text() + "\n")  # read again at the next request: nothing to wait for
         status, said = hd.call("POST", "/api/tasks", {"project_id": dproject, "title": "Nobody chose", "prompt": "say hi"})
         titles = [t["title"] for t in hd.ok("GET", "/api/state")["tasks"]]
         check(first["kind"] == "loc" and status == 409 and "loc (agent.default), which is not offered" in said.get("error", "")

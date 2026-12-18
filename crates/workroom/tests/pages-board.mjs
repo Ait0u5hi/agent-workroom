@@ -154,6 +154,8 @@ try {
   await b.wait(`${PANEL}[data-card-panel="${gate}"] #cp-choices [data-outcome=approve]`, 20000);
   ok(await b.evaluate(`['approve', 'changes'].every((w) => !!document.querySelector('#cp-choices [data-outcome=' + w + ']'))`) && /choose: approve, changes/.test(await b.text("#cp-why")),
     "at a person's step the panel offers the step's choices as buttons, beside why it waits", await b.text(PANEL));
+  // The move's row comes with the panel's step list, which can draw after the choices.
+  await b.until("/Run again/.test(document.querySelector('#cp-move-go')?.textContent ?? '')", "the panel's move row");
   ok(/Waiting for me \(here now\)/.test(await b.text("#cp-move [aria-label=To]")) && /Run again/.test(await b.text("#cp-move-go")),
     "the move's picker starts at the step the item is in, so nothing moves by default", await b.text("#cp-move"));
   await w.shot?.("board-panel-choices.png");

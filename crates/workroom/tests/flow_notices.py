@@ -107,7 +107,7 @@ def notices(base, others):
 
     # A notice is written once: after a restart nothing that was told is told again.
     h.kill(); h.start()
-    time.sleep(1)
+    time.sleep(1)  # nothing may be told again: give the start the time it would take to tell it
     check(listed()["notices"] == [], "a restart tells nothing again")
 
     # A workflow that ends in a final step of the done kind leaves the person's Finish to do, and every place says so.
