@@ -147,6 +147,14 @@ pub const ACTIONS: &[Action] = &[
     ),
     a("account.key.set", "kept a key for the account {account}"),
     a(
+        "account.program_run",
+        "ran {command} for the account {account} from the page",
+    ),
+    a(
+        "account.program_run_end",
+        "the {what} run of the account {account} ended (exit code {exit_code})",
+    ),
+    a(
         "account.key.remove",
         "removed the key of the account {account}",
     ),

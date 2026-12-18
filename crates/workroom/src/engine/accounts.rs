@@ -170,10 +170,9 @@ impl Engine {
         settings::logins_outside(&self.agents(), &[dir.to_path_buf()])
     }
 
-    /// Each kind's default login and every account of the settings file. The programs are asked at the same time.
-    pub fn accounts_view(&self, fresh: bool) -> R<Value> {
-        let now = self.agents();
-        let home = now.every.user_home.clone().or_else(user_home);
+    /// Each kind's default login and every account of the settings file, as Accounts lists them, unasked.
+    fn account_rows(&self, now: &crate::settings::Agents, home: Option<&Path>) -> Vec<Row> {
+        let home = home.map(Path::to_path_buf);
         let offered = |id: &str| {
             now.every.id == id
                 || now.projects.values().any(|a| a.id == id)
@@ -194,7 +193,7 @@ impl Engine {
                 .find(|a| a.id == id)
         };
         let mut rows: Vec<Row> = Vec::new();
-        for login in kind_logins(&now, home.as_deref()) {
+        for login in kind_logins(now, home.as_deref()) {
             let kind = login.kind;
             // "Any ACP agent" has a login of its own only when the settings run one as it; one that runs only on a
             // model server of the person's own has none: its accounts are its rows.
@@ -242,7 +241,7 @@ impl Engine {
                     .map(|x| x.program_named.clone())
                     .or_else(|| match &a.program {
                         Some(named) => entry::program_as_named(named).filter(|p| p.is_file()),
-                        None => program_of(&now, a.kind),
+                        None => program_of(now, a.kind),
                     }),
                 login_dir: a.login_dir.clone().or_else(|| {
                     login_file
@@ -267,6 +266,14 @@ impl Engine {
                 acp: a.acp.clone(),
             });
         }
+        rows
+    }
+
+    /// Each kind's default login and every account of the settings file. The programs are asked at the same time.
+    pub fn accounts_view(&self, fresh: bool) -> R<Value> {
+        let now = self.agents();
+        let home = now.every.user_home.clone().or_else(user_home);
+        let rows = self.account_rows(&now, home.as_deref());
         // What new work runs as when nobody chooses: `agent.default`, else what every project runs.
         let new_work = match now.default_word("") {
             w if w.is_empty() => now.every.id.clone(),
@@ -368,6 +375,13 @@ impl Engine {
                             "expires": status["until"],
                             "sign_in_unknown_why": status["why"],
                             "sign_in_command": row.sign_in_command,
+                            // What the page can run for it in a terminal of Workroom's own (`program_runs.rs`): its
+                            // program's sign-in and update, and, for a kind's own login not on this machine, the
+                            // maker's installer.
+                            "can_sign_in": row.server.is_none() && row.program.is_some() && row.kind.sign_in_args().is_some(),
+                            "can_update": row.server.is_none() && row.program.is_some() && row.kind.update_args().is_some(),
+                            "install_line": if row.default && row.program.is_none() { row.kind.install_line() } else { None },
+                            "install_docs": row.kind.docs_url(),
                             // Whether a task can run as it now: it is the agent of the settings, or agent.kinds names it.
                             "offered": row.offered,
                             // Whether agent.kinds names it, which the page's switch changes; and whether there is
@@ -935,6 +949,165 @@ fn kinds_by_environment(s: &Settings, id: &str) -> R<()> {
         ));
     }
     Ok(())
+}
+
+impl Engine {
+    /// Starts an account's program signing in, updating, or (for a kind's own login whose program is not on this
+    /// machine) installing, in a terminal of Workroom's own (`program_runs.rs`), and gives the run. A run of the same
+    /// account and work that is running already is given instead of a second. Only the kind's fixed words run.
+    pub fn start_program_run(self: &Arc<Self>, id: &str, body: &Value) -> R<Value> {
+        use super::program_runs::{self as runs, What};
+        let what = body["what"]
+            .as_str()
+            .and_then(What::parse)
+            .ok_or_else(|| no(400, "say what to run: what is sign_in, update or install"))?;
+        let now = self.agents();
+        let home = now.every.user_home.clone().or_else(user_home);
+        let row = self
+            .account_rows(&now, home.as_deref())
+            .into_iter()
+            .find(|r| r.id == id)
+            .ok_or_else(|| no(404, format!("there is no account {id}")))?;
+        if let Some(run) = runs::running(&row.id, what) {
+            return Ok(run.view());
+        }
+        let kind = row.kind;
+        let refuse = |why: String| no(409, why);
+        let (program, args, command): (PathBuf, Vec<String>, String) = match what {
+            What::SignIn | What::Update => {
+                if row.server.is_some() {
+                    return Err(refuse(format!(
+                        "{} runs on a model server of yours: it has no sign-in and no program of its own to update",
+                        row.label
+                    )));
+                }
+                let words = match what {
+                    What::SignIn => kind.sign_in_args(),
+                    _ => kind.update_args(),
+                }
+                .ok_or_else(|| {
+                    refuse(format!(
+                        "{} has no command for this that Workroom knows",
+                        kind.name()
+                    ))
+                })?;
+                let program = row.program.clone().ok_or_else(|| {
+                    refuse(format!("{} is not installed on this machine", kind.name()))
+                })?;
+                let shown = row
+                    .env
+                    .iter()
+                    .map(|(k, v)| format!("{k}={} ", from_home(Path::new(v), home.as_deref())))
+                    .chain(std::iter::once(
+                        kind.program().unwrap_or("program").to_string(),
+                    ))
+                    .chain(words.iter().map(|w| format!(" {w}")))
+                    .collect::<String>();
+                (
+                    program,
+                    words.iter().map(|w| w.to_string()).collect(),
+                    shown,
+                )
+            }
+            What::Install => {
+                if !row.default {
+                    return Err(refuse(format!(
+                        "an account runs the program of its kind: install {} from its own login's row",
+                        kind.name()
+                    )));
+                }
+                if row.program.is_some() {
+                    return Err(refuse(format!(
+                        "{} is installed already: update it instead",
+                        kind.name()
+                    )));
+                }
+                let line = kind.install_line().ok_or_else(|| {
+                    refuse(format!(
+                        "{} has no one-line installer: install it from {}",
+                        kind.name(),
+                        kind.docs_url().unwrap_or("its maker's page")
+                    ))
+                })?;
+                (
+                    PathBuf::from("/bin/sh"),
+                    vec!["-c".into(), line.into()],
+                    line.into(),
+                )
+            }
+        };
+        self.rec(
+            "person",
+            "account.program_run",
+            keys_cli::SUBJECT,
+            json!({"account": row.id, "what": what.word(), "command": command}),
+        )
+        .map_err(|e| no(500, e))?;
+        let me = Arc::clone(self);
+        let run = runs::start(runs::Start {
+            program,
+            args,
+            env: row
+                .env
+                .iter()
+                .map(|(k, v)| (k.to_string(), v.clone()))
+                .collect(),
+            command,
+            account: row.id.clone(),
+            kind: kind.word().into(),
+            what,
+            on_end: Box::new(move |run, code| {
+                // What the program says of itself may have changed: every kept answer is asked again.
+                super::said::forget();
+                let detail =
+                    json!({"account": run.account, "what": run.what.word(), "exit_code": code});
+                if let Err(e) = me.rec(
+                    "workroom",
+                    "account.program_run_end",
+                    keys_cli::SUBJECT,
+                    detail,
+                ) {
+                    eprintln!("workroom: NOT RECORDED (account.program_run_end): {e}");
+                }
+            }),
+        })
+        .map_err(|e| no(500, e))?;
+        Ok(run.view())
+    }
+
+    /// The program runs kept (`program_runs.rs`), newest first.
+    pub fn program_runs_view(&self) -> R<Value> {
+        let runs: Vec<Value> = super::program_runs::all()
+            .iter()
+            .map(|r| r.view())
+            .collect();
+        Ok(json!({"runs": runs}))
+    }
+
+    pub fn program_run_view(&self, id: u64) -> R<Value> {
+        super::program_runs::get(id)
+            .map(|r| r.view())
+            .ok_or_else(|| {
+                no(
+                    404,
+                    "that run is not kept: it ended over an hour ago, or Workroom started since",
+                )
+            })
+    }
+
+    /// Types a line into a run's terminal: the answer to the program's question, or a code to paste.
+    pub fn program_run_input(&self, id: u64, body: &Value) -> R<Value> {
+        let run = super::program_runs::get(id).ok_or_else(|| no(404, "that run is not kept"))?;
+        let text = body["text"].as_str().unwrap_or("");
+        run.type_line(text).map_err(|e| no(409, e))?;
+        Ok(run.view())
+    }
+
+    pub fn program_run_stop(&self, id: u64) -> R<Value> {
+        let run = super::program_runs::get(id).ok_or_else(|| no(404, "that run is not kept"))?;
+        run.stop("stopped on the page");
+        Ok(run.view())
+    }
 }
 
 #[cfg(test)]

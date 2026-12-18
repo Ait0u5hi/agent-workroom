@@ -343,6 +343,48 @@ impl AgentKind {
         }
     }
 
+    /// The words after the program that sign a person in from Workroom's page: the program's own sign-in, in the
+    /// form that prints a link (and a code) for a browser on another computer instead of opening one here.
+    pub fn sign_in_args(self) -> Option<&'static [&'static str]> {
+        match self {
+            // Prints a link; the browser shows a code to paste back (2.1.352).
+            AgentKind::Claude => Some(&["auth", "login"]),
+            // "Print the sign-in URL and paste the authorization code instead of opening a browser" (1.6.0).
+            AgentKind::Antigravity => Some(&["login", "--no-browser"]),
+            // GitHub's device code: a link and a code to type there. With no keyring it asks before keeping the
+            // token in its own config file, a question answered on the page (1.0.128).
+            AgentKind::Copilot => Some(&["login", "--device-code"]),
+            AgentKind::Hermes | AgentKind::Acp => None,
+        }
+    }
+
+    /// The words after the program that update it, with its own updater: each checks for a newer release itself and
+    /// says when there is none.
+    pub fn update_args(self) -> Option<&'static [&'static str]> {
+        match self {
+            // "Check for updates and install if available; package-manager installs update through the package
+            // manager" (2.1.352).
+            AgentKind::Claude => Some(&["update"]),
+            AgentKind::Antigravity => Some(&["update"]),
+            // Downloads the newest stable release to its own cache; it runs from the next start (1.0.128).
+            AgentKind::Copilot => Some(&["update"]),
+            AgentKind::Hermes | AgentKind::Acp => None,
+        }
+    }
+
+    /// The maker's one-line installer, run by `/bin/sh -c` from Workroom's page when the program is not on this
+    /// machine. None where the maker gives no such line: the page links to the maker's page instead.
+    pub fn install_line(self) -> Option<&'static str> {
+        match self {
+            AgentKind::Claude => Some("curl -fsSL https://claude.ai/install.sh | bash"),
+            AgentKind::Copilot => Some("curl -fsSL https://gh.io/copilot-install | bash"),
+            AgentKind::Hermes => {
+                Some("curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash")
+            }
+            AgentKind::Antigravity | AgentKind::Acp => None,
+        }
+    }
+
     /// The program's own question "am I signed in?", when it has one: the words after the program. Its answer is
     /// read from its exit status (and, for Claude Code, from the JSON it prints). Workroom asks the program; it does
     /// not open the sign-in itself. Copilot CLI (1.0.128) has no such command: the shape of its state file is read
