@@ -374,6 +374,21 @@ def acp_flow(base, others):
               "a profile whose words changed does not offer what its old words offered", str(fresh)[:400])
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, four, notes, caches, two, quota, script, three, asked, profiles):
+    def at_once():
+        """the agents of the settings are asked what they offer at the same time, not one after another (#258)"""
+        import time
+        cfg = base / "acp-once-settings" / "config.toml"; cfg.parent.mkdir()
+        ids = ["one", "two", "three"]
+        cfg.write_text('[agent]\nkinds = "one,two,three"\n' + "".join(
+            f'\n[accounts.{i}]\nkind = "acp"\nprogram = "{FAKE_ACP}"\nargs = "acp --slow-init --profile {i}"\n' for i in ids))
+        began = time.monotonic()
+        w = Workroom(base / "h-acp-once", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
+        until(lambda: all(w.ok("GET", "/api/state")["agent_reports"].get(i, {}).get("probed") for i in ids), "the three reports", 40)
+        took = time.monotonic() - began
+        # Each waits three seconds before it answers initialize: one after another would take nine and more.
+        check(took < 8, "three agents that are slow to answer are asked at once: the menus wait for the slowest, not the sum", f"{took:.1f} s")
+        w.kill(signal.SIGTERM)
+
+    for fn in (probed, one, four, notes, caches, two, quota, script, three, asked, profiles, at_once):
         part(fn)
     h.kill(signal.SIGTERM)

@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- At start, every agent of the settings is asked what it offers at the same time, each in a scratch folder of its own,
+  so the menus wait for the slowest agent rather than for all of them one after another (#258).
 - What each agent offers (models, thinking levels, commands) is kept in an `agent_offers` table by the agent's id,
   program and start words, so it survives a restart (an Antigravity or Copilot agent's models stay in New task's menu
   after its last turn), is never shown for a changed program, and `GET /api/state` no longer reads 200 task rows (#219).

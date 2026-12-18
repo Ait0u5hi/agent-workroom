@@ -913,7 +913,8 @@ The page's model, thinking and command menus show what the task's agent said it 
 (`tasks.agent_report`). An `agent_report` event of the task holds only what changed in it (after a turn, how
 full the conversation is), so the list of commands is not repeated with every turn. For a task that has not run yet they
 show what the agent offers to every task of it, kept in the database's `agent_offers` table by the agent's id, its
-program as named and the words it is started with: each agent of the settings is asked once at Workroom's start, with
+program as named and the words it is started with: each agent of the settings is asked once at Workroom's start, all
+at the same time (the menus wait for the slowest, not for the sum), each with
 no prompt and no sign-in, in an empty folder (see "The agent program itself, when Workroom starts" in
 [architecture.md](architecture.md)), and each turn's report puts what it says of models, thinking levels and commands
 over that. What a program said is kept across restarts; an agent whose program or words change is another row, so the

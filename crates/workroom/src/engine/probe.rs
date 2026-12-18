@@ -24,6 +24,8 @@ const PROBE_TIME: Duration = Duration::from_secs(30);
 const COMMANDS_TIME: Duration = Duration::from_millis(1500);
 /// A line longer than this is not read.
 const MAX_PROBE_LINE: usize = 4 << 20;
+/// The number of the next scratch folder of this run: asks at once, and asks of later changes, never share one.
+static PROBE_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// The places the program is started in, removed afterwards.
 struct Scratch(PathBuf);
@@ -443,7 +445,7 @@ impl Engine {
         }
     }
 
-    /// Ask every agent of the settings what it offers, one after another, in the background. Each answer is kept,
+    /// Ask every agent of the settings what it offers, all at once, in the background. Each answer is kept,
     /// over what was known of the same program before, and the page is told.
     pub(crate) fn probe_agents(self: &Arc<Self>) {
         let now = self.agents();
@@ -470,12 +472,20 @@ impl Engine {
             .spawn(move || {
                 drop_stale_scratch();
                 let first = me.acp_first();
-                for (i, agent) in agents.iter().enumerate() {
-                    // Not under Workroom's home: nothing of a task or of the record is near it.
-                    let scratch = std::env::temp_dir()
-                        .join(format!("workroom-probe-{}-{i}", std::process::id()));
-                    me.probe_one(agent, &scratch, &first);
-                }
+                // All at once, each in a scratch folder of its own: the menus wait for the slowest agent, not for the
+                // sum of them (#258). Each folder's name is new to this run, so two asks never share one.
+                std::thread::scope(|scope| {
+                    for agent in &agents {
+                        let n = PROBE_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        // Not under Workroom's home: nothing of a task or of the record is near it.
+                        let scratch = std::env::temp_dir()
+                            .join(format!("workroom-probe-{}-{n}", std::process::id()));
+                        let (me, first) = (&me, &first);
+                        let _ = std::thread::Builder::new()
+                            .name("workroom-probe-one".into())
+                            .spawn_scoped(scope, move || me.probe_one(agent, &scratch, first));
+                    }
+                });
             });
     }
 
