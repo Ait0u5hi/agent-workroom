@@ -134,6 +134,18 @@ fn install_of(real: &Path) -> Option<PathBuf> {
     })
 }
 
+/// A Node.js that is no snap, as a tool folder to show, unless the sandbox shows it already.
+fn node_found(at: &Path, real: &Path) -> Option<Found> {
+    if system_shows(real) {
+        return None;
+    }
+    Some(Found {
+        what: format!("Node.js ({})", at.display()),
+        place: Place::Tool(install_of(real)?),
+        kind: "Node.js",
+    })
+}
+
 /// Look for the usual tools and package caches.
 pub fn look(m: &Machine) -> Look {
     let mut out = Look::default();
@@ -176,14 +188,8 @@ pub fn look(m: &Machine) -> Look {
     if let Some((at, real)) = m.on_path(&["node"]) {
         if is_snap(&at, &real) {
             out.notes.push(("Node.js", format!("{} is a snap, which does not start inside the sandbox; a Node.js installed another way (nvm, a release archive) does", at.display())));
-        } else if !system_shows(&real) {
-            if let Some(dir) = install_of(&real) {
-                out.found.push(Found {
-                    what: format!("Node.js ({})", at.display()),
-                    place: Place::Tool(dir),
-                    kind: "Node.js",
-                });
-            }
+        } else if let Some(f) = node_found(&at, &real) {
+            out.found.push(f);
         }
     }
     let npm = (m.var)("npm_config_cache")
@@ -582,19 +588,26 @@ mod tests {
 
     #[test]
     fn a_node_the_sandbox_shows_already_is_not_offered() {
-        let base = scratch("sys");
-        let home = base.join("home");
-        std::fs::create_dir_all(&home).unwrap();
-        let var = |n: &str| (n == "PATH").then(|| "/usr/bin:/bin".to_string());
-        let l = look(&Machine {
-            home: &home,
-            var: &var,
-        });
-        assert!(!l
-            .found
-            .iter()
-            .any(|f| f.kind == "Node.js" && matches!(f.place, Place::Tool(_))));
-        let _ = std::fs::remove_dir_all(&base);
+        // Decided on the paths alone: the machine's own /usr/bin/node may lead anywhere (a CI runner's leads to
+        // its tool cache), so this does not look at it.
+        let p = Path::new;
+        assert!(node_found(p("/usr/bin/node"), p("/usr/bin/node")).is_none());
+        assert!(node_found(p("/usr/bin/node"), p("/usr/lib/node/bin/node")).is_none());
+        assert!(node_found(p("/bin/node"), p("/bin/node")).is_none());
+        let local = node_found(p("/usr/bin/node"), p("/usr/local/lib/node22/bin/node")).unwrap();
+        assert_eq!(
+            local.place,
+            Place::Tool(PathBuf::from("/usr/local/lib/node22"))
+        );
+        let opt = node_found(
+            p("/usr/bin/node"),
+            p("/opt/hostedtoolcache/node/22/x64/bin/node"),
+        )
+        .unwrap();
+        assert_eq!(
+            opt.place,
+            Place::Tool(PathBuf::from("/opt/hostedtoolcache/node/22/x64"))
+        );
     }
 
     #[test]
