@@ -939,8 +939,8 @@ impl Engine {
     }
 
     /// Whether `host:port` is this program's own page: its port, on a name or address of this machine that the page
-    /// may listen on (loopback, `localhost`, every address, the host it was started with, or a name whose addresses
-    /// are among these). A model server's address must never be this page, which answers an agent's requests and
+    /// may listen on (loopback, `localhost`, every address, the host it was started with, any address of this
+    /// machine when that is every address, or a name whose addresses are among these). A model server's address must never be this page, which answers an agent's requests and
     /// takes no password from this machine.
     pub(crate) fn is_this_page(&self, host: &str, port: u16) -> bool {
         let started = |key: &str| {
@@ -1858,34 +1858,39 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
 }
 
 /// Whether `host`, on the page's port, is the page: `localhost` or a name under it, a loopback address or "every
-/// address", the host the page was started with (`started`), or a name whose addresses, looked up as the proxy looks
-/// them up, include a loopback one or "every address", or the address the page was started on. A name is looked up
-/// only here, when the port is the page's.
+/// address", the host the page was started with (`started`, read as the start reads it), or a name whose addresses,
+/// looked up as the proxy looks them up, include one of these. A page started on every address (`0.0.0.0`, `[::]`)
+/// is reached on each address of this machine's interfaces as well, its address on the network among them. A name is
+/// looked up only here, when the port is the page's.
 fn names_the_page(host: &str, port: u16, started: Option<&str>) -> bool {
     use std::net::{IpAddr, ToSocketAddrs};
     let host = host
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_ascii_lowercase();
-    let inner = |ip: IpAddr| {
+    let started_ip = started
+        .and_then(|h| crate::settings::parse_host(h).ok())
+        .map(|ip| ip.to_canonical());
+    let every = started_ip.is_some_and(|ip| ip.is_unspecified());
+    let page = |ip: IpAddr| {
         let ip = ip.to_canonical();
-        ip.is_loopback() || ip.is_unspecified()
+        ip.is_loopback()
+            || ip.is_unspecified()
+            || Some(ip) == started_ip
+            || (every && proxy::is_this_machine(ip))
     };
     if host == "localhost" || host.ends_with(".localhost") {
         return true;
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return inner(ip) || started.and_then(|h| h.parse::<IpAddr>().ok()) == Some(ip);
+        return page(ip);
     }
     if started.is_some_and(|h| h.eq_ignore_ascii_case(&host)) {
         return true;
     }
-    let started_ip = started.and_then(|h| h.parse::<IpAddr>().ok());
     (host.as_str(), port)
         .to_socket_addrs()
-        .is_ok_and(|mut addrs| {
-            addrs.any(|a| inner(a.ip()) || Some(a.ip().to_canonical()) == started_ip)
-        })
+        .is_ok_and(|mut addrs| addrs.any(|a| page(a.ip())))
 }
 
 #[cfg(test)]
@@ -1962,6 +1967,34 @@ mod tests {
         // Another machine's address, and a name that is no machine's, are not.
         assert!(!names_the_page(&lan, 7480, None));
         assert!(!names_the_page("nowhere.invalid", 7480, None));
+    }
+
+    /// A page started on every address (`0.0.0.0`, `[::]`) is reached on each address of this machine, its address
+    /// on the network among them: that address, or a name that resolves to it, is the page too. And the host it was
+    /// started with is read as the start reads it, brackets and all.
+    #[test]
+    fn a_page_on_every_address_is_reached_on_this_machines_network_address() {
+        let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        if probe.connect("192.0.2.1:9").is_ok() {
+            let own = probe.local_addr().unwrap().ip();
+            if !own.is_unspecified() && !own.is_loopback() {
+                let own = own.to_string();
+                for every in ["0.0.0.0", "[::]", "::"] {
+                    assert!(names_the_page(&own, 7480, Some(every)), "{own} on {every}");
+                }
+                assert!(!names_the_page(&own, 7480, Some("127.0.0.1")), "{own}");
+                assert!(!names_the_page(&own, 7480, None), "{own}");
+            }
+        }
+        // An address of no interface here is not the page, however the page was started.
+        assert!(!names_the_page("93.184.216.34", 7480, Some("0.0.0.0")));
+        let v6 = "2001:db8::5";
+        assert!(names_the_page(v6, 7480, Some(&format!("[{v6}]"))));
+        assert!(names_the_page(
+            &format!("[{v6}]"),
+            7480,
+            Some(&format!("[{v6}]"))
+        ));
     }
 
     #[test]

@@ -26,8 +26,8 @@ copy of your files. What it wrote comes back through one checked path, and you r
    the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one
    (where a cloud answers metadata requests) or a multicast one, whatever DNS says the name is: only an address
-   written in the list, or `localhost`, reaches those. A list that names this page's own port is refused when the
-   session would start (409), as a model server on it is (below). Both have a test (`crates/proxy`, `crates/workroom/tests/flow_local_models.py`).
+   written in the list reaches those, and `localhost` (or a name under it) reaches loopback alone. A list that names
+   this page's own port is refused when the session would start (409), as a model server on it is (below). Both have a test (`crates/proxy`, `crates/workroom/tests/flow_local_models.py`).
    A task chosen to run as an account, a second login of the same program
    ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
    local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
@@ -102,6 +102,32 @@ a program, and its status says what was wrong (`engine::not_found`, `bad_input`,
 
 Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so
 a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
+
+Who the page answers without its password (`api.rs`, `own`): a program of the user who started Workroom, by the
+kernel's table of sockets, whose request is addressed to `127.0.0.1` or `localhost` at the page's port and carries
+no header a proxy adds (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`). Every other request signs
+in with the page password, or is refused when there is none. What holds the door before a request is let in:
+
+- **A large body is for a request let in alone.** A request's body is read before it is answered, so one that is
+  not this user's own by that same rule, and comes from no browser signed in now, may send at most 16 KB (a
+  password or a setup code). A proxy of this user's, or a name made to point at 127.0.0.1, gets no more. A test in
+  `api.rs` holds it on the function `handle` uses.
+- **No one address holds every connection.** At most 256 connections are served at once; one more is closed
+  unanswered. An address other than this user's own programs on this machine holds at most 32 of them (an IPv6
+  address is counted by its /64, the block one network is given), and all such addresses together at most 224, so
+  32 are kept for the page on this machine. A request's head must arrive within 10 seconds and its body at a
+  steady pace (the 408 above), so a slow sender gives its connection back. What this does not hold: a proxy in
+  front of Workroom that runs as this user on this machine is counted as this user, so whoever it serves shares
+  the room kept for this user; the proxy's own limits are what hold them apart. A test in `api.rs` holds the
+  shares.
+- **Wrong passwords are checked only so often.** Each address gets 5 tries a minute and 30 an hour, all addresses
+  together 300 an hour; past that a sign-in (or a setup code) is answered 429 unchecked. An IPv6 address is counted
+  by its /64, so the many addresses of one network are one guesser. A right password is not counted. This user's
+  own browser on this machine needs no password and is never stopped by any of it, so the person can always reach
+  the page there (or run `workroom password set`). What this does not hold: behind a reverse proxy on this machine
+  every browser it serves comes from the proxy's address, so they share one address's tries, and one stranger's
+  wrong guesses make the others wait too. Workroom does not take the proxy's `X-Forwarded-For` as the address: it
+  has no way to know which proxy to believe. Tests in `api.rs` hold it.
 
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied
@@ -296,7 +322,7 @@ above. What is promised of it:
 - **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
   asked for (`api.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
   no route of `/api/`, no file of the page. What guards it, in order: a body over 256 KB is refused before it is
-  kept; each hook takes at most 30 signed requests a minute (unsigned ones are only counted, so they cannot lock the sender out); its time must be
+  kept, and for an id that is no hook's, a body over 16 KB (what a browser that has not signed in may send); each hook takes at most 30 signed requests a minute (unsigned ones are only counted, so they cannot lock the sender out); its time must be
   within five minutes of this machine's; it must carry a Standard Webhooks signature (HMAC-SHA256 under the
   hook's key over `id.timestamp.body`, the time included, compared in constant time); and a `webhook-id` that was taken makes
   nothing a second time (kept in the database for as long as its time would still be taken).
@@ -422,8 +448,9 @@ What is promised of it:
   counted under the server's name, as a tunnel is; the requests inside one connection are not counted one by one,
   as the bytes inside a tunnel are not read.
 - **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
-  address, or the host the page was started on, or a name that resolves to one of these, is refused when the session
-  would start (409): the page takes no password from this machine and answers the agent's own permission requests,
+  address, or the host the page was started on (for a page started on every address, any address of this machine's
+  interfaces, its address on the network among them), or a name that resolves to one of these, is refused when the
+  session would start (409): the page takes no password from this machine and answers the agent's own permission requests,
   so an agent joined to it could approve itself. A test in `crates/workroom/tests/flow_local_models.py` holds it. And a server's name is joined
   as a listed name is (step 4 above): never to an address of this machine, whatever DNS says, unless the name is an
   address or `localhost`. A test in `crates/proxy` holds that.
@@ -472,7 +499,9 @@ is added. This is the one place where the proxy reads what passes and adds to it
 - **The key goes to one place, in one header.** The file holds the host, the port and the header the key was set
   for, and the key is given out only for those: an account changed to name another place or header has no key
   until the person sets it again. The proxy has that one place for the session; the session has no tunnel, the
-  place itself included, and a plain request that names a place is refused as before.
+  place itself included, and a plain request that names a place is refused as before. The place's name is joined
+  as a listed name is (step 4 above): a name whose DNS answer is an address of this machine or a link-local one is
+  refused (403), so the key is not sent there. A test in `crates/proxy` holds it.
 - **Only to a server whose certificate is checked.** The proxy speaks TLS 1.2 or 1.3 itself (rustls) and checks
   the certificate against the machine's certificate authorities and the place's name before a byte of a request
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only

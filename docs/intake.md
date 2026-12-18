@@ -130,14 +130,15 @@ To check your own signing: the key `whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw`, the
 | `401 {"error": "not taken"}` | no hook of that id, a hook with no key, a header missing or unreadable, a time more than five minutes from this machine's, or no signature that matches. The words are the same for all of them |
 | `405` | not a `POST` |
 | `409` | the signature was right and no item could be made: the hook's project or workflow is gone or cannot be used. The answer says which |
-| `413` | the body is over 256 KB |
+| `413` | the body is over 256 KB (over 16 KB for an id that is no hook's) |
 | `429` | more than 30 signed requests to this hook in a minute |
 
 ## What guards the address
 
 In the order they are applied:
 
-1. **Size.** A request that declares a body over 256 KB is refused before its body is kept.
+1. **Size.** A request that declares a body over 256 KB is refused before its body is kept. For an id that names
+   no hook, the most is 16 KB, as for any request that has not signed in.
 2. **Time.** The request's time is within five minutes of this machine's clock, either way.
 3. **Signature.** HMAC-SHA256 under the hook's key over the id, the time and the body, compared in constant time.
    The time is among what is signed, so it cannot be changed without the key.

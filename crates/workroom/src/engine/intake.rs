@@ -951,11 +951,20 @@ impl Engine {
     /// A request to a hook declared more than a hook takes, and was not read: counted, as any refused one. It is
     /// not signed as far as anyone knows, so it uses up nothing of the hook's limit, which is for signed requests.
     pub(crate) fn hook_too_large(&self, id: &str) {
-        let known = hooks::id_ok(id) && self.agents().hooks.contains_key(id);
-        let name = if known { id } else { hooks::UNKNOWN };
+        let name = if self.has_hook(id) {
+            id
+        } else {
+            hooks::UNKNOWN
+        };
         lock(&self.intake)
             .counters
             .refused(name, "too large", now());
+    }
+
+    /// Is there a hook of this id? Asked before a request's body is read: only a hook that is there takes a hook's
+    /// size of body.
+    pub(crate) fn has_hook(&self, id: &str) -> bool {
+        hooks::id_ok(id) && self.agents().hooks.contains_key(id)
     }
 
     /// Are there hooks at all? Asked before a request from another account of this machine is read.

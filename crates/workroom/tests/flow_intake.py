@@ -140,6 +140,15 @@ def intake(base, others):
               and (n["taken"], n["refused"]) == (0, 9) and counts["unknown_since_start"]["refused"] == 2 and n["last_refusal"] == "too large",
               "a request over 256 KB is refused though its signature is right; every refusal is counted and none is in the record or makes anything",
               f"{s_big} {said_big} {s_get} {json.dumps(counts)[:400]} record {len(h.entries()) - before}")
+        # Only a hook that is there takes a hook's 256 KB: a path that names none takes what a request that has not
+        # signed in may send, so made-up ids hold no more of the server than any stranger's request.
+        mid = b"{\"pad\": \"" + b"x" * (20 * 1024) + b"\"}"
+        s_none, said_none = post("/hooks/nobody", mid, signed(secret, mid, "msg_mid"))
+        s_there, _ = post("/hooks/inbox", mid, signed(new_key(), mid, "msg_mid2"))
+        unknown = h.ok("GET", "/api/hooks")["unknown_since_start"]
+        check(s_none == 413 and s_there == 401 and unknown["refused"] == 3,
+              "a body over 16 KB for a hook that is not there is refused before it is read, and counted; a hook that is there reads it",
+              f"{s_none} {said_none} {s_there} {unknown}")
 
         # Taken: one item, held.
         s, said = post("/hooks/inbox", body, signed(secret, body, "msg_1"))
