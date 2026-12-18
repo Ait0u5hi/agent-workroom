@@ -11,6 +11,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   there is one), so a command that restarts Workroom is not cut off, and the Workroom running when it ends says how it
   ended in the task's conversation. Ended after an hour. Empty for every project until set. The record has
   `project.after_finish`, `task.after_finish_start` and `task.after_finish`.
+- `workroom doctor` and the checks of a new project's folder no longer leave out a tool they found but cannot show
+  to agents (a Node.js inside a private folder such as one holding an agent's sign-in): they say it was found, why the
+  sandbox cannot be shown it, and how to install it in a folder of its own instead.
 - Git works inside the sandbox, read-only: an agent's commands (and a project's check) can run `git status`, `git
   diff`, `git log`, `git ls-files` and `git blame` on the task's work, with the repository's branches, history and
   tags. They read a view Workroom lays out at the task's commit before each turn; nothing in it can be written, the
