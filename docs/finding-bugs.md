@@ -31,6 +31,10 @@ handler directly passes while the button, the menu or the paste does nothing.
   test that does it through the browser, with the events a person's browser sends, and checks what the person would
   see.
 - When a bug is found by hand, the fix's test reproduces the person's steps, and fails without the fix.
+- A step that uses something browsers keep for secure pages (the clipboard, random ids, the microphone, notifications)
+  is also checked at a plain-http address that is not this machine's own name, as another computer on the network
+  sees the page. Every other check opens the page at 127.0.0.1, which browsers count as secure, so they cannot see
+  what breaks there.
 
 The person actions covered so far, and their tests:
 
@@ -47,6 +51,7 @@ The person actions covered so far, and their tests:
 | Preview a changed Markdown, CSV or picture file in Review & finish | `crates/workroom/tests/pages-task.mjs` |
 | Add a network place bare or from a preset; pick a read-only folder | `crates/workroom/tests/pages-network.mjs` |
 | Add a folder of documents in a synced folder | `crates/workroom/tests/pages-folders.mjs` |
+| Attach files and press Copy at a plain-http network address | `crates/workroom/tests/pages-plain-http.mjs` |
 
 Add a row when you add such a test.
 
@@ -76,3 +81,22 @@ long, new features wait until it is short again.
 
 When Workroom is used to work on this repository, the project's check command runs the whole workspace's tests and
 clippy, not one crate, and commands the agent runs are asked about, not allowed by default.
+
+## 9. A flaky check is a bug
+
+A check that fails and then passes on a second run is a bug, most often in the server and not in the test: under four
+jobs at once, several checks that looked flaky turned out to be races in the server (two writes not in one database
+step, an event numbered outside its lock).
+
+- Run a failed job again at most once. If it passes, add the check to the list below in the same pull request, with
+  what it printed.
+- Fix the cause, in the server or in what the test waits for. Never add a sleep, a retry or a longer timeout to hide
+  it, and never take a check out of the run.
+- Take a check off the list in the pull request that fixes it.
+
+Flaky checks with no cause found yet:
+
+| Check | What it printed | Seen |
+| --- | --- | --- |
+| `crates/workroom/tests/pages-bell.mjs` | `append failed: anchor copy: database is locked` | once, passed on a second run |
+| `crates/workroom/tests/page.mjs`, the context ring | the ring's numbers missing or not yet `/ 400K` when read | several times; a wait was added, cause not found |
