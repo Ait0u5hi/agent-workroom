@@ -78,6 +78,8 @@ impl Engine {
                     .spawn(move || me.children_check(id));
             }
         }
+        // A task whose blockers all ended meanwhile gets its `unblocked`, as above.
+        self.unblocked_recover();
         // A message still open for an item that has ended (it ended while Workroom was stopped, or under a version
         // that left its messages open) is closed now, with why, as it is when an item ends: it would otherwise sit in
         // Needs you, where Release is refused, and a sender that asked would never hear.
