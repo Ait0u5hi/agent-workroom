@@ -209,3 +209,110 @@ fn a_base_is_not_moved_where_something_would_be_lost() {
     );
     assert_eq!(head_of(&project, "main").unwrap(), mine);
 }
+
+#[test]
+fn a_base_ahead_of_its_remote_with_nothing_to_bring_in_is_up_to_date() {
+    let (_temp, _seed, project, up, _push) = behind_by("ffahead");
+    std::fs::write(project.join("own.txt"), "own\n").unwrap();
+    commit_all(&project, "own", "test").unwrap().unwrap();
+    let mine = head_of(&project, "main").unwrap();
+    assert_eq!(
+        fast_forward(&project, "main", &up).unwrap(),
+        FastForward::UpToDate
+    );
+    assert_eq!(
+        bring_up_to_date(&project, "main", &up).unwrap(),
+        FastForward::UpToDate
+    );
+    assert_eq!(head_of(&project, "main").unwrap(), mine);
+}
+
+#[test]
+fn a_base_with_commits_of_its_own_gets_its_remote_merged_in_and_keeps_them() {
+    let (_temp, seed, project, up, push) = behind_by("ffmerge");
+    // Work finished here (a task merged into main) that the remote has not got yet, and two commits on the remote.
+    std::fs::write(project.join("own.txt"), "own\n").unwrap();
+    commit_all(&project, "own", "test").unwrap().unwrap();
+    push("a.txt");
+    push("b.txt");
+    fetch_upstream(&project, &up, std::time::Duration::from_secs(20)).unwrap();
+    let mine = head_of(&project, "main").unwrap();
+    let theirs = head_of(&seed, "main").unwrap();
+    let got = bring_up_to_date(&project, "main", &up).unwrap();
+    let FastForward::Merged {
+        from,
+        to,
+        count,
+        own,
+    } = got
+    else {
+        panic!("not merged: {got:?}");
+    };
+    assert_eq!((from.as_str(), count, own), (mine.as_str(), 2, 1));
+    assert_eq!(head_of(&project, "main").unwrap(), to);
+    let parents = git(&project, &["rev-list", "--parents", "-n", "1", &to]).unwrap();
+    assert_eq!(
+        parents.split_whitespace().skip(1).collect::<Vec<_>>(),
+        vec![mine.as_str(), theirs.as_str()],
+        "a merge commit: the base's own commit first, the remote's second"
+    );
+    assert!(git(&project, &["log", "-1", "--format=%s", &to])
+        .unwrap()
+        .contains("Merge origin/main into main"));
+    assert_eq!(behind_upstream(&project, "main", &up).unwrap(), 0);
+    assert_eq!(
+        std::fs::read_to_string(project.join("b.txt")).unwrap(),
+        "b.txt from origin\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("own.txt")).unwrap(),
+        "own\n"
+    );
+    assert_eq!(
+        git(&project, &["status", "--porcelain"]).unwrap().trim(),
+        ""
+    );
+    assert_eq!(
+        bring_up_to_date(&project, "main", &up).unwrap(),
+        FastForward::UpToDate
+    );
+}
+
+#[test]
+fn a_merge_of_the_remote_that_conflicts_is_taken_back() {
+    let (_temp, _seed, project, up, push) = behind_by("ffconflict");
+    std::fs::write(project.join("a.txt"), "the base's own a\n").unwrap();
+    commit_all(&project, "own a", "test").unwrap().unwrap();
+    push("a.txt");
+    fetch_upstream(&project, &up, std::time::Duration::from_secs(20)).unwrap();
+    let mine = head_of(&project, "main").unwrap();
+    let why = bring_up_to_date(&project, "main", &up).unwrap_err();
+    assert!(
+        why.contains("main has 1 commit of its own that origin/main does not have"),
+        "{why}"
+    );
+    assert!(
+        why.contains("origin/main conflicts with main in: a.txt"),
+        "{why}"
+    );
+    assert_eq!(head_of(&project, "main").unwrap(), mine);
+    assert_eq!(
+        git(&project, &["status", "--porcelain"]).unwrap().trim(),
+        ""
+    );
+    assert!(
+        merge_head(&project).is_none(),
+        "no merge is left in progress"
+    );
+    // A change not committed in the way of the merge is said, and nothing is tried.
+    std::fs::write(project.join("a.txt"), "edited, not committed\n").unwrap();
+    let why = bring_up_to_date(&project, "main", &up).unwrap_err();
+    assert!(
+        why.contains("changes that are in no commit") && why.contains("Then press Update again"),
+        "{why}"
+    );
+    assert_eq!(
+        std::fs::read_to_string(project.join("a.txt")).unwrap(),
+        "edited, not committed\n"
+    );
+}

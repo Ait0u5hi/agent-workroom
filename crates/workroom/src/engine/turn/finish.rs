@@ -42,8 +42,10 @@ impl Engine {
         });
         let result = end.result.as_ref();
         let is_error = result.is_some_and(|r| r["is_error"].as_bool().unwrap_or(false));
-        let ok =
-            result.is_some() && !is_error && (end.outcome == Some(Outcome::Program(0)) || lingered);
+        // A program kept ready after its answer has not ended: its turn went as one that ended well does.
+        let ok = result.is_some()
+            && !is_error
+            && (end.outcome == Some(Outcome::Program(0)) || lingered || end.parked);
         // The sandbox refused the program or ended before it started (its socket was gone, say): the agent did
         // nothing and used nothing, and the meter says so, so that no budget counts it as a turn.
         let never_started = !stopped
@@ -442,6 +444,12 @@ impl Engine {
         if lost {
             self.emit(task_id, sid, "note", json!({"text": "The agent could not find its earlier conversation. The next prompt starts a new one in the same worktree."}));
         }
+        // A program kept after a turn that failed after all (its work not brought out or not committed) is not
+        // kept: the next turn starts afresh, as after any failed one.
+        let kept_ready = end.parked && state == "done";
+        if end.parked && !kept_ready {
+            self.warm_end(live);
+        }
         self.note(
             task_id,
             "workroom",
@@ -453,7 +461,7 @@ impl Engine {
                 // What the program itself reported for the turn, as the meter keeps it: null is "it did not say".
                 "usage": reported.json(), "account": self.agent_id(task_id),
                 "head_start": ctx.head, "head_end": head_end,
-                "started_again": retry,
+                "started_again": retry, "kept_ready": kept_ready,
             }),
         );
         if retry {

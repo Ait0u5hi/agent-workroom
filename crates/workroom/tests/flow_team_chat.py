@@ -1,7 +1,7 @@
 """The flow check's `team_chat` part, in a Workroom of its own: `flow.py WORKROOM --only team_chat` runs it alone.
 What the parts share is in flowlib.py."""
-import re, shutil, sqlite3, time
-from flowlib import check, idle, until, Workroom
+import json, re, shutil, sqlite3, time
+from flowlib import check, idle, says, until, Workroom
 
 
 def team_chat(base, others):
@@ -109,11 +109,13 @@ def team_chat(base, others):
     n = len(v["lines"])
     # (The stand-in agent says what a `say` line says, so each answer carries one `say` fewer for the next.)
     h.ok("POST", f"/api/rooms/{rid}/say", {"text": "@alpha\n" + "say " * 15 + "your turn @beta and @alpha"})
-    v = room_wait(rid, lambda v: any(l["extra"].get("kind") == "capped" for l in v["lines"][n:]), secs=90)
+    # Waited for until the room has settled too: the stop line can come in a moment before the last answer is put away.
+    v = room_wait(rid, lambda v: any(l["extra"].get("kind") == "capped" for l in v["lines"][n:]) and settled(v), secs=90)
     answers = [l for l in v["lines"][n:] if l["who"] == "agent"]
     check(len(answers) == 12 and v["lines"][-1]["text"].startswith("Stopped after 12 answers to one message.") and v["next"] == []
           and v["answering"] is None,
-          "agents that keep asking each other are stopped after twelve answers to one message", str(said(v)[n:])[-3:])
+          "agents that keep asking each other are stopped after twelve answers to one message",
+          f"{len(answers)} answers, next={v['next']}, answering={v['answering']}, last={str(said(v)[n:])[-300:]}")
 
     # An @handle nobody in the room has is refused, and nothing is said.
     n = len(v["lines"])
@@ -123,6 +125,30 @@ def team_chat(base, others):
     check(status == 400 and "nobody in this team chat is @gamma" in got.get("error", "") and "@alpha, @beta" in got["error"]
           and status2 == 400 and status3 == 400 and len(h.ok("GET", f"/api/rooms/{rid}")["lines"]) == n,
           "a message to an agent who is not in the room, an empty one and a too long one are refused", str(got))
+    # Files and pictures go with a message to the agents it is for, as with a task's: the picture as a picture, the
+    # text file in the words. The room shows them by name, never their contents, and a picture alone is a message.
+    png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    h.ok("POST", f"/api/rooms/{rid}/say", {"text": "@beta\nblocks\nattached", "attachments": [
+        {"name": "screen.png", "type": "image/png", "data": png}, {"name": "notes.txt", "text": "remember the fern"}]})
+    v = room_wait(rid, lambda v: len(v["lines"]) > n + 2 and settled(v))
+    person = v["lines"][n]
+    beta_said = says(h.task(chats["beta"]))
+    check([a["name"] for a in person["extra"].get("attachments", [])] == ["screen.png", "notes.txt"] and "attached" not in person["extra"]
+          and png not in json.dumps(v) and any("images: image/png" in x for x in beta_said)
+          and any("notes.txt in the message" in x for x in beta_said)
+          and not any(l.get("name") == "Alpha" for l in v["lines"][n:]),
+          "a team chat message's picture and text file go to the agent it names, and the room lists them by name only",
+          json.dumps(said(v)[n:])[:700] + json.dumps(person["extra"])[:300])
+    told = [e["data"]["text"] for e in h.task(chats["beta"])["events"] if e["kind"] == "prompt"][-1]
+    check("(Attached: screen.png, notes.txt)" in told, "the agent is told which files came with the person's line", told[-500:])
+    check(png not in json.dumps(h.entries()) and "remember the fern" not in json.dumps(h.entries()),
+          "the record keeps no attached contents", "")
+    n = len(v["lines"])
+    h.ok("POST", f"/api/rooms/{rid}/say", {"text": "", "attachments": [{"name": "only.png", "type": "image/png", "data": png}]})
+    v = room_wait(rid, lambda v: len(v["lines"]) > n + 1 and settled(v))
+    check(v["lines"][n]["who"] == "person" and v["lines"][n]["text"] == "" and v["lines"][n]["extra"]["attachments"][0]["name"] == "only.png",
+          "a picture alone is a message to a team chat", json.dumps(said(v)[n:])[:400])
+    n = len(v["lines"])
     status, got = h.call("POST", f"/api/rooms/{rid}/say", {"text": "@alpha and @nobdy, then @Other: say hi"})
     check(status == 400 and "nobody in this team chat is @nobdy or @other" in got.get("error", "")
           and len(h.ok("GET", f"/api/rooms/{rid}")["lines"]) == n,
@@ -152,7 +178,7 @@ def team_chat(base, others):
     entries = h.entries()
     acts = [e["action"] for e in entries if e["subject"] == f"room/{rid}"]
     make = next(e for e in entries if e["action"] == "room.make")
-    check(acts.count("room.make") == 1 and acts.count("room.say") == 5 and acts.count("room.turn") >= 18 and acts.count("room.stop") == 1
+    check(acts.count("room.make") == 1 and acts.count("room.say") == 7 and acts.count("room.turn") >= 18 and acts.count("room.stop") == 1
           and make["detail"]["agents"] == ["alpha", "beta"] and sorted(make["detail"]["chats"]) == sorted(chats.values())
           and all(e["actor"] == "person" for e in entries if e["action"] in ("room.make", "room.say", "room.stop")),
           "the record has the room, the person's messages and stop, and each answer", str(acts)[:400])

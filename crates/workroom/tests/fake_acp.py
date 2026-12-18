@@ -5,6 +5,8 @@ output. It calls no model and needs no network; it needs a sign-in only when tol
 
 What it does is written in the prompt, one command a line; other lines are ignored:
   say TEXT                 an answer in words, sent in two parts
+  pid                      say a name made for this run and how many prompts it has answered (more than one when
+                           Workroom keeps it ready between turns, `agent.warm_minutes`)
   think TEXT               a thought
   write PATH TEXT          ask to edit, and write the file if allowed
   writenow PATH TEXT       write the file without asking (as an agent in an "accept edits" mode would)
@@ -18,6 +20,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   signin                   say whether the sign-in link in its home folder leads to a file it can read
   blocks                   say what kinds of parts the prompt had (an image with its type, a resource link with its
                            name) and the model, thinking level and mode its conversation is set to
+  attached                 say the files and pictures the prompt's text says were attached, and for each saved in the
+                           working folder whether it is there and its size
   cost AMOUNT [UNIT]       this turn costs so much: the report after the prompt (usage_update) then names what the
                            conversation has cost so far, in UNIT (USD when left out). Without it no cost is reported
   mcp                      say which MCP servers its conversation was opened with (`mcpServers` of `session/new` or
@@ -43,6 +47,8 @@ standard error. Started with `--sign-in PATH` (a path below its home folder), `s
 real agent that is not signed in does. Started with `--mcp-http`, it says at `initialize` that it takes MCP servers
 over HTTP (`mcpCapabilities.http`); every ACP agent takes one that is a program. Started with `--slow-init`, it waits
 three seconds before it answers `initialize`, so a test can change the settings while a turn starts. Started with
+`--no-images`, it says at `initialize` that it takes no images (`promptCapabilities.image` false), as an agent on a
+model that reads none does. Started with
 `--empty-mcp-config`, it writes an empty `.gemini/config/mcp_config.json` in its home folder as it starts, as
 Antigravity CLI does each time.
 """
@@ -57,6 +63,8 @@ if "--empty-mcp-config" in args:
     os.makedirs(os.path.join(home, ".gemini", "config"), exist_ok=True)
     open(os.path.join(home, ".gemini", "config", "mcp_config.json"), "w").close()
 offered = {}
+# What this run has done, apart from its conversations: the prompts it answered.
+run = {"prompts": 0, "id": uuid.uuid4().hex[:8]}
 old_lists = "--old-lists" in args
 config = {"model": "fast", "think": "low", "mode": "default"}
 conversation = None
@@ -207,6 +215,7 @@ def run_prompt(msg):
     blocks = msg["params"]["prompt"]
     prompt = "".join(p.get("text", "") for p in blocks if p.get("type") == "text")
     conversation["turns"] += 1
+    run["prompts"] += 1
     conversation["prompts"].append(prompt)
     save()
     if any(l.strip() == "silent" for l in prompt.split("\n")):
@@ -228,6 +237,8 @@ def run_prompt(msg):
         verb, _, rest = line.partition(" ")
         if verb == "say":
             last = rest; say(sid, rest)
+        elif verb == "pid":
+            last = f"process {run['id']}, prompt {run['prompts']} of this run"; say(sid, last)
         elif verb == "think":
             update(sid, {"sessionUpdate": "agent_thought_chunk", "content": {"type": "text", "text": rest}})
         elif verb in ("write", "writenow"):
@@ -276,6 +287,20 @@ def run_prompt(msg):
         elif verb == "blocks":
             kinds = [p["type"] + (f" {p['mimeType']}" if p["type"] == "image" else f" {p.get('name')}" if p["type"] == "resource_link" else "") for p in blocks]
             last = f"parts: {', '.join(kinds)}; model {config['model']}, thinking {config['think']}, mode {config['mode']}"; say(sid, last)
+        elif verb == "attached":
+            found = []
+            for line in prompt.split("\n"):
+                head = next((h for h in ("[File attached by the person: ", "[Picture attached by the person: ") if line.startswith(h)), None)
+                if head is None:
+                    continue
+                name = line[len(head):].split(",")[0].split("]")[0].rstrip(".")
+                if " saved in your working folder at " in line:
+                    path = line.split(" saved in your working folder at ", 1)[1].split(" (", 1)[0]
+                    full = os.path.join(os.getcwd(), path)
+                    found.append(f"{name} at {path}: " + (f"{os.path.getsize(full)} bytes" if os.path.isfile(full) else "missing"))
+                else:
+                    found.append(f"{name} in the message")
+            last = "attached: " + ("; ".join(found) or "none"); say(sid, last)
         elif verb == "mcp":
             last = "mcp servers: " + (", ".join(f"{s.get('name')} ({s.get('type', 'stdio')} {s.get('command') or s.get('url')})" for s in mcp_given) or "none")
             say(sid, last)
@@ -346,7 +371,7 @@ def handle(msg):
         if "--slow-init" in args:
             import time
             time.sleep(3)
-        out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": True},
+        out({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1, "agentCapabilities": {"loadSession": True, "promptCapabilities": {"image": "--no-images" not in args},
                                                                                               "mcpCapabilities": {"http": "--mcp-http" in args, "sse": False}},
              "authMethods": [], "agentInfo": {"name": "fake-acp", "title": "Stand-in ACP agent", "version": "0.1"}}})
     elif method == "session/new":

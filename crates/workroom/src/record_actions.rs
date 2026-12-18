@@ -93,6 +93,10 @@ pub const ACTIONS: &[Action] = &[
         "moved the project's {base} forward to {upstream} ({commits} commits)",
     ),
     a(
+        "project.base_merge",
+        "merged {upstream} into the project's {base} ({commits} commits in, {own} of its own kept)",
+    ),
+    a(
         "project.check_command",
         "set the check command to {command}",
     ),
@@ -250,6 +254,10 @@ pub const ACTIONS: &[Action] = &[
         "the agent's reply was an error: {text}",
     ),
     a("agent.no_reply", "the agent ended its turn without a reply"),
+    a(
+        "agent.kept_ready",
+        "went on in the agent program kept ready since the last turn",
+    ),
     a(
         "agent.sign_in_out",
         "took the agent's sign-in out of the sandbox before the prompt",

@@ -227,16 +227,10 @@ pub(super) fn key_usage(server: &ModelServer) -> Value {
     })
 }
 
-/// Does the person's model server answer? One `GET /v1/models`, from this machine, outside any sandbox, with the
-/// placeholder for a token; the whole of it is given [`SERVER_TIME`]. The status of the answer is read and, for an
-/// answer of 2xx, the names of the models it lists (`models`, at most [`MAX_MODELS_LISTED`]) and whether the account's
-/// model is one of them (`model_listed`); both are left out when the answer holds no list.
-pub(super) fn server_answers(server: &ModelServer) -> Value {
-    let place = server.place();
-    let source = format!("GET {}/v1/models", server.base_url());
-    let until = Instant::now() + SERVER_TIME;
+/// A connection to the person's model server, from this machine, outside any sandbox, made before `until`.
+fn connect(server: &ModelServer, until: Instant) -> Option<TcpStream> {
     let left = || until.saturating_duration_since(Instant::now());
-    let conn = (server.host.as_str(), server.port)
+    (server.host.as_str(), server.port)
         .to_socket_addrs()
         .ok()
         .and_then(|mut addrs| {
@@ -246,7 +240,65 @@ pub(super) fn server_answers(server: &ModelServer) -> Value {
                     .then(|| TcpStream::connect_timeout(&a, wait).ok())
                     .flatten()
             })
-        });
+        })
+}
+
+/// One `GET path` on a plain-HTTP connection to the server, with the placeholder for a token, read until `until`: the
+/// answer's status and the whole of what was read (head and body). The body is read only when `body` says so of the
+/// status, until the server ends it, it is whole, or [`MAX_MODELS_ANSWER`] is read. Err: why there is no answer.
+fn get_on(
+    mut conn: TcpStream,
+    place: &str,
+    path: &str,
+    until: Instant,
+    body: impl Fn(u16) -> bool,
+) -> Result<(u16, Vec<u8>), String> {
+    let left = || until.saturating_duration_since(Instant::now());
+    let ask = format!(
+        "GET {path} HTTP/1.1\r\nHost: {place}\r\nAuthorization: Bearer {PLACEHOLDER_TOKEN}\r\nAccept: \
+         application/json\r\nConnection: close\r\n\r\n"
+    );
+    let _ = conn.set_write_timeout(Some(left().max(Duration::from_millis(1))));
+    if conn.write_all(ask.as_bytes()).is_err() {
+        return Err(format!("{place} closed the connection"));
+    }
+    let mut answer = Vec::new();
+    let mut buf = [0u8; 256];
+    let mut read = |answer: &mut Vec<u8>| -> bool {
+        let wait = left();
+        if wait.is_zero() || conn.set_read_timeout(Some(wait)).is_err() {
+            return false;
+        }
+        match conn.read(&mut buf) {
+            Ok(0) | Err(_) => false,
+            Ok(n) => {
+                answer.extend_from_slice(&buf[..n]);
+                true
+            }
+        }
+    };
+    while !answer.contains(&b'\n') && answer.len() < 1024 && read(&mut answer) {}
+    let Some(status) = status_of(&answer) else {
+        return Err(format!(
+            "{place} gave no HTTP answer within {} seconds",
+            SERVER_TIME.as_secs()
+        ));
+    };
+    if body(status) {
+        while answer.len() < MAX_MODELS_ANSWER && !whole(&answer) && read(&mut answer) {}
+    }
+    Ok((status, answer))
+}
+
+/// Does the person's model server answer? One `GET /v1/models`, from this machine, outside any sandbox, with the
+/// placeholder for a token; the whole of it is given [`SERVER_TIME`]. The status of the answer is read and, for an
+/// answer of 2xx, the names of the models it lists (`models`, at most [`MAX_MODELS_LISTED`]) and whether the account's
+/// model is one of them (`model_listed`); both are left out when the answer holds no list.
+pub(super) fn server_answers(server: &ModelServer) -> Value {
+    let place = server.place();
+    let source = format!("GET {}/v1/models", server.base_url());
+    let until = Instant::now() + SERVER_TIME;
+    let conn = connect(server, until);
     if server.scheme == Scheme::Https {
         return json!({
             "known": false,
@@ -258,65 +310,71 @@ pub(super) fn server_answers(server: &ModelServer) -> Value {
     }
     let no =
         |why: String| json!({"known": true, "source": source, "server_answers": false, "why": why});
-    let Some(mut conn) = conn else {
+    let Some(conn) = conn else {
         return no(format!(
             "{place} took no connection within {} seconds",
             SERVER_TIME.as_secs()
         ));
     };
-    let ask = format!(
-        "GET /v1/models HTTP/1.1\r\nHost: {place}\r\nAuthorization: Bearer {PLACEHOLDER_TOKEN}\r\nAccept: \
-         application/json\r\nConnection: close\r\n\r\n"
-    );
-    let _ = conn.set_write_timeout(Some(left().max(Duration::from_millis(1))));
-    if conn.write_all(ask.as_bytes()).is_err() {
-        return no(format!("{place} closed the connection"));
-    }
-    let mut head = Vec::new();
-    let mut buf = [0u8; 256];
-    while !head.contains(&b'\n') && head.len() < 1024 {
-        let wait = left();
-        if wait.is_zero() || conn.set_read_timeout(Some(wait)).is_err() {
-            break;
-        }
-        match conn.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => head.extend_from_slice(&buf[..n]),
-        }
-    }
-    match status_of(&head) {
-        Some(status) => {
+    match get_on(conn, &place, "/v1/models", until, |s| {
+        (200..300).contains(&s)
+    }) {
+        Ok((status, answer)) => {
             let mut v = json!({
                 "known": true, "source": source, "server_answers": true, "status": status,
                 "ok": (200..300).contains(&status),
             });
-            if (200..300).contains(&status) {
-                // The rest of the answer, until the server ends it, it is whole, or the time is up.
-                while head.len() < MAX_MODELS_ANSWER && !whole(&head) {
-                    let wait = left();
-                    if wait.is_zero() || conn.set_read_timeout(Some(wait)).is_err() {
-                        break;
-                    }
-                    match conn.read(&mut buf) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => head.extend_from_slice(&buf[..n]),
-                    }
-                }
-                if let Some(models) = models_in(&head) {
-                    v["model_listed"] = json!(models.contains(&server.model));
-                    v["models"] = json!(models
-                        .into_iter()
-                        .take(MAX_MODELS_LISTED)
-                        .collect::<Vec<_>>());
-                }
+            if let Some(models) = models_in(&answer).filter(|_| (200..300).contains(&status)) {
+                v["model_listed"] = json!(models.contains(&server.model));
+                v["models"] = json!(models
+                    .into_iter()
+                    .take(MAX_MODELS_LISTED)
+                    .collect::<Vec<_>>());
             }
             v
         }
-        None => no(format!(
-            "{place} gave no HTTP answer within {} seconds",
-            SERVER_TIME.as_secs()
-        )),
+        Err(why) => no(why),
     }
+}
+
+/// Can the account's model read pictures? Asked of a plain-HTTP model server of the person's own with no key, as
+/// llama.cpp's server answers it: `GET /props?model=MODEL` says `modalities.vision`, which is false when the model was
+/// loaded without its vision part (an mmproj file). Such a server answers a picture in a message with an error, and the
+/// turn fails. None: not known (another kind of server, a key account, HTTPS, no answer, no such field); the account's
+/// program is then taken at its word.
+pub(super) fn server_vision(server: &ModelServer) -> Option<bool> {
+    if server.scheme == Scheme::Https || server.key.is_some() || server.model.is_empty() {
+        return None;
+    }
+    // The model's name goes in the query as it is when it holds only letters, digits and `-._:`; else none is named.
+    let named = server
+        .model
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || "-._:".contains(c));
+    let path = if named {
+        format!("/props?model={}", server.model)
+    } else {
+        "/props".to_string()
+    };
+    let until = Instant::now() + SERVER_TIME;
+    let (status, answer) = get_on(
+        connect(server, until)?,
+        &server.place(),
+        &path,
+        until,
+        |s| (200..300).contains(&s),
+    )
+    .ok()?;
+    if !(200..300).contains(&status) {
+        return None;
+    }
+    let (head, body) = split_answer(&answer)?;
+    let body = if header(&head, "transfer-encoding").is_some_and(|t| t.contains("chunked")) {
+        unchunk(body)
+    } else {
+        body.to_vec()
+    };
+    serde_json::from_slice::<Value>(&body).ok()?["modalities"]["vision"].as_bool()
 }
 
 /// An HTTP answer's head and body, when the head has ended.
@@ -593,6 +651,45 @@ mod tests {
             bare.get("model_listed").is_none() && bare.get("models").is_none(),
             "{bare}"
         );
+    }
+
+    /// llama.cpp's server says whether the model it loaded reads pictures (`modalities.vision` of `GET /props`); any
+    /// other answer, or none, says nothing.
+    #[test]
+    fn a_model_server_says_whether_its_model_reads_pictures() {
+        let props = |vision: &str| -> &'static str {
+            let body = format!(
+                "{{\"model_alias\":\"m\",\"modalities\":{{\"vision\":{vision},\"audio\":false}}}}"
+            );
+            Box::leak(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_boxed_str())
+        };
+        assert_eq!(server_vision(&serve(Some(props("false")))), Some(false));
+        assert_eq!(server_vision(&serve(Some(props("true")))), Some(true));
+        // In chunks, too.
+        let chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n\
+            12\r\n{\"modalities\":{\"vi\r\n\
+            d\r\nsion\":false}}\r\n0\r\n\r\n";
+        assert_eq!(server_vision(&serve(Some(chunked))), Some(false));
+        assert_eq!(
+            server_vision(&serve(Some(
+                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+            ))),
+            None
+        );
+        assert_eq!(
+            server_vision(&serve(Some(
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}"
+            ))),
+            None
+        );
+        assert_eq!(server_vision(&serve(None)), None);
+        // A key account's provider is never asked.
+        let mut keyed = serve(Some(props("false")));
+        keyed.key = Some(agent::server::KeyHeader {
+            header: "x-api-key".into(),
+            api: None,
+        });
+        assert_eq!(server_vision(&keyed), None);
     }
 
     #[test]
