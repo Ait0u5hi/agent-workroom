@@ -4,6 +4,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Sign in, update and install agent programs from Accounts. "Sign in here" runs the program's own sign-in (`claude
+  auth login`, `agy login --no-browser`, `copilot login --device-code`) in a terminal Workroom runs on its machine: a
+  dialog shows the link and code it prints, and takes what it asks back (a code to paste, Copilot's yes to keep the
+  token in its file). A login's menu has Update (the program's own updater), and a program not on the machine has
+  Install (its maker's one-line installer) or a link to its maker's page. Only these fixed commands run; what they
+  print is kept in memory, not in the record, which has that a run started and how it ended.
+
 - Accounts and Agents say that GitHub Copilot CLI is signed in when `copilot login` kept its token in Copilot's own
   `config.json` (a machine with no keyring); before, the row said "Sign-in not known" whatever the file held. Only the
   file's shape is read: whether it names a signed-in account and whether a token entry for it is there. The token is
