@@ -71,6 +71,8 @@ prints it as it is. Another document that names an action names one of these.
 | `goal.remove` | removed the goal {id} | Workroom |
 | `task.create` | new task: {title} | Workroom |
 | `task.goal` | put the task in the goal {goal} | Workroom |
+| `link.add` | linked task {from} to task {to} ({kind}) | Workroom |
+| `link.remove` | took away the link of task {from} to task {to} ({kind}) | Workroom |
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
 | `task.merge` | finished into {into} | Workroom |

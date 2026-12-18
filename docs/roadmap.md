@@ -19,6 +19,8 @@ There are no dates. The order is what the next piece needs.
   tasks choose among that organization's agents, and the record says which organization each step belongs to
   ([agents.md](agents.md#organizations)). In files, on the command line, over the API, and on the page's
   Organizations and Agents views
+- Links between tasks in any projects (blocks, relates, uses), with the `unblocked` workflow trigger and the
+  Overview's list of work that waits on other tasks (docs/links.md).
 - Goals: what work across an organization's projects is for, one file each; a task is in one, its agent is told
   the goal's notes, and agents of one goal may message across projects with `messages.reach` `goal`
   ([goals.md](goals.md)). Over the API and in files
