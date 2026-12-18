@@ -12,6 +12,33 @@ mod stream;
 /// How often a running turn is looked at for `agent.quiet_minutes`.
 const QUIET_LOOK_MS: u64 = 2000;
 
+/// Whether a turn's program still runs, for the threads that look at the turn now and then (its sign-in, its quiet
+/// time). Each waits on it in place of a sleep, so the program's end wakes them all at once: the turn's end is not
+/// held up until each one's next look.
+#[derive(Default)]
+struct Watching {
+    ended: Mutex<bool>,
+    wake: std::sync::Condvar,
+}
+
+impl Watching {
+    /// Wait `every`, or less when the program ends first. Whether it still runs.
+    fn pause(&self, every: Duration) -> bool {
+        let ended = lock(&self.ended);
+        let (ended, _) = self
+            .wake
+            .wait_timeout_while(ended, every, |ended| !*ended)
+            .unwrap_or_else(|e| e.into_inner());
+        !*ended
+    }
+
+    /// The program has ended: every thread that waits is woken.
+    fn end(&self) {
+        *lock(&self.ended) = true;
+        self.wake.notify_all();
+    }
+}
+
 /// The id of Workroom's `initialize` control request to Claude Code, which it answers with its models and commands.
 /// How a turn's outcome names the files that were put back for holding something shaped like a sign-in token.
 const TOKENS_NOT_KEPT: &str = "these files hold what looks like a sign-in token and were not kept";
@@ -843,9 +870,43 @@ fn model_flag<'a>(server: Option<&agent::server::ModelServer>, model: &'a str) -
 
 #[cfg(test)]
 mod tests {
+    use super::Watching;
     use super::{begin_in_db, TurnRow};
     use super::{bridge_named, commit_message, model_flag, takeback_lines, turn_cost};
     use super::{tokens_note_of, TOKENS_NOT_KEPT};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    #[test]
+    fn a_turns_watchers_are_woken_by_its_end_and_not_at_their_next_look() {
+        let watching = Arc::new(Watching::default());
+        let looks = Arc::new(AtomicUsize::new(0));
+        let (w, n) = (watching.clone(), looks.clone());
+        let watcher = std::thread::spawn(move || {
+            while w.pause(Duration::from_secs(30)) {
+                n.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+        std::thread::sleep(Duration::from_millis(50));
+        let started = std::time::Instant::now();
+        watching.end();
+        watcher.join().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            looks.load(Ordering::SeqCst),
+            0,
+            "no look is taken once it ended"
+        );
+        assert!(
+            !watching.pause(Duration::from_secs(30)),
+            "and a later wait returns at once"
+        );
+    }
 
     /// A database with one idle task (1), its idle session (1), and a message (7) that waits in it.
     fn one_task_waiting() -> rusqlite::Connection {

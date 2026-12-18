@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A turn ends as soon as its agent program does: it no longer waits up to two seconds for the threads that watch its
+  quiet time and its sign-in to take their next look (#234).
 - Adding a project by its address, and the fetch of a base's remote branch, no longer wait for an SSH connection kept
   open for later (`ControlPersist`) once git has ended; asking a program on this machine (its version, whether it is
   signed in) likewise answers once the time is up even when it left something running on its output (#231).
