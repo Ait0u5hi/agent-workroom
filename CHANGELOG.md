@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- New workflow > Copy of a workflow whose `schedules:` list is written at the key's own column, or as a flow list
+  over several lines, comments the whole list out; before, only part of it was, and the copy was refused.
 - The Usage page shows the usage when the machine's time zone database does not know the browser's zone: `GET
   /api/usage` counts in the machine's zone then, says it in `tz` and names the unknown one in `tz_unknown`, where it
   answered 400 before.
