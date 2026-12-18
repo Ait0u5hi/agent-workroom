@@ -478,6 +478,11 @@ table.projects td { vertical-align:middle; }
 .cm-chip img { width:22px; height:22px; object-fit:cover; border-radius:4px; }
 .cm-chip .ic { min-width:18px; padding:0 3px; height:18px; border-radius:4px; background:var(--wb-tint); color:var(--wb-bright); display:grid; place-items:center; font-size:10px; font-family:var(--mono); flex:none; }
 .cm-chip button { border:0; background:none; padding:0 4px; color:var(--wb-muted); font-size:14px; line-height:1; }
+/* A held picture shows as itself, large enough to tell which one it is; pressed, it opens larger. */
+.cm-chip.pic { padding:3px 4px 3px 3px; }
+.cm-chip .cm-thumb { border:0; background:none; padding:0; border-radius:6px; cursor:zoom-in; flex:none; display:block; line-height:0; }
+.cm-chip .cm-thumb:focus-visible { outline:2px solid var(--wb-accent); outline-offset:1px; }
+.cm-chip.pic img { width:44px; height:44px; object-fit:cover; border-radius:6px; }
 #task-attach { display:inline-flex; align-items:center; gap:6px; }
 #task-chips { margin:0; }
 .cm-bar { display:flex; align-items:center; gap:4px; flex-wrap:wrap; margin-top:2px; }

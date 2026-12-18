@@ -553,7 +553,7 @@ try {
     && await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).textContent`) === wordsBefore,
     "a picture pasted into the box is attached to the message, shown as the picture, and adds no words", `${await b.text("#cm-chips")} | ${wordsBefore}`);
   // Taken off again with their ×: the messages below go without them.
-  for (let i = 0; i < 4 && await b.evaluate("!!document.querySelector('#cm-chips .cm-chip button')"); i++) { await b.evaluate("document.querySelector('#cm-chips .cm-chip button').click()"); await b.settle(); }
+  for (let i = 0; i < 4 && await b.evaluate("!!document.querySelector('#cm-chips .cm-chip button[aria-label^=Take]')"); i++) { await b.evaluate("document.querySelector('#cm-chips .cm-chip button[aria-label^=Take]').click()"); await b.settle(); }
   ok(await b.evaluate("!document.querySelector('#cm-chips .cm-chip') && document.querySelector('#cm-chips').hidden"), "an attachment is taken off the message with its ×", await b.text("#cm-chips"));
   await b.write(ED, "say from the queue"); await b.click("#followup-send");
   await b.wait("#queue .qi", 5000);

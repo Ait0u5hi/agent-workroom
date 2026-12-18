@@ -29,7 +29,7 @@ fn is_base64(s: &str) -> bool {
 }
 
 /// How many bytes a file sent as base64 has, when it is base64 and not larger than [`MAX_DOC`].
-fn doc_size(data: &str) -> Option<usize> {
+pub(super) fn doc_size(data: &str) -> Option<usize> {
     if data.is_empty() {
         return Some(0);
     }
@@ -272,6 +272,9 @@ impl Engine {
         live: &Live,
         extra: &mut Extra,
     ) {
+        if !extra.images.is_empty() && !self.takes_images(task_id) {
+            self.pictures_as_files(task_id, sid, extra);
+        }
         if extra
             .docs
             .iter()
@@ -309,11 +312,103 @@ impl Engine {
             json!({"session": sid, "what": "attachment", "files": failed}),
         );
     }
+
+    /// Whether the task's agent is given pictures as pictures. Not when its model server said its model reads none
+    /// (asked now when it was not lately: llama.cpp's server refuses the whole message otherwise), nor when the agent
+    /// itself said it takes none, at its last turn or when it was asked. Until anything is known, it is taken to.
+    pub(in crate::engine) fn takes_images(&self, task_id: i64) -> bool {
+        if let Ok(agent) = self.agent_of_task(task_id) {
+            if agent.server.as_ref().and_then(server_vision) == Some(false) {
+                return false;
+            }
+        }
+        let said = self
+            .row("tasks", task_id)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(t["agent_report"].as_str()?).ok());
+        said.is_none_or(|r| r["images"] != json!(false))
+    }
+
+    /// The message's pictures go as files in the work copy, and the task says so.
+    pub(in crate::engine) fn pictures_as_files(&self, task_id: i64, sid: i64, extra: &mut Extra) {
+        let names = extra.images_as_files();
+        if names.is_empty() {
+            return;
+        }
+        self.emit(
+            task_id,
+            sid,
+            "note",
+            json!({"text": format!(
+                "This agent's model cannot be given pictures, so {} went as a file in the work copy, and the agent was told where.",
+                names.join(", ")
+            )}),
+        );
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// For an agent whose model cannot be given pictures, each picture goes as a file in the work copy, named in the
+    /// message as a picture it was not shown, with nothing of it left to send as a picture.
+    #[test]
+    fn pictures_go_as_files_for_a_model_that_reads_none() {
+        let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        let mut e = attachments_of(&json!({"attachments": [
+            {"name": "screen.png", "type": "image/png", "data": png}, {"name": "n.txt", "text": "hi"}]}))
+        .unwrap();
+        assert_eq!(e.images_as_files(), ["screen.png"]);
+        assert!(e.images.is_empty() && e.files.len() == 1 && e.docs.len() == 1);
+        assert!(
+            e.docs[0].picture && e.docs[0].kind == "image/png" && e.docs[0].size == 70,
+            "{:?}",
+            e.docs[0]
+        );
+        let work = testdir::TestDir::new("wr", "pictures");
+        save_docs(work.path(), &mut e.docs);
+        assert_eq!(e.docs[0].at, ".workroom/attachments/screen.png");
+        assert_eq!(
+            std::fs::read(work.path().join(".workroom/attachments/screen.png"))
+                .unwrap()
+                .len(),
+            70
+        );
+        let told = e.text_after("what is wrong here?");
+        assert!(
+            told.contains("[Picture attached by the person: screen.png, saved in your working folder at .workroom/attachments/screen.png (70 bytes, image/png). Your model cannot be given pictures here"),
+            "{told}"
+        );
+        assert!(
+            told.contains("[File attached by the person: n.txt]"),
+            "{told}"
+        );
+        // Nothing to do when there is no picture.
+        assert!(e.images_as_files().is_empty());
+    }
+
+    /// A team chat's agent is given at most a message's worth of files: the newest of each kind are kept.
+    #[test]
+    fn at_most_a_messages_worth_of_files_is_kept_newest_first() {
+        let mut e = Extra::default();
+        for i in 0..5 {
+            e.images
+                .push(("image/png".into(), "AAAA".into(), format!("p{i}.png")));
+            e.files.push((format!("f{i}.txt"), "x".into()));
+        }
+        e.keep_newest(MAX_ATTACHMENTS);
+        let names: Vec<&str> = e
+            .images
+            .iter()
+            .map(|(_, _, n)| n.as_str())
+            .chain(e.files.iter().map(|(n, _)| n.as_str()))
+            .collect();
+        assert_eq!(
+            names,
+            ["p4.png", "f0.txt", "f1.txt", "f2.txt", "f3.txt", "f4.txt"]
+        );
+    }
 
     #[test]
     fn attachments_are_images_or_text_and_never_too_many() {

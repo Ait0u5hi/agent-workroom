@@ -13,10 +13,11 @@ mod offers;
 mod queue;
 
 pub(super) use attachments::attachments_of;
+use attachments::doc_size;
 pub(crate) use offers::fixed_model;
 pub(super) use offers::{
     acp_choices, acp_offer, claude_context, claude_offer, commands_of, context_size, context_used,
-    pin_models,
+    pin_models, server_vision,
 };
 pub(super) use queue::{queued_back, queued_in, take_queued};
 
@@ -84,12 +85,32 @@ pub(super) struct Doc {
     pub at: String,
     /// Why it could not be saved, when it could not.
     pub why: String,
+    /// A picture the person attached that the agent's model cannot be given as a picture ([`Extra::images_as_files`]).
+    pub picture: bool,
 }
 
 impl Extra {
     /// Whether the message has anything attached.
     pub fn attached(&self) -> bool {
         !self.images.is_empty() || !self.files.is_empty() || !self.docs.is_empty()
+    }
+
+    /// The pictures go as files saved in the work copy, for an agent whose model cannot be given a picture: the
+    /// message says where each is, so the agent can still open it with its own tools or hand it on. Gives their names.
+    pub(super) fn images_as_files(&mut self) -> Vec<String> {
+        let names: Vec<String> = self.images.iter().map(|(_, _, n)| n.clone()).collect();
+        for (kind, data, name) in std::mem::take(&mut self.images) {
+            let size = doc_size(&data).unwrap_or(data.len() / 4 * 3);
+            self.docs.push(Doc {
+                name,
+                kind,
+                data,
+                size,
+                picture: true,
+                ..Doc::default()
+            });
+        }
+        names
     }
 
     /// The attachments as they are kept with a queued message.
@@ -99,6 +120,20 @@ impl Extra {
             "files": self.files.iter().map(|(n, t)| json!({"name": n, "text": t})).collect::<Vec<_>>(),
             "docs": self.docs.iter().map(|d| json!({"name": d.name, "type": d.kind, "data": d.data, "size": d.size})).collect::<Vec<_>>(),
         })
+    }
+
+    /// At most `n` files and pictures, the newest (last added) kept.
+    pub(super) fn keep_newest(&mut self, n: usize) {
+        while self.images.len() + self.files.len() + self.docs.len() > n {
+            // The oldest of each kind goes first: pictures, then text files, then other files.
+            if !self.images.is_empty() {
+                self.images.remove(0);
+            } else if !self.files.is_empty() {
+                self.files.remove(0);
+            } else {
+                self.docs.remove(0);
+            }
+        }
     }
 
     /// Another message's attachments put after this one's.
@@ -199,6 +234,13 @@ impl Extra {
                     "\n\n[File attached by the person: {}. It could not be saved in your working folder: {}]",
                     d.name,
                     if d.why.is_empty() { "it was not saved" } else { &d.why }
+                ));
+            } else if d.picture {
+                text.push_str(&format!(
+                    "\n\n[Picture attached by the person: {}, saved in your working folder at {} ({} bytes, {}). Your \
+                     model cannot be given pictures here, so it was not shown to you; open it with your own tools if \
+                     they can read it, and say so if you need it described in words.]",
+                    d.name, d.at, d.size, d.kind
                 ));
             } else {
                 text.push_str(&format!(

@@ -317,6 +317,25 @@ def acp_flow(base, others):
         line = [x for x in "\n".join(says(v)).splitlines() if x.startswith("parts:")][-1]
         check("mode default" in line, "the next turn starts back in the task's own mode", line)
 
+    def no_images():
+        """an ACP agent that says it takes no images is given a picture as a file in its work copy, and told where; the
+        words are not sent alone"""
+        w = Workroom(base / "h-acp-noimg", {"WORKROOM_AGENT_KIND": "acp", "WORKROOM_AGENT_PROGRAM": FAKE_ACP,
+                                            "WORKROOM_AGENT_ARGS": "acp --no-images", "WORKROOM_AGENT_EGRESS": "", "WORKROOM_MESSAGES_REACH": "off"}).start()
+        others.append(w)
+        pid = w.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-acp-noimg"))})["id"]
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        t = w.new_task(pid, "blocks\nattached", title="Picture", attachments=[{"name": "screen.png", "type": "image/png", "data": png}])
+        w.ok("POST", f"/api/tasks/{t}/start")
+        v = w.wait(t, idle)
+        said = "\n".join(says(v))
+        parts = next((x for x in said.splitlines() if x.startswith("parts:")), "")
+        got = next((x for x in said.splitlines() if x.startswith("attached:")), "")
+        notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "cannot be given pictures" in e["data"].get("text", "")]
+        check("image" not in parts and "screen.png at .workroom/attachments/screen.png: 70 bytes" in got and notes,
+              "an agent that takes no images gets the picture as a file in its work copy, and the task says so", f"{parts} | {got} | {notes}")
+        w.kill(signal.SIGTERM)
+
     def notes():
         """the project's AGENTS.md reaches an ACP agent ahead of its first prompt"""
         repo_n = new_repo(base / "repo-acp-agents")
@@ -553,6 +572,6 @@ def acp_flow(base, others):
               "the person's starts and dismissals are in the record", str(acc)[:300] + str(dis)[:300])
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, no_with_words, four, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions):
+    for fn in (probed, one, no_with_words, four, no_images, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions):
         part(fn)
     h.kill(signal.SIGTERM)

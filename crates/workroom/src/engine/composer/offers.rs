@@ -123,6 +123,46 @@ pub(in crate::engine) fn claude_offer(r: &Value) -> Value {
         "commands": commands_of(&r["commands"], |c| c["argumentHint"].clone())})
 }
 
+/// What model servers said of whether their model reads pictures ([`usage::server_vision`]), by address and model,
+/// with when it was asked. An answer is kept for [`VISION_KEPT`] (a model can be loaded again with its vision part),
+/// no answer for a minute: a server that was down when Workroom started is asked again at the next picture.
+static VISION: Mutex<BTreeMap<String, (std::time::Instant, Option<bool>)>> =
+    Mutex::new(BTreeMap::new());
+const VISION_KEPT: Duration = Duration::from_secs(600);
+const NO_VISION_ANSWER_KEPT: Duration = Duration::from_secs(60);
+fn vision_fresh(at: std::time::Instant, seen: Option<bool>) -> bool {
+    at.elapsed()
+        < if seen.is_some() {
+            VISION_KEPT
+        } else {
+            NO_VISION_ANSWER_KEPT
+        }
+}
+fn vision_key(server: &agent::server::ModelServer) -> String {
+    format!("{} {}", server.base_url(), server.model)
+}
+
+/// What the server said last of its model and pictures, when it was asked within [`VISION_KEPT`]; nothing is asked.
+pub(in crate::engine) fn known_vision(server: &agent::server::ModelServer) -> Option<bool> {
+    lock(&VISION)
+        .get(&vision_key(server))
+        .filter(|(at, _)| at.elapsed() < VISION_KEPT)
+        .and_then(|(_, seen)| *seen)
+}
+
+/// Whether the server's model reads pictures, asked of it unless it was asked within [`VISION_KEPT`]. The question
+/// takes at most a few seconds, outside every lock.
+pub(in crate::engine) fn server_vision(server: &agent::server::ModelServer) -> Option<bool> {
+    if let Some((at, seen)) = lock(&VISION).get(&vision_key(server)) {
+        if vision_fresh(*at, *seen) {
+            return *seen;
+        }
+    }
+    let seen = usage::server_vision(server);
+    lock(&VISION).insert(vision_key(server), (std::time::Instant::now(), seen));
+    seen
+}
+
 /// The one model an agent asks for whatever a menu names: a model server's, or that of a key account that names one.
 /// The program is given it under every name it has for a model (`agent::server::ModelServer::env`), so a choice of
 /// another changes nothing. None for an account that leaves the choice to its program.
@@ -139,6 +179,12 @@ pub(crate) fn fixed_model(agent: &AgentEntry) -> Option<String> {
 /// change nothing (Claude Code lists its own models and their prices, and the server's model again under each of its
 /// words). An offer that says nothing of models is left as it is.
 pub(in crate::engine) fn pin_models(offer: &mut Value, agent: &AgentEntry) {
+    // A model server that said its model reads no pictures: the page attaches a picture as a file for it.
+    if let Some(server) = agent.server.as_ref() {
+        if offer.get("images").is_some() && known_vision(server) == Some(false) {
+            offer["images"] = json!(false);
+        }
+    }
     let (Some(server), Some(model)) = (agent.server.as_ref(), fixed_model(agent)) else {
         return;
     };
@@ -466,6 +512,53 @@ mod tests {
             json!({"context": {"used": 1}}),
             "a report that says nothing of models is left alone"
         );
+    }
+
+    /// A model server that said its model reads no pictures makes its account's offer say so, so the page and the
+    /// turn give it pictures as files; a server that said nothing, or yes, leaves the program's word.
+    #[test]
+    fn a_server_without_vision_takes_no_pictures() {
+        let blind = agent::server::ModelServer::parse("http://127.0.0.1:1", "blind-model").unwrap();
+        let sees = agent::server::ModelServer::parse("http://127.0.0.1:1", "seeing-model").unwrap();
+        let now = std::time::Instant::now();
+        lock(&VISION).insert(vision_key(&blind), (now, Some(false)));
+        lock(&VISION).insert(vision_key(&sees), (now, Some(true)));
+        let offer = || json!({"protocol": "claude", "models": [], "images": true});
+        let entry = |s: agent::server::ModelServer| {
+            AgentEntry {
+                id: "local".into(),
+                kind: agent::kinds::AgentKind::Claude,
+                args: vec![],
+                program: "/usr/local/bin/claude".into(),
+                program_named: "/usr/local/bin/claude".into(),
+                login_file: None,
+                egress: vec![],
+                extra_ro: vec![],
+                tools: vec![],
+                user_home: None,
+                rules: Default::default(),
+                kept: vec![],
+                server: None,
+                mcp: vec![],
+                hermes: None,
+            }
+            .with_server(s)
+        };
+        let mut a = offer();
+        pin_models(&mut a, &entry(blind.clone()));
+        assert_eq!(a["images"], json!(false));
+        let mut b = offer();
+        pin_models(&mut b, &entry(sees));
+        assert_eq!(b["images"], json!(true));
+        // Asked long ago: not known any more, and the program's word stands.
+        lock(&VISION).insert(
+            vision_key(&blind),
+            (now - VISION_KEPT - Duration::from_secs(1), Some(false)),
+        );
+        assert_eq!(known_vision(&blind), None);
+        let mut c = offer();
+        pin_models(&mut c, &entry(blind));
+        assert_eq!(c["images"], json!(true));
     }
 
     #[test]
