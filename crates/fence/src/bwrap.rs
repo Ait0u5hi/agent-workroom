@@ -74,19 +74,53 @@ pub const NEEDED: [&str; 17] = [
 ];
 
 /// The script the fenced command is wrapped in when the bridge is on: it starts `socat` from the fence's loopback
-/// port 8080 to the relay socket, waits until it answers (at most a second), then runs the command.
+/// port 8080 to the relay socket, waits until it answers (at most a second), then runs the command. A bridge that
+/// does not come up (`socat` ended, or the port never answered) ends the run with exit 70 and says why on stderr,
+/// rather than starting the command with no way out to the places it is allowed.
 const SOCAT_WRAPPER: &str = "socat TCP-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/workroom/relay.sock </dev/null >/dev/null 2>&1 &\n\
+bridge=$!\n\
 i=0\n\
-while [ \"$i\" -lt 50 ]; do\n  if socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null; then break; fi\n  i=$((i + 1))\n  sleep 0.02\ndone\n\
+until socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null; do\n\
+  if ! kill -0 \"$bridge\" 2>/dev/null; then\n\
+    code=0; wait \"$bridge\" || code=$?\n\
+    echo \"workroom-fence: the network bridge did not start (socat ended with $code)\" >&2\n\
+    exit 70\n\
+  fi\n\
+  i=$((i + 1))\n\
+  if [ \"$i\" -ge 50 ]; then\n\
+    echo \"workroom-fence: the network bridge did not answer on 127.0.0.1:8080 within a second\" >&2\n\
+    kill \"$bridge\" 2>/dev/null\n\
+    exit 70\n\
+  fi\n\
+  sleep 0.02\n\
+done\n\
 exec \"$@\"\n";
 
 /// The same with the second port ([`SANDBOX_WORKROOM_URL`], 8081, for Workroom's own tools) to the same relay
 /// socket: it waits until both answer. Both lead to the same proxy: the second port reaches nothing the first does
 /// not.
 const SOCAT_WRAPPER_WORKROOM: &str = "socat TCP-LISTEN:8080,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/workroom/relay.sock </dev/null >/dev/null 2>&1 &\n\
+bridge=$!\n\
 socat TCP-LISTEN:8081,bind=127.0.0.1,fork,reuseaddr UNIX-CONNECT:/run/workroom/relay.sock </dev/null >/dev/null 2>&1 &\n\
+second=$!\n\
 i=0\n\
-while [ \"$i\" -lt 50 ]; do\n  if socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null && socat -u OPEN:/dev/null TCP:127.0.0.1:8081 2>/dev/null; then break; fi\n  i=$((i + 1))\n  sleep 0.02\ndone\n\
+until socat -u OPEN:/dev/null TCP:127.0.0.1:8080 2>/dev/null && socat -u OPEN:/dev/null TCP:127.0.0.1:8081 2>/dev/null; do\n\
+  for pid in \"$bridge\" \"$second\"; do\n\
+    if ! kill -0 \"$pid\" 2>/dev/null; then\n\
+      code=0; wait \"$pid\" || code=$?\n\
+      echo \"workroom-fence: the network bridge did not start (socat ended with $code)\" >&2\n\
+      kill \"$bridge\" \"$second\" 2>/dev/null\n\
+      exit 70\n\
+    fi\n\
+  done\n\
+  i=$((i + 1))\n\
+  if [ \"$i\" -ge 50 ]; then\n\
+    echo \"workroom-fence: the network bridge did not answer on 127.0.0.1:8080 and 8081 within a second\" >&2\n\
+    kill \"$bridge\" \"$second\" 2>/dev/null\n\
+    exit 70\n\
+  fi\n\
+  sleep 0.02\n\
+done\n\
 exec \"$@\"\n";
 
 /// Why a fence could not be described or started.
@@ -1139,6 +1173,70 @@ mod tests {
             login: Some(21),
             status: None,
         }
+    }
+
+    /// Runs a bridge wrapper the way the fence does (`sh -c WRAPPER _ COMMAND...`), with `socat` replaced by `fake`,
+    /// and says the exit code, stderr, and whether the command ran.
+    fn wrapper_with_socat(wrapper: &str, name: &str, fake: &str) -> (Option<i32>, String, bool) {
+        let base = scratch(name);
+        let bin = base.join("bin");
+        std::fs::create_dir(&bin).expect("a bin folder");
+        script(&bin.join("socat"), fake);
+        let ran = base.join("ran");
+        let out = std::process::Command::new("/bin/sh")
+            .args([
+                "-c",
+                wrapper,
+                "_",
+                "/bin/sh",
+                "-c",
+                &format!("touch '{}'", ran.display()),
+            ])
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .output()
+            .expect("the wrapper runs");
+        (
+            out.status.code(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+            ran.exists(),
+        )
+    }
+
+    #[test]
+    fn a_bridge_that_does_not_start_stops_the_run_and_says_why() {
+        for (wrapper, name) in [
+            (SOCAT_WRAPPER, "bridge-ends"),
+            (SOCAT_WRAPPER_WORKROOM, "bridge-ends-2"),
+        ] {
+            let (code, err, ran) = wrapper_with_socat(wrapper, name, "exit 42");
+            assert_eq!(code, Some(70), "{err}");
+            assert!(!ran, "the command must not run without its bridge");
+            assert!(
+                err.contains("the network bridge did not start (socat ended with 42)"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_bridge_that_never_answers_stops_the_run_after_a_second() {
+        // The listener stays up but the port never answers: every probe (`-u ...`) fails.
+        let fake = "case \"$1\" in -u) exit 1 ;; *) exec sleep 3 ;; esac";
+        let (code, err, ran) = wrapper_with_socat(SOCAT_WRAPPER, "bridge-silent", fake);
+        assert_eq!(code, Some(70), "{err}");
+        assert!(!ran, "the command must not run without its bridge");
+        assert!(
+            err.contains("did not answer on 127.0.0.1:8080 within a second"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_bridge_that_answers_runs_the_command() {
+        let fake = "case \"$1\" in -u) exit 0 ;; *) exec sleep 3 ;; esac";
+        let (code, err, ran) = wrapper_with_socat(SOCAT_WRAPPER_WORKROOM, "bridge-up", fake);
+        assert_eq!(code, Some(0), "{err}");
+        assert!(ran, "the command runs once its bridge answers");
     }
 
     fn scratch(name: &str) -> PathBuf {
