@@ -53,8 +53,9 @@ impl Engine {
     /// At a start, after [`Self::flow_recover`]: what would have followed while Workroom was stopped, or as it
     /// stopped, and never did. A task that waits for its items, whose items have all ended (the last one ended just
     /// before the stop, before its maker was looked at), gets its `children_done`. An idle item with a message that
-    /// wakes it (one that asks for an answer, or answers its own question) is started on it. Each is what the
-    /// workflow or the message says should happen once; none of it was run before, so none of it is run again.
+    /// wakes it (one that asks for an answer, or answers its own question) is started on it, after a message the person
+    /// queued for it. Each is what the workflow or the message says should happen once; none of it was run before, so
+    /// none of it is run again.
     pub(in crate::engine) fn flow_recover_waiting(&self) {
         let Some(me) = self.me() else {
             return;
@@ -92,17 +93,20 @@ impl Engine {
         for m in open {
             self.messages_to_ended(m["to_task"].as_i64().unwrap_or(0));
         }
-        let woken = self
+        // Then what follows a turn's end, in its order: a message the person queued goes first, and a waiting message
+        // from another agent wakes the item only after it.
+        let items = self
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT DISTINCT to_task FROM messages WHERE state = 'waiting'",
+                    "SELECT to_task AS id FROM messages WHERE state = 'waiting' UNION SELECT task_id AS id FROM queued ORDER BY id",
                     [],
                 )
             })
             .unwrap_or_default();
-        for m in woken {
-            let id = m["to_task"].as_i64().unwrap_or(0);
+        for m in items {
+            let id = m["id"].as_i64().unwrap_or(0);
+            me.send_queued(id);
             me.messages_after_turn(id);
         }
     }

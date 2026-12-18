@@ -27,8 +27,8 @@ def restart_sweeps(base, others):
         def started(title):
             tid = h.new_task(pa, "say ready", title=title, start=True)
             return tid
-        asker, asked, noted = started("Asks"), started("Is asked"), started("Is told")
-        for t in (asker, asked, noted):
+        asker, asked, noted, queuer = started("Asks"), started("Is asked"), started("Is told"), started("Has a queued message")
+        for t in (asker, asked, noted, queuer):
             h.wait(t, idle)
         turns_of = lambda t: len(h.task(t)["turns"])
         told_before = turns_of(noted)
@@ -50,7 +50,12 @@ def restart_sweeps(base, others):
         stale = con.execute("INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, state, why, created_ts) "
                             "VALUES (?, ?, 'agent', 'Asker', ?, 'say held for an ended item', 1, 'held', 'held: a long chain', ?)",
                             (asker, last_turn, kids[1], int(time.time()))).lastrowid
-        # And the second maker's last item ends while its workflow was at work on it.
+        # The person queued a message for an item as it was asked something by another agent; the second maker's last
+        # item ends while its workflow was at work on it.
+        con.execute("INSERT INTO queued (task_id, text, extra, created_ts, pos) VALUES (?, 'say queued first', '{}', ?, 1)", (queuer, int(time.time())))
+        for to, text in ((queuer, "say message second"),):
+            con.execute("INSERT INTO messages (from_task, from_turn, from_actor, from_name, to_task, text, needs_reply, state, created_ts) "
+                        "VALUES (?, ?, 'agent', 'Asker', ?, ?, 1, 'waiting', ?)", (asker, last_turn, to, text, int(time.time())))
         con.execute("UPDATE tasks SET step = 'closed' WHERE id = ?", (kids2[1],))
         flow2 = json.loads(con.execute("SELECT flow FROM tasks WHERE id = ?", (p2,)).fetchone()[0] or "{}")
         flow2["running"] = {"action": "run_command", "step": "gather", "run": ["true"], "since": int(time.time())}
@@ -74,6 +79,10 @@ def restart_sweeps(base, others):
         time.sleep(1)
         check(turns_of(noted) == told_before and idle(h.task(noted)),
               "a note that asks nothing still waits for the item's next turn", str(h.task(noted)["turns"])[:300])
+        v = h.wait(queuer, lambda v: idle(v) and len(v["turns"]) >= 2 and not v["queued"], secs=60)
+        check(v["turns"][1]["prompt"] == "say queued first" and "message second" in " ".join(says(v)),
+              "at the start, the message the person queued goes before another agent's waiting question wakes the item, as after a turn",
+              str([t["prompt"][:60] for t in v["turns"]]) + str(says(v)[-3:]))
         v = h.task(p2)
         check(v["task"]["step"] == "gather" and v["workflow"]["needs_person"] and "restarted while" in (v["workflow"]["why"] or "")
               and [e["detail"]["by"] for e in h.entries("task.move", task=p2)][-1:] != ["children_done"],

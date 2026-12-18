@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- At a start, a message you queued for an item goes before another agent's waiting question wakes it, as after a turn,
+  and a queued message left from before the stop goes by itself.
 - An item that waits for you (its workflow stopped, as after a restart mid-run, or a step asked you) no longer runs
   its `children_done` list by itself when its made items end; it runs once you go on.
 - Another agent's question that arrives while an item's workflow acts on it (a command, a list of actions) starts the
