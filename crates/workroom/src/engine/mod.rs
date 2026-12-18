@@ -6,7 +6,7 @@
 //! conversation id. The agent works on a copy of the worktree that has no git metadata in it; when a turn ends
 //! the files come back through the fence's one way out and Workroom commits them on the task's branch. Every step is
 //! appended to the record. Nothing here reviews a change: a second agent that reads one is a step of a workflow the
-//! person wrote (`actions.rs`).
+//! person wrote (`actions/`).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsString;
@@ -591,7 +591,7 @@ pub struct Engine {
     /// The agents as the settings file says now, the file as it was when they were read, and why the file as it is
     /// now could not be used, when it could not (the agents before it stay).
     agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
-    /// Tasks whose workflow is acting now (`actions.rs`): one chain of actions at a time for each.
+    /// Tasks whose workflow is acting now (`actions/`): one chain of actions at a time for each.
     flowing: Mutex<HashSet<i64>>,
     /// Tasks whose workflow runs a command now, each with the flag that stops it.
     commands: Mutex<HashMap<i64, Arc<AtomicBool>>>,

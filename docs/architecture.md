@@ -187,7 +187,7 @@ it was before. What is promised of them:
   for one an action made, with the person or event that set it off as `principal`. Every change of a workflow
   file is in the record with its text (`workflow.add`, `workflow.change`, `workflow.remove`), and so is the
   layout (`workflow.layout`).
-- **A workflow runs only what its file says** (`engine/actions.rs`). A step's actions are set off by the item
+- **A workflow runs only what its file says** (`engine/actions/`). A step's actions are set off by the item
   coming into the step, the end of its agent's turn, a person's message, or the end of the items it made. The
   built-in workflow has none, and a task on it never reaches this code. An agent is started through the one path
   every turn takes (`begin_turn_with`): the same sandbox, network list, rules and consent as a turn the person
