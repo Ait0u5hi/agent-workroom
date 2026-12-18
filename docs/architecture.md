@@ -184,12 +184,14 @@ own command in their own terminal, and to ask "am I signed in?" Workroom sets th
 (`CLAUDE_CONFIG_DIR`, `COPILOT_HOME`) for that one run of the program. A task runs as the account it was made for or
 not at all: its sandbox is shown that account's sign-in file, in the same place and behind the same wall as the default
 login's, and a task whose account is gone does not start with another login. Every agent, whichever account it runs
-as, is refused a tool folder or a read-only bind (`agent.extra_ro`) that holds or lies in any account's login folder. And Workroom moves work between accounts only
+as, is refused a tool folder or a read-only bind (`agent.extra_ro`) that holds or lies in any account's login folder,
+any kind's default sign-in or a folder of the home folder that holds keys, checked again before every turn. And Workroom moves work between accounts only
 where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default),
 and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
 outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder
 that holds or lies in a login folder is not added as a project or started with git, and an account written by hand
-into a project Workroom knows leaves the settings file unused. Named agents (`agent_files.rs`) are Markdown files in
+into a project Workroom knows leaves the settings file unused. The same holds for every sign-in file: an account's,
+one set by hand (`agent.login_file`), and each kind's default one. Named agents (`agent_files.rs`) are Markdown files in
 the `agents/` folder of their organization; they choose among what the settings already allow and widen nothing. A task started
 as one keeps a copy of its instructions in its own row, so what its author agent is told cannot change under it; they
 are the person's words.
@@ -371,12 +373,16 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   list and no server. An ACP agent is given the same servers in `session/new`, a remote one only when it said it
   takes them. A tool that is gone from the settings, or whose program is not there, stops the task: it is not run
   with fewer.
+- **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
+  when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
+  the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each
+  request is decided with the task's tools as the settings have them then: one taken out mid-turn refuses them all.
 - **The files of an organization cannot bring one.** An agent's file holds ids only; an id that is no table of the
   settings leaves that agent out. What a tool runs or reaches is written where the machine's settings are, and
   "Before you start" names each tool and asks again when one is added or changed.
 - **A program is fenced as the agent is.** It is started by the agent program inside the session's sandbox: the same
   files, and no network but the task's list. Its one file is shown read-only when the sandbox does not show it
-  already, and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
+  already (`/usr/local/bin` included, over which the sandbox puts a folder of its own), and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
   sandbox could not run (a name on PATH that links out of what the sandbox shows, a script whose runner it does not
   show) is refused when the task starts, as the agent program is.
 - **A remote server widens one task's list by one place, and only when its agent is given it.** Its host and port
@@ -384,7 +390,9 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   to the settings' own entries: another agent, or the same project's task without that tool, is refused the place
   by the proxy. For an ACP agent the place is held back when the sandbox is made, and the session's proxy opens it
   (`Proxy::allow_also`) only once the program has said at `initialize` that it takes remote servers, before any
-  prompt is sent; a program that does not is not given the tool and is refused its place. A tool's address that is
+  prompt is sent; a program that does not is not given the tool and is refused its place. Only the places the sandbox
+  was made with are opened: a tool whose address changed in the settings since ends the turn, and its new place
+  waits for the next sandbox. A tool's address that is
   this page is refused, as a model server's is.
 - **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
   is written or recorded. The proxy still adds nothing.

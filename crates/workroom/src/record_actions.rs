@@ -132,6 +132,10 @@ pub const ACTIONS: &[Action] = &[
     a("settings.mcp.add", "added the tool {id}"),
     a("settings.mcp.change", "changed the tool {id}"),
     a("settings.mcp.remove", "removed the tool {id}"),
+    a(
+        "settings.mcp.grants_dropped",
+        "took out the \"always allow\" answers of the tool {id}, changed in the settings file",
+    ),
     a("account.key.set", "kept a key for the account {account}"),
     a(
         "account.key.remove",

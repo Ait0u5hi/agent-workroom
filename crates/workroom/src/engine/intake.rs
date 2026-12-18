@@ -784,6 +784,10 @@ impl Engine {
             )
         })?;
         hooks::write_key(&self.home, id, &key).map_err(|e| no(500, e))?;
+        // The ids taken under the old key are forgotten, as when the hook is removed: a sender given a new key may
+        // count its ids from the start again, and its requests would be answered as taken already and lost. A
+        // request signed with the old key is refused by its signature, so nothing old is taken twice.
+        let _ = self.db(|c| db::exec(c, "DELETE FROM hook_seen WHERE hook = ?1", params![id]));
         Ok(json!({
             "ok": true, "id": id, "secret": key, "replaced": had,
             "said": "This is shown once. Give it to the sender; Workroom keeps it and never shows it again. A new one takes its place.",

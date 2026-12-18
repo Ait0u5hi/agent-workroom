@@ -500,6 +500,10 @@ pub struct Live {
     /// What the sandbox was made of (`session::fence_of`). A session whose agent's settings changed since gets a new
     /// sandbox before its next turn.
     built_for: String,
+    /// The places of the task's remote tools that the sandbox was made to hold back (`AgentEntry::held_places`),
+    /// as they were when it was made: the only places an ACP agent's `initialize` may open on its proxy. The
+    /// settings may name others by then; those are never opened in this sandbox.
+    held: Vec<(String, u16)>,
     /// The commit the work copy holds: the one the task's worktree was at when it was handed in, then the one each
     /// turn that brought its work back left the branch at, when that is the turn's own commit on it. A turn starts
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
@@ -689,7 +693,7 @@ impl Engine {
             .iter()
             .filter_map(|r| r["path"].as_str().map(PathBuf::from))
             .collect();
-        crate::settings::logins_outside(&cfg.agents.accounts, &projects)?;
+        crate::settings::logins_outside(&cfg.agents, &projects)?;
         let store = Store::open(&crate::paths::db_file(&home))?;
         let record = Record::new(crate::paths::record_file(&home));
         let agents = (
@@ -910,8 +914,20 @@ impl Engine {
                 return now.1.clone();
             }
         }
-        // Read before the agents are locked: the database has a lock of its own.
-        let projects = self.project_folders();
+        // Read before the agents are locked: the database has a lock of its own. When it cannot be read, the file is
+        // not taken yet (the projects' rule could not be asked): the agents stay as they were, and it is read again
+        // on the next call.
+        let projects = match self.project_folders() {
+            Ok(projects) => projects,
+            Err(e) => {
+                eprintln!(
+                    "workroom: the settings file changed, but the projects could not be read to check it, so agents \
+                     keep the settings from before for now: {}",
+                    e.text
+                );
+                return lock(&self.agents).1.clone();
+            }
+        };
         let mut now = lock(&self.agents);
         if now.0 == seen {
             return now.1.clone();
@@ -921,12 +937,21 @@ impl Engine {
             crate::settings::check_all(&s, None)?;
             let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
             // The projects this Workroom knows, besides the file's own: no login folder is in one.
-            crate::settings::logins_outside(&agents.accounts, &projects)?;
+            crate::settings::logins_outside(&agents, &projects)?;
             Ok(agents)
         });
         now.0 = seen;
+        let mut changed_tools = Vec::new();
         match read {
             Ok(agents) => {
+                // A tool changed or gone: what was answered "always allow" for it goes (`tools_changed_by_hand`).
+                changed_tools = now
+                    .1
+                    .mcp
+                    .iter()
+                    .filter(|was| !agents.mcp.contains(was))
+                    .map(|was| was.id.clone())
+                    .collect();
                 now.1 = Arc::new(agents);
                 now.2 = None;
             }
@@ -935,7 +960,11 @@ impl Engine {
                 now.2 = Some(why);
             }
         }
-        now.1.clone()
+        let agents = now.1.clone();
+        // After the agents' lock: the database has a lock of its own.
+        drop(now);
+        self.tools_changed_by_hand(&changed_tools);
+        agents
     }
 
     /// Whether `host:port` is this program's own page: its port, on a name or address of this machine that the page

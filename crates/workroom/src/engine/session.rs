@@ -35,6 +35,18 @@ impl Engine {
         if !["task", "project"].contains(&scope) {
             return Err(no(400, "scope is task or project"));
         }
+        if always {
+            let asked = p["asked_ts"].as_i64().unwrap_or(0);
+            if let Some(id) = self.tool_changed_since(&tool, task_id, asked)? {
+                return Err(no(
+                    409,
+                    format!(
+                        "the tool {id} was changed since this was asked, so it is not allowed always for what it is \
+                         now: allow it once, or deny it"
+                    ),
+                ));
+            }
+        }
         let prefix = body["prefix"]
             .as_str()
             .unwrap_or("")
@@ -778,6 +790,7 @@ impl Engine {
             steerable: Mutex::new(None),
             sign_in,
             built_for,
+            held: agent.held_places(),
             handed_from: Mutex::new(handed_from),
         });
         lock(&self.live).insert(sid, live.clone());

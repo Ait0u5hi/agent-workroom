@@ -57,7 +57,9 @@ title = "/issue/title"           # a JSON pointer into the body, for the item's 
 The second makes the hook's key: 32 random bytes from the kernel, written `whsec_` and base64. It is kept in one
 file of the data folder, `hooks/ID.secret`, that only your user may read, and it is **not** in the settings file,
 the record or any other answer of the API. The answer to this request is the only time Workroom shows it; asking
-again makes a new key in place of the old one, which stops working at once. A hook with no key takes nothing.
+again makes a new key in place of the old one, which stops working at once, and forgets the webhook-ids taken
+under the old one, so a sender that counts its ids from the start again is not answered "taken already". A hook with
+no key takes nothing.
 
 | | |
 |---|---|

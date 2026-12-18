@@ -275,7 +275,17 @@ impl Engine {
                 let (servers, left_out) = agent::mcp::acp_servers(&entry.mcp, takes_http, messages);
                 // The remote tools' places were held back from the sandbox's proxy until now: opened for an agent
                 // that takes them, and never for one that does not, which is not given the tools.
-                let held = entry.held_places();
+                // Only the places the sandbox was made for: the settings read again now may point a tool elsewhere
+                // (a changed url), and the new place was in no sandbox that was checked and shown.
+                let held = live.held.clone();
+                if entry.held_places() != held {
+                    return fail(
+                        end,
+                        "the task's remote tools changed in the settings since its sandbox was made, so they are not \
+                         given to the agent in it; the next turn makes the sandbox anew"
+                            .into(),
+                    );
+                }
                 if takes_http && !held.is_empty() {
                     let Some(proxy) = live.egress.as_ref() else {
                         return fail(
@@ -732,13 +742,16 @@ impl Engine {
         if names_sign_in(call) {
             return auto(false, "This request names the agent's sign-in file. Tools do not read, copy or change it.");
         }
-        let agent = match self.agent_of_task(task_id) {
+        // With its tools as the settings have them now: a tool taken out since the turn started is not decided as
+        // one of the task's (by the rule on other tools) for the rest of the turn; every request is refused instead.
+        let agent = match self.task_agent(task_id) {
             Ok(agent) => agent,
             Err(e) => {
                 return auto(
                     false,
                     &format!(
-                        "The project's settings could not be read ({}), so nothing is allowed.",
+                        "The task's agent and tools could not be read from the settings as they are now ({}), so \
+                         nothing is allowed.",
                         e.text
                     ),
                 )
