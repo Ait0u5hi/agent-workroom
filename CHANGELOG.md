@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Starting a turn on a large project is quicker on Btrfs, XFS and other file systems that can clone a file's blocks:
+  the work copy's files are cloned copy-on-write instead of read and written. Each is still a file of its own; other
+  file systems copy the bytes as before (#259).
 - Contributors: `make ci` runs its quick checks (public text, design copy, the checks' tests, licences) first and
   four at a time (`CI_JOBS`), so a refused word is said in seconds, before the long builds (#259).
 - Contributors: `make web` runs `npm ci` only when `package-lock.json` or Node's version changed since the last one

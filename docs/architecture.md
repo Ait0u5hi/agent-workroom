@@ -17,7 +17,9 @@ copy of your files. What it wrote comes back through one checked path, and you r
    merged or reset; bringing your base up to date stays yours to do. A fetch that fails is a quiet
    record entry (`task.base_fetch_failed`) and holds up nothing. A repository whose base follows no remote does
    nothing; `base.check_remote = "off"` turns the look off.
-2. The worktree's files are copied into an empty work copy, without git metadata.
+2. The worktree's files are copied into an empty work copy, without git metadata. Where the file system can
+   (Btrfs, XFS), a file's blocks are cloned copy-on-write instead of read and written: still a file of its own, which
+   an edit on either side does not reach; elsewhere the bytes are copied.
 3. The agent program starts in the sandbox. It sees the work copy and not the worktree or your home folder. It is
    Claude Code, driven through its own command-line stream, or another program that speaks the Agent Client Protocol
    itself, such as Antigravity CLI, Copilot CLI or Hermes Agent ([agents.md](agents.md)). Claude Code's wall
