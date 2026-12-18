@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- docs/finding-bugs.md: a flaky check is a bug (one rerun at most, then it goes on a list and its cause is fixed),
+  and a person step that uses what browsers keep for secure pages is also checked at a plain-http network address.
 - A command for after Finish that did not end well has Run it again in the task's conversation: once the cause is
   fixed, the project's command runs again on the merge of the task's last Finish, without finishing anything again.
   Agents are now told that git reads the task's history read-only there (and not to commit, branch or push), and what
