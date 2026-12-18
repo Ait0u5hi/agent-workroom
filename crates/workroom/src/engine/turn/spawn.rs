@@ -352,14 +352,13 @@ impl Engine {
         });
         // While Claude Code runs, a sign-in that another Claude session renews is shown in place of the old one, whose
         // token stops working then. Looked at twice a second.
-        let watching = Arc::new(AtomicBool::new(true));
+        let watching = Arc::new(Watching::default());
         let renewed = Arc::new(AtomicUsize::new(0));
         let watcher = (!acp && live.sign_in.is_some()).then(|| {
             let (live, watching, renewed) = (live.clone(), watching.clone(), renewed.clone());
             std::thread::spawn(move || {
                 let mut said = false;
-                while watching.load(Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_millis(500));
+                while watching.pause(Duration::from_millis(500)) {
                     match live.sign_in.as_ref().map(|s| s.refresh()) {
                         Some(Ok(true)) => {
                             renewed.fetch_add(1, Ordering::SeqCst);
@@ -393,8 +392,7 @@ impl Engine {
                 quieted.clone(),
             );
             std::thread::spawn(move || {
-                while watching.load(Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_millis(QUIET_LOOK_MS));
+                while watching.pause(Duration::from_millis(QUIET_LOOK_MS)) {
                     let waits_for_person = lock(&live.turn)
                         .as_ref()
                         .is_some_and(|t| !t.pending.is_empty());
@@ -440,20 +438,16 @@ impl Engine {
             let mut reader = BufReader::new(stdout);
             let mut buf = Vec::new();
             loop {
-                buf.clear();
-                let read = (&mut reader)
-                    .take(MAX_LINE as u64 + 1)
-                    .read_until(b'\n', &mut buf);
-                match read {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) if buf.len() > MAX_LINE => {
+                match read_line(&mut reader, &mut buf, MAX_LINE) {
+                    Line::End => break,
+                    Line::TooLong => {
                         end.error = Some(
                             "the agent sent a line longer than 16 MiB; the turn was ended".into(),
                         );
                         end_program(&child);
                         break;
                     }
-                    Ok(_) => {
+                    Line::Read => {
                         heard.store(since.elapsed().as_millis() as u64, Ordering::SeqCst);
                         let line = String::from_utf8_lossy(&buf);
                         let line = line.trim_end_matches(['\n', '\r']);
@@ -474,7 +468,7 @@ impl Engine {
             }
         };
         let _ = errors.join();
-        watching.store(false, Ordering::SeqCst);
+        watching.end();
         if let Some(watcher) = watcher {
             let _ = watcher.join();
         }
