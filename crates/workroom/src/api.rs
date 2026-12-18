@@ -101,21 +101,21 @@ fn hook_of(path: &str) -> Option<&str> {
 /// A request that could not be read: the answer's status, why, and the hook it was for when it was for one.
 type Unread = (u16, &'static str, Option<String>);
 
-/// Read one request: the head up to the blank line, then as many body bytes as it declares. A request to a hook
-/// may declare less than the others (`hooks::MAX_BODY`), since anyone may send one.
+/// Read one request: the head up to the blank line, then as many body bytes as it declares. `most` says, from the
+/// path and the head, how long a body it may have.
 fn read_request(
     stream: &mut TcpStream,
-    most: &dyn Fn(&HashMap<String, String>) -> usize,
+    most: &dyn Fn(&str, &HashMap<String, String>) -> usize,
 ) -> Result<Request, Unread> {
     let mut hook = None;
     read_request_for(stream, &mut hook, most).map_err(|(status, why)| (status, why, hook))
 }
 
-/// `most` says, from the head, how long a body this request may have ([`MAX_BODY`] at most).
+/// `most` says, from the path and the head, how long a body this request may have ([`MAX_BODY`] at most).
 fn read_request_for(
     stream: &mut TcpStream,
     too_large_for: &mut Option<String>,
-    most: &dyn Fn(&HashMap<String, String>) -> usize,
+    most: &dyn Fn(&str, &HashMap<String, String>) -> usize,
 ) -> Result<Request, (u16, &'static str)> {
     let mut data = Vec::new();
     let mut buf = [0u8; 4096];
@@ -157,7 +157,8 @@ fn read_request_for(
         None => 0,
     };
     let path_of = target.split_once('?').map_or(target, |(path, _)| path);
-    if let Some(id) = hook_of(path_of).filter(|_| length > crate::hooks::MAX_BODY) {
+    let limit = most(path_of, &headers).min(MAX_BODY);
+    if let Some(id) = hook_of(path_of).filter(|_| length > limit) {
         *too_large_for = Some(id.to_string());
         // What it sends is read and dropped, up to what any request may hold, so that the sender reads the answer
         // and not a connection that closed on it. Nothing of it is kept.
@@ -176,7 +177,7 @@ fn read_request_for(
     if length > MAX_BODY {
         return Err((413, "the request is too large"));
     }
-    if hook_of(path_of).is_none() && length > most(&headers).min(MAX_BODY) {
+    if length > limit {
         return Err((413, "the request is too large: sign in first"));
     }
     let mut body = data[head_end + 4..].to_vec();
@@ -1169,6 +1170,17 @@ fn body_limit(
     }
 }
 
+/// The longest body a request to `/hooks/ID` may send: a hook's ([`crate::hooks::MAX_BODY`]) for a hook that is
+/// there, and for any other id no more than a request that has not signed in may send. Anyone may send to a hook,
+/// so a made-up id must not let a stranger have the server hold more.
+fn hook_body_limit(known: bool) -> usize {
+    if known {
+        crate::hooks::MAX_BODY
+    } else {
+        MAX_BODY_SIGNED_OUT
+    }
+}
+
 fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16) {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
     let peer = peer_of(&stream);
@@ -1183,7 +1195,10 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
         );
     }
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    let most = |headers: &HashMap<String, String>| body_limit(&gate, peer, headers, port, now());
+    let most = |path: &str, headers: &HashMap<String, String>| match hook_of(path) {
+        Some(id) => hook_body_limit(engine.has_hook(id)),
+        None => body_limit(&gate, peer, headers, port, now()),
+    };
     let req = match read_request(&mut stream, &most) {
         Ok(req) => req,
         Err((status, why, hook)) => {
@@ -2028,7 +2043,7 @@ mod tests {
             c.shutdown(std::net::Shutdown::Write).unwrap();
             // Only the head: a request refused for its length is refused before its body is read.
             let (mut s, _) = listener.accept().unwrap();
-            let most = |h: &HashMap<String, String>| {
+            let most = |_: &str, h: &HashMap<String, String>| {
                 if cookie_in(h) == Some("good") {
                     MAX_BODY
                 } else {
@@ -2144,7 +2159,7 @@ mod tests {
             .set_read_timeout(Some(Duration::from_secs(30)))
             .unwrap();
         let started = Instant::now();
-        let got = read_request(&mut stream, &|_| MAX_BODY);
+        let got = read_request(&mut stream, &|_, _| MAX_BODY);
         assert_eq!(got.err().map(|e| e.0), Some(408));
         assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 2));
         drop(stream);

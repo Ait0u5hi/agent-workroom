@@ -306,7 +306,7 @@ above. What is promised of it:
 - **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
   asked for (`api.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
   no route of `/api/`, no file of the page. What guards it, in order: a body over 256 KB is refused before it is
-  kept; each hook takes at most 30 signed requests a minute (unsigned ones are only counted, so they cannot lock the sender out); its time must be
+  kept, and for an id that is no hook's, a body over 16 KB (what a browser that has not signed in may send); each hook takes at most 30 signed requests a minute (unsigned ones are only counted, so they cannot lock the sender out); its time must be
   within five minutes of this machine's; it must carry a Standard Webhooks signature (HMAC-SHA256 under the
   hook's key over `id.timestamp.body`, the time included, compared in constant time); and a `webhook-id` that was taken makes
   nothing a second time (kept in the database for as long as its time would still be taken).
