@@ -58,8 +58,9 @@ def local_models(base, others):
         rows = {a["id"]: a for a in listed["accounts"]}
         local, down = rows["local"], rows["down"]
         check(local["signed_in"] == "none" and local["sign_in_file"] is None and local["login_dir"] is None and local["sign_in_command"] is None
-              and local["base_url"] == url and local["model"] == "stand-in-qwen" and local["found"] is True,
-              "a local-model account is listed with its server and model, and with no sign-in", json.dumps(local)[:600])
+              and local["base_url"] == url and local["model"] == "stand-in-qwen" and local["found"] is True
+              and local["can_sign_in"] is False and local["can_update"] is False and local["install_line"] is None and local["install_docs"] is None,
+              "a local-model account is listed with its server and model, and with no sign-in, update or install page", json.dumps(local)[:600])
         check(local["usage"] == {"known": True, "source": f"GET {url}/v1/models", "server_answers": True, "status": 200, "ok": True,
                                  "models": ["stand-in-qwen"], "model_listed": True}
               and added["model_check"] is None and [(a["method"], a["path"]) for a in server.asked] == [("GET", "/v1/models")] * 2,
