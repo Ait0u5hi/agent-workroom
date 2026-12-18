@@ -161,7 +161,7 @@ try {
   // A project's own settings: beside the project, saved under it in the same file, used from the next start.
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
   await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 8 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
+  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 10 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
     "a project's settings list what it may set and, where it sets nothing, what every project has", await b.text("#ps-body"));
   await b.click('#ps-body [data-key="rules.commands"] button[data-value="allow"]');
   await b.until("/this project's own/.test(document.querySelector('#ps-body [data-key=\"rules.commands\"]').textContent)", "the project's rule to be saved");
