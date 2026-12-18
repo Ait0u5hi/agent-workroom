@@ -354,8 +354,12 @@ impl Engine {
         // ended: a turn that hangs (a model server that stopped answering, a program stuck on its own) would otherwise
         // hold its sandbox and its item for good, and a schedule that skips while its last item runs would never
         // fire again. Looked at every few seconds.
+        // Measured on a clock that only goes forward (`Instant`): a step of the wall clock (a time server's
+        // correction, a clock set by hand) neither ends a turn early nor keeps a hung one. `heard` is the
+        // milliseconds since `since` at the last line.
         let quiet = self.agents().quiet_secs;
-        let heard = Arc::new(AtomicU64::new(ledger::record::now_ts()));
+        let since = std::time::Instant::now();
+        let heard = Arc::new(AtomicU64::new(0));
         let quieted = Arc::new(AtomicBool::new(false));
         let quiet_watch = (quiet > 0).then(|| {
             let (live, child, watching, heard, quieted) = (
@@ -371,12 +375,16 @@ impl Engine {
                     let waits_for_person = lock(&live.turn)
                         .as_ref()
                         .is_some_and(|t| !t.pending.is_empty());
-                    let at = ledger::record::now_ts();
+                    let at = since.elapsed().as_millis() as u64;
                     if waits_for_person {
                         heard.store(at, Ordering::SeqCst);
-                    } else if at.saturating_sub(heard.load(Ordering::SeqCst)) >= quiet {
+                    } else if at.saturating_sub(heard.load(Ordering::SeqCst)) >= quiet * 1000 {
                         quieted.store(true, Ordering::SeqCst);
+                        // As a stop does: the program's group, and its whole systemd scope when it has one, so that
+                        // a process of the turn that left the group and holds its output does not keep the turn
+                        // reading.
                         end_program(&child);
+                        end_at_once(&live);
                         break;
                     }
                 }
@@ -423,7 +431,7 @@ impl Engine {
                         break;
                     }
                     Ok(_) => {
-                        heard.store(ledger::record::now_ts(), Ordering::SeqCst);
+                        heard.store(since.elapsed().as_millis() as u64, Ordering::SeqCst);
                         let line = String::from_utf8_lossy(&buf);
                         let line = line.trim_end_matches(['\n', '\r']);
                         if acp {

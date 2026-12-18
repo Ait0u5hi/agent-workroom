@@ -849,7 +849,9 @@ A turn whose program sends nothing for `agent.quiet_minutes` (30 unless you set 
 of its waits for your answer, is ended, and the turn says so: a model server that stopped answering, or a program
 stuck on its own, would otherwise hold its sandbox and its item for good. What it wrote is kept, and a message to the
 task goes on from there. A build or a test run that prints nothing for that long counts as quiet too: raise the
-setting for such work.
+setting for such work. The time is counted on a clock that only goes forward, so a change of the machine's clock
+does not end a turn early or keep a hung one; time the machine sleeps does not count. A turn is ended as a stop ends
+it: the program, what it started, and its whole systemd scope where it has one.
 
 No agent is a reviewer to Workroom. An agent that reviews is a named agent on a step of your workflow, under the same
 rules, sandbox and network as any other. It is held to reading only when its step says `access: read`
