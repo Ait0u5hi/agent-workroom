@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- What a program prints when Workroom asks it something (its version, whether it is signed in) is no longer lost
+  when it is not UTF-8 or is cut at 64 KiB in the middle of a character.
 - A named agent on an account (an ACP program of its own, say) can be saved with a thinking level that account's
   program offers; it was checked against the kind's own login only, and refused.
 - "Before you start" tells accounts apart by their ids: two accounts with the same label are each said (with their
