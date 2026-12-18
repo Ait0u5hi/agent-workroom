@@ -1,6 +1,7 @@
 // The task's reply box, on assistant-ui (the composer, its queue, Stop, / and @) with a Lexical input that turns
 // @ files and / commands into chips, and the page's one menu (shadcn/ui's DropdownMenu, on Base UI) for the model,
-// its thinking, the mode, + and context. The task view stays the
+// its thinking, the mode, + and context. @ also offers the person's other tasks: one picked goes as its summary, an
+// attachment the server builds. The task view stays the
 // source of truth: it hands this box a view of the task and the actions it may take, and draws the conversation.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type ReactNode } from "react";
 import {
@@ -8,14 +9,19 @@ import {
   type AppendMessage, type AttachmentAdapter, type CompleteAttachment, type ExternalThreadQueueAdapter,
   type PendingAttachment, type ThreadMessageLike, type TriggerAdapter, type TriggerItem, unstable_useTriggerPopoverScopeContext as usePopover,
 } from "@assistant-ui/react";
-import { LexicalComposerInput } from "@assistant-ui/react-lexical";
-import { Brain, Check, Star } from "lucide-react";
+import { $isDirectiveNode, LexicalComposerInput } from "@assistant-ui/react-lexical";
+import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
+import { $dfs } from "@lexical/utils";
+import { Brain, Check, ListTodo, Star } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { StatePill } from "../task/pills";
 
 // ---- what the page hands over
 export type Choice = { value: string; name: string; sub?: string; on?: boolean; inUse?: boolean; disabled?: boolean; ico?: string };
 export type Queued = { id: number; label: string; text: string; when: string };
+// Another task the person can point at with @: its number, title, the project it is on, and the task as the state lists it.
+export type PastTask = { id: number; title: string; project: string; task: unknown };
 export type View = {
   taskId: number;
   disabled: boolean; plusDisabled: boolean; closed: boolean; running: boolean; steers: boolean;
@@ -39,15 +45,20 @@ export type Bridge = {
   queue(id: number, action: "now" | "drop" | "edit" | "move", body?: Record<string, unknown>): Promise<boolean>;
   config(body: Record<string, string>, words: string): void;
   files(q: string): Promise<{ files: { path: string; changed?: boolean }[]; why?: string } | null>;
+  // The person's other tasks whose title holds the words, newest first; and one's summary, as the server builds it.
+  tasks(q: string): PastTask[];
+  summary(id: number): Promise<{ name: string; text: string } | null>;
   ours(name: string): void;
   // Whether one of Workroom's own commands can be used now (its button is shown).
   usable(name: string): boolean;
   toast(text: string, bad?: boolean): void;
 };
 
-// ---- attachments: text files go as text, pictures as base64 made no larger than models read
-type Picked = { name: string; text?: string; type?: string; data?: string; url?: string; size: number };
+// ---- attachments: text files go as text, pictures as base64 made no larger than models read. A past task's summary is
+// a text file that names its task: the server builds the summary again from the task as the message is taken.
+type Picked = { name: string; text?: string; type?: string; data?: string; url?: string; size: number; task?: number };
 const picked = new WeakMap<File, Picked>();
+const summaries = new WeakMap<File, number>();
 async function shrink(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, 1568 / Math.max(bitmap.width, bitmap.height));
@@ -75,7 +86,7 @@ function attachments(view: () => View, bridge: Bridge): AttachmentAdapter {
         if (file.size > 200 * 1024) refuse(`${file.name} is larger than 200 KB. Point at it with @ if it is in the project.`);
         const text = await file.text();
         if (text.includes("\0")) refuse(`${file.name} is not a text file. Only text files and images can be attached.`);
-        picked.set(file, { name: file.name, text, size: file.size });
+        picked.set(file, { name: file.name, text, size: file.size, task: summaries.get(file) });
       }
       const p = picked.get(file)!;
       return { id: crypto.randomUUID(), type: p.url ? "image" : "document", name: p.name, contentType: file.type, file, status: { type: "requires-action", reason: "composer-send" } } satisfies PendingAttachment;
@@ -92,6 +103,7 @@ function body(m: AppendMessage): [string, unknown[]] {
   const text = m.content.map((p) => (p.type === "text" ? p.text : "")).join("");
   const files = (m.attachments ?? []).map((a) => {
     const p = a.file ? picked.get(a.file) : undefined;
+    if (p?.task != null) return { name: p.name, task: p.task };
     return p?.text != null ? { name: p.name, text: p.text } : { name: p?.name ?? a.name, type: p?.type, data: p?.data };
   });
   return [text, files];
@@ -99,7 +111,7 @@ function body(m: AppendMessage): [string, unknown[]] {
 
 // ---- / and @: chips in the input that go to the agent as plain "/name" and "@path"
 const formatter = {
-  serialize: (item: TriggerItem) => (item.type === "file" ? `@${item.id}` : `/${item.id}`),
+  serialize: (item: TriggerItem) => (item.type === "file" ? `@${item.id}` : item.type === "task" ? `@task:${item.id}` : `/${item.id}`),
   parse: (text: string) => {
     const out: ({ kind: "text"; text: string } | { kind: "mention"; type: string; label: string; id: string })[] = [];
     const re = /(^\/[\w:.-]+|(?<=^|\s)@[^\s@]+)/g;
@@ -115,6 +127,19 @@ const formatter = {
   },
 };
 function Chip({ label }: { label: string }) { return <span className="cm-dir">{label}</span>; }
+// A task picked under @ leaves no chip in the words: it goes as an attachment. This plugin of the input takes the chip
+// the pick put there out again (by the task's number), where the cursor is.
+type Unchip = { current: ((id: string) => void) | null };
+function TaskUnchip({ to }: { to: Unchip }) {
+  const [editor] = useLexicalComposerContext();
+  useEffect(() => {
+    to.current = (id) => editor.update(() => {
+      for (const { node } of $dfs()) if ($isDirectiveNode(node) && node.getDirectiveItem().type === "task" && node.getDirectiveItem().id === id) node.remove();
+    });
+    return () => { to.current = null; };
+  }, [editor, to]);
+  return null;
+}
 
 // The bar's menus: one look with every other menu of the page (shadcn/ui's, on Base UI), opening above the box, on the
 // popover's solid ground like the kit's Picker, so the conversation under it does not show through. Focus
@@ -240,6 +265,8 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
   const attached = useAuiState((s) => s.composer.attachments.length > 0);
   const [files, setFiles] = useState<{ q: string; list: { path: string; changed?: boolean }[]; why?: string }>({ q: "\u0000", list: [] });
   const asked = useRef("\u0000");
+  // The tasks the list shows now, by number, for the rows to draw them.
+  const pastTasks = useRef(new Map<string, PastTask>());
   const fileAdapter: TriggerAdapter = useMemo(() => ({
     categories: () => [],
     categoryItems: () => [],
@@ -248,9 +275,24 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
         asked.current = q;
         bridge.files(q).then((r) => { if (asked.current === q) setFiles({ q, list: r?.files ?? [], why: r?.why }); });
       }
-      return files.list.map((f) => ({ id: f.path, type: "file", label: f.path, description: f.changed ? "changed in this task" : undefined }));
+      const found = files.list.map((f) => ({ id: f.path, type: "file", label: f.path, description: f.changed ? "changed in this task" : undefined }));
+      // A message that takes no attachment now takes no task either.
+      const tasks = v.plusDisabled ? [] : bridge.tasks(q);
+      pastTasks.current = new Map(tasks.map((t) => [String(t.id), t]));
+      return [...found, ...tasks.map((t) => ({ id: String(t.id), type: "task", label: t.title, description: t.project }))];
     },
-  }), [files, bridge]);
+  }), [files, bridge, v.plusDisabled]);
+  // A task picked under @: its chip leaves the words, and its summary, as the server builds it, joins the attachments.
+  const unchip: Unchip = useRef<((id: string) => void) | null>(null);
+  const pickTask = async (it: TriggerItem) => {
+    unchip.current?.(it.id);
+    const s = await bridge.summary(Number(it.id));
+    if (!s) return;
+    if (aui.composer().getState().attachments.some((a) => a.name === s.name)) return;
+    const file = new File([s.text], s.name, { type: "text/markdown" });
+    summaries.set(file, Number(it.id));
+    aui.composer().addAttachment(file).catch(() => { /* refused: the toast said why */ });
+  };
   const cmdAdapter: TriggerAdapter = useMemo(() => ({
     categories: () => [],
     categoryItems: () => [],
@@ -268,6 +310,28 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
       <span className="ico">{ico(it)}</span><div>{it.label}{it.description ? <small>{it.description}</small> : null}</div>
     </ComposerPrimitive.TriggerPopoverItem>
   ));
+  // A task under @: its title, then its project and where it stands, as the page's lists show them.
+  const taskRows = (list: readonly TriggerItem[], from: number) => list.map((it, i) => {
+    const t = pastTasks.current.get(it.id);
+    return (
+      <ComposerPrimitive.TriggerPopoverItem key={`task:${it.id}`} item={it} index={from + i} className="o" data-task={it.id}>
+        <span className="ico"><ListTodo className="size-3.5" aria-hidden="true" /></span>
+        <div className="min-w-0 flex-1">
+          <span className="block truncate">{it.label}</span>
+          <small className="flex min-w-0 items-center gap-1.5"><span className="truncate">{it.description}</span>{t ? <StatePill task={t.task} /> : null}</small>
+        </div>
+      </ComposerPrimitive.TriggerPopoverItem>
+    );
+  });
+  const atList = (list: readonly TriggerItem[]) => {
+    const found = list.filter((x) => x.type === "file"), tasks = list.filter((x) => x.type === "task");
+    return (
+      <>
+        {found.length ? items(found, (it) => (it.id.endsWith("/") ? "▤" : (it.id.split(".").pop() ?? "").slice(0, 3)), "data-path") : <div className="empty">No file matches.</div>}
+        {tasks.length ? <><hr /><div className="g">Tasks · their summary goes with your message</div>{taskRows(tasks, found.length)}</> : null}
+      </>
+    );
+  };
   const groups = (list: readonly TriggerItem[]) => {
     const ours = list.filter((x) => x.type === "ours"), theirs = list.filter((x) => x.type !== "ours");
     return (
@@ -312,8 +376,10 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
         <div id="cm-chips" className="cm-chips" hidden={!attached}>
             <ComposerPrimitive.Attachments>
               {({ attachment }) => (
-                <AttachmentPrimitive.Root className="cm-chip" title={attachment.name}>
-                  {attachment.file && picked.get(attachment.file)?.url ? <img src={picked.get(attachment.file)!.url} alt="" /> : <span className="ic">{(attachment.name.split(".").pop() ?? "").slice(0, 3)}</span>}
+                <AttachmentPrimitive.Root className="cm-chip" title={attachment.name} data-task={attachment.file ? summaries.get(attachment.file) : undefined}>
+                  {attachment.file && picked.get(attachment.file)?.url ? <img src={picked.get(attachment.file)!.url} alt="" />
+                    : attachment.file && summaries.has(attachment.file) ? <span className="ic" title="A task's summary"><ListTodo className="size-3.5" aria-hidden="true" /></span>
+                    : <span className="ic">{(attachment.name.split(".").pop() ?? "").slice(0, 3)}</span>}
                   <span className="nm"><AttachmentPrimitive.Name /></span>
                   <AttachmentPrimitive.Remove aria-label={`Take ${attachment.name} off the message`}>×</AttachmentPrimitive.Remove>
                 </AttachmentPrimitive.Root>
@@ -322,17 +388,17 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
         </div>
         <ComposerPrimitive.TriggerPopoverRoot>
           <LexicalComposerInput id="followup" className="cm-input" aria-label="Message" placeholder={v.placeholder} formatter={formatter} directiveChip={Chip}
-            submitMode={matchMedia("(pointer: coarse)").matches ? "ctrlEnter" : "enter"} cancelOnEscape />
+            submitMode={matchMedia("(pointer: coarse)").matches ? "ctrlEnter" : "enter"} cancelOnEscape><TaskUnchip to={unchip} /></LexicalComposerInput>
           <ComposerPrimitive.TriggerPopover char="/" adapter={cmdAdapter} className="cm-pop">
             <ComposerPrimitive.TriggerPopover.Action formatter={formatter} removeOnExecute={false}
               onExecute={(it) => { if (it.type === "ours") { aui.composer().setText(""); bridge.ours(it.id); } }} />
             <Pop kind="slash"><ComposerPrimitive.TriggerPopoverItems>{(list) => (list.length ? groups(list) : <div className="empty">No command matches.</div>)}</ComposerPrimitive.TriggerPopoverItems></Pop>
           </ComposerPrimitive.TriggerPopover>
           <ComposerPrimitive.TriggerPopover char="@" adapter={fileAdapter} className="cm-pop">
-            <ComposerPrimitive.TriggerPopover.Directive formatter={formatter} />
+            <ComposerPrimitive.TriggerPopover.Directive formatter={formatter} onInserted={(it) => { if (it.type === "task") void pickTask(it); }} />
             <Pop kind="at" head={<div className="g">{files.why ? files.why : `Files in the work copy${files.q && files.q !== "\u0000" ? ` · “${files.q}”` : ""}`}</div>}>
               <ComposerPrimitive.TriggerPopoverItems>
-                {(list) => (list.length ? items(list, (it) => (it.id.endsWith("/") ? "▤" : (it.id.split(".").pop() ?? "").slice(0, 3)), "data-path") : <div className="empty">No file matches.</div>)}
+                {(list) => (list.length ? atList(list) : <div className="empty">No file or task matches.</div>)}
               </ComposerPrimitive.TriggerPopoverItems>
             </Pop>
           </ComposerPrimitive.TriggerPopover>

@@ -160,6 +160,10 @@ pub const ACTIONS: &[Action] = &[
     a("task.move", "moved the task from step {from} to {to}"),
     a("task.comment", "wrote to the task: {text}"),
     a("task.config", "changed how the task runs"),
+    a(
+        "task.referred",
+        "sent a message with the summary of task {from_task}",
+    ),
     a("task.agent", "put the agent {name} on the task"),
     a(
         "task.account_fallback",
