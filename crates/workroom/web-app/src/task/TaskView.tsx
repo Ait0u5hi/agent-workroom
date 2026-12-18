@@ -188,7 +188,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
         title: chat ? "Discard this chat?" : "Discard this task?",
         body: chat ? "Its scratch folder is removed." : "Its worktree is removed. Its branch stays in the project, so the work can still be found there." });
       if (!yes) return;
-      if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) { carry(); go("overview"); }
+      if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) { carry("overview"); go("overview"); }
     },
     carry: () => carryChat(id),
   };

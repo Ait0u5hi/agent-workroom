@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A note in the strip at the bottom no longer follows you: one whose answer comes after you went to another view is
+  not shown there, a note slides in once (not again when Discard takes you to the Overview), and a note put away does
+  not come back.
 - A browser signed in with the page password has Sign out in the ··· menu beside Settings. It ends the browser's
   session and shows the sign-in page again. This user's own browser on the machine, which never signs in, has none.
 - A notification of an ask names a file from the top of the task's work (`notes.py`), not by the sandbox's long

@@ -1,7 +1,7 @@
 import { reloadSoon } from "./appState";
 import { loadConsent } from "./consent";
 import { queryClient } from "./query";
-import { toast } from "../shell/toast";
+import { toast, whereNow } from "../shell/toast";
 
 export class ApiError extends Error { status = 0; }
 
@@ -16,7 +16,9 @@ export async function api<T = any>(method: "GET" | "POST", path: string, body?: 
 // Run an action; show what the program answered, refusals included, in its own words. Then everything shown is asked
 // for again.
 export async function act<T>(fn: () => Promise<T>, okText?: string | null): Promise<T | null> {
-  try { const r = await fn(); if (okText) toast(okText); return r; }
+  // The note is about the view the action was taken in: an answer that comes after the person left it says nothing there.
+  const from = whereNow();
+  try { const r = await fn(); if (okText) toast(okText, false, null, from); return r; }
   catch (e) {
     const err = e as ApiError;
     toast(err.message, true);
@@ -36,11 +38,12 @@ export async function act<T>(fn: () => Promise<T>, okText?: string | null): Prom
 export async function send<T extends { said?: string }>(path: string, body: unknown, keys: string[][],
   say: string | null | ((r: T) => string | null) = "Saved."): Promise<{ r: T | null; error: string | null }> {
   let error: string | null = null;
+  const from = whereNow();
   const r = await act(async () => {
     try { return await api<T>("POST", path, body); } catch (e) { error = (e as Error).message; throw e; }
   });
   for (const k of keys) void queryClient.invalidateQueries({ queryKey: k });
   const words = r && (typeof say === "function" ? say(r) : r.said || say);
-  if (words) toast(words);
+  if (words) toast(words, false, null, from);
   return { r, error };
 }
