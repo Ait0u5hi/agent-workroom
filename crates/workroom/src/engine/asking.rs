@@ -1,4 +1,4 @@
-//! An agent that has no question tool of its own asks the person through Workroom's server (`messages.rs`): the tool
+//! An agent that has no question tool of its own asks the person through Workroom's server (`messages/`): the tool
 //! `ask_user`. Claude Code has one (`AskUserQuestion`, a control request); an ACP agent asks only by ending its turn,
 //! so it is given this tool, on the same server as the message tools, whenever it takes remote tools.
 //!

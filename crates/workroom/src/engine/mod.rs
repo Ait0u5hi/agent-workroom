@@ -512,7 +512,7 @@ enum Pending {
     Claude { request_id: String, input: Value },
     /// An ACP agent's: the JSON-RPC id of its request and the options it offered.
     Acp { id: Value, options: Vec<Value> },
-    /// A question asked with Workroom's own tool `ask_user` (`messages.rs`): the call that waits for the answer, which
+    /// A question asked with Workroom's own tool `ask_user` (`messages/`): the call that waits for the answer, which
     /// is handed `{"answers": ...}` or `{"declined": TEXT}`.
     Workroom {
         to: std::sync::mpsc::SyncSender<Value>,
@@ -658,7 +658,7 @@ pub struct Engine {
     firing: Mutex<()>,
     /// This engine, for what starts a thread from a place that has only `&self`.
     me: std::sync::OnceLock<std::sync::Weak<Engine>>,
-    /// The calls of `send_message` that wait for the answer to their message (`messages.rs`): the answer goes to the
+    /// The calls of `send_message` that wait for the answer to their message (`messages/`): the answer goes to the
     /// waiting call, not into the turn.
     awaiting: Mutex<messages::Awaiting>,
     /// When the next daily backup is due (`backups.rs`); 0 before the first look.
@@ -1417,7 +1417,7 @@ impl Engine {
                 w
             })
             .collect();
-        // Messages between agents that are held for the person (`messages.rs`), oldest first: Needs you lists them, and
+        // Messages between agents that are held for the person (`messages/`), oldest first: Needs you lists them, and
         // each task counts its own.
         let held: Vec<Value> = self
             .db(|c| {

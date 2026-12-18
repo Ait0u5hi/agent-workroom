@@ -1,5 +1,5 @@
 //! An agent proposes a follow-up task; the person decides. The tool `propose_task`, on Workroom's own server
-//! (`messages.rs`), keeps a proposal (a title, what the agent should do, and the project it names) for the person, in
+//! (`messages/`), keeps a proposal (a title, what the agent should do, and the project it names) for the person, in
 //! Needs you. Nothing is made and nothing starts until the person presses Start there; Dismiss drops it.
 //!
 //! An agent reaches no other project this way. It may name one, by its name: that only says where the person may want

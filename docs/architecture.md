@@ -457,7 +457,7 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   is not loaded, the remote place is reached by the task that uses it and refused to one that does not, and the
   program does not see a file of the host.
 
-Messages between agents (`engine/messages.rs`, [messages.md](messages.md)) are tools Workroom serves itself, as an
+Messages between agents (`engine/messages/`, [messages.md](messages.md)) are tools Workroom serves itself, as an
 MCP server named `workroom`, to the agent of every item while `messages.reach` is not `off`. The same server gives an
 agent of another program than Claude Code, which has no question tool of its own, `ask_user` (`engine/asking.rs`)
 whether messages are on or off, and every agent given the server `propose_task`; "messages on" below means a

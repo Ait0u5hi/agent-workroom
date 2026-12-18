@@ -333,7 +333,7 @@ impl Engine {
         // The agent chosen for the task, with the project's own network list, tool folders and folders shown, when it
         // has them.
         let agent = self.task_agent(task["id"].as_i64().unwrap_or(0))?;
-        // Workroom's own server (`messages.rs`): its message tools, and `ask_user` for an agent with no question tool
+        // Workroom's own server (`messages/`): its message tools, and `ask_user` for an agent with no question tool
         // of its own (`asking.rs`). Reached through the sandbox's proxy, so the sandbox has the proxy when it is
         // given, with no place on its list if the agent has none.
         let task_id = task["id"].as_i64().unwrap_or(0);
