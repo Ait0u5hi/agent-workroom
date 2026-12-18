@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `GET /api/health`'s `clock:looked` warns when a look of the clock thread stops with an error, and fails after
+  three in a row, instead of passing; a slow look that gets on (the daily tidy) passes for up to 30 minutes instead
+  of failing after two, so a monitor does not restart Workroom in the middle of it; and a slow start no longer
+  fails it before the first look.
 - Merge, Discard and the daily tidy take a task's worktree out at once and delete its files afterwards, so a
   worktree of gigabytes of build output no longer holds up every turn start, reopen and merge meanwhile. A message
   to a task whose worktree folder a removal left half done makes the worktree again instead of failing each time.

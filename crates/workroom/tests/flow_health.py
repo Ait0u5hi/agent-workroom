@@ -1,7 +1,7 @@
 """The flow check's `health` part, in a Workroom of its own: `flow.py WORKROOM --only health` runs it alone.
 What the parts share is in flowlib.py."""
 import signal, time
-from flowlib import check, Workroom
+from flowlib import check, until, Workroom
 
 
 def health(base, others):
@@ -52,5 +52,21 @@ def health(base, others):
         status, _ = h.call("GET", "/api/health", headers={"Host": "evil.example"})
         check(status == 403, "a request addressed to another host name is refused, as for the rest of the API")
         h.kill(signal.SIGTERM)
+
+        # A look of the clock thread that stops with an error each time (a debug build's test clock file says
+        # `fail`: each look stops part way, as a part that panics would) is no look: the check warns, then fails.
+        clock_file = base / "health-clock"
+        clock_file.write_text("fail")
+        hf = Workroom(base / "h-health-fail", {"WORKROOM_TEST_CLOCK_FILE": str(clock_file)}).start(); others.append(hf)
+        def clock_now():
+            st, v = hf.call("GET", "/api/health")
+            return st, v["checks"]["clock:looked"][0]
+        st, c = until(lambda: (lambda r: r if r[1]["status"] == "fail" else None)(clock_now()), "the clock check to fail", 20, 0.5)
+        check(st == 503 and "failed its last" in c["output"] and c["observedValue"] < 30,
+              "a clock thread whose every look stops with an error is reported as failing, with 503, though it began each look moments ago", str(c))
+        clock_file.write_text("0")
+        st, c = until(lambda: (lambda r: r if r[1]["status"] == "pass" else None)(clock_now()), "the clock check to pass again", 20, 0.5)
+        check(c["status"] == "pass", "once a look goes through again, it passes", str(c))
+        hf.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the health checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

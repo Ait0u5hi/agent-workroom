@@ -608,8 +608,9 @@ pub struct Engine {
     backup_next: Mutex<i64>,
     /// A backup is being made now.
     backing_up: AtomicBool,
-    /// When the clock thread last looked (`intake.rs`); 0 before its first look. `health` reads it.
-    ticked: AtomicI64,
+    /// What the clock thread has done lately (`intake.rs`): when it last got on, whether a look is under way, and
+    /// how many looks in a row failed. `health` reads it.
+    clock_seen: health::ClockSeen,
     /// When this engine started.
     started_ts: i64,
     /// When merged tasks' worktrees and branches were last looked at (`tidy.rs`); 0 before the first look.
@@ -717,7 +718,7 @@ impl Engine {
             awaiting: Mutex::new(messages::Awaiting::default()),
             backup_next: Mutex::new(0),
             backing_up: AtomicBool::new(false),
-            ticked: AtomicI64::new(0),
+            clock_seen: health::ClockSeen::default(),
             started_ts: now(),
             tidied: Mutex::new(0),
         });

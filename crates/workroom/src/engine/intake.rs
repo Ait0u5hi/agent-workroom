@@ -51,7 +51,8 @@ fn clock() -> i64 {
 /// A clock the flow check can move, so that it sees a schedule fire at a whole minute, and the next minute skipped,
 /// without waiting for the minutes to pass. `WORKROOM_TEST_CLOCK_FILE` names a file holding a whole number of
 /// seconds that the schedules' clock is ahead of the machine's; while it is set the clock is looked at every second.
-/// Unset, nothing changes. This is in debug builds only: a release build is compiled without it
+/// A file that holds `fail` makes each look stop with an error part way, so the flow check sees what `GET
+/// /api/health` says of a look that keeps failing. Unset, nothing changes. This is in debug builds only: a release build is compiled without it
 /// (`cfg(debug_assertions)`), so no setting, file or environment of an installed Workroom moves its clock, and
 /// `make dist` refuses a release program that holds the variable's name.
 #[cfg(debug_assertions)]
@@ -87,6 +88,16 @@ mod test_clock {
             super::TICK
         }
     }
+
+    /// Stop the look with an error, as a part of it that fails would, when the file says `fail`.
+    pub(super) fn fail_if_asked() {
+        let asked = file()
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .is_some_and(|text| text.trim() == "fail");
+        if asked {
+            panic!("the test clock file asks this look to fail");
+        }
+    }
 }
 
 /// A release build: the machine's clock, looked at every `TICK`, and nothing that could change either.
@@ -99,6 +110,8 @@ mod test_clock {
     pub(super) const fn tick() -> std::time::Duration {
         super::TICK
     }
+
+    pub(super) const fn fail_if_asked() {}
 }
 
 /// What coming into a step does to an item: `starts` when its `enter` list does work (an agent, a command, a move,
@@ -217,6 +230,9 @@ impl Engine {
 
     /// Start the thread that looks at the clock. It ends when the engine does.
     pub(super) fn start_schedules(self: &Arc<Self>) {
+        // The time until its first look counts from here, not from when the engine began: what a start does before
+        // (recovering turns, workflows and rooms) is not the thread's lateness.
+        self.clock_seen.stamp(now());
         let me = Arc::downgrade(self);
         let _ = std::thread::Builder::new()
             .name("schedules".into())
@@ -225,16 +241,24 @@ impl Engine {
                 let Some(engine) = me.upgrade() else {
                     return;
                 };
-                engine.ticked.store(now(), Ordering::Relaxed);
+                let seen = &engine.clock_seen;
+                seen.begin(now());
+                // Each part says it got on when it ends: a look that is slow (the daily tidy of many worktrees) is
+                // not taken for a stuck one, while one part that hangs still is.
                 let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     // A turn that its account's usage limit cut starts again once the limit has reset.
                     engine.resume_tick(now());
+                    seen.stamp(now());
                     // Merged tasks' worktrees and branches, once a day.
                     engine.tidy_tick(now());
+                    seen.stamp(now());
+                    test_clock::fail_if_asked();
                     engine.schedules_tick(clock());
+                    seen.stamp(now());
                     // The daily backup, on the same clock (which the flow check can move).
                     engine.backup_tick(clock());
                 }));
+                seen.end(now(), ran.is_ok());
                 if ran.is_err() {
                     eprintln!("workroom: a look at the schedules failed; the next one is tried");
                 }
