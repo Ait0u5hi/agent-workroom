@@ -742,6 +742,7 @@ impl Engine {
         engine.flow_recover();
         engine.flow_recover_waiting();
         engine.rooms_after_restart();
+        engine.drop_open_grants();
         engine.news_sync();
         engine.probe_agents();
         engine.start_schedules();
@@ -1141,7 +1142,75 @@ impl Engine {
                 project: r["project"] == 1,
             })
         })
+        // Words that let any code through are no grant (`drop_open_grants`); they would cover nothing anyway.
+        .filter(|g| g.prefix.is_empty() || !rules::runs_whatever(&g.prefix))
         .collect()
+    }
+
+    /// Take out the "always allow" answers an earlier version took whose words let any code through
+    /// (`rules::runs_whatever`): `python3`, `bash -lc`, `sudo bash` and the like. They cover nothing now; at the start
+    /// each is taken out, with an entry in the record (`permission.rule_dropped`), and one given in a task says so in
+    /// it, so the person knows to allow the script or module the agent runs instead.
+    fn drop_open_grants(&self) {
+        for (table, scope) in [("rules", "task"), ("project_rules", "project")] {
+            let rows = self
+                .db(|c| {
+                    db::rows(
+                        c,
+                        &format!("SELECT * FROM {table} WHERE prefix != '' ORDER BY id"),
+                        [],
+                    )
+                })
+                .unwrap_or_default();
+            for r in rows {
+                let prefix = r["prefix"].as_str().unwrap_or("");
+                if !rules::runs_whatever(prefix) {
+                    continue;
+                }
+                let id = r["id"].as_i64().unwrap_or(0);
+                if self
+                    .db(|c| {
+                        db::exec(
+                            c,
+                            &format!("DELETE FROM {table} WHERE id = ?1"),
+                            params![id],
+                        )
+                    })
+                    .is_err()
+                {
+                    continue;
+                }
+                let why = "its words let any code through: a program that runs the code it is handed, without the \
+                           script or module it runs";
+                let tool = r["tool"].as_str().unwrap_or("");
+                let (owner, subject_of) = if scope == "task" {
+                    let task = r["task_id"].as_i64().unwrap_or(0);
+                    self.emit(
+                        task,
+                        0,
+                        "note",
+                        json!({"text": format!(
+                            "The \"always allow\" for commands that start with \"{prefix}\" was taken out: those words let \
+                             any code through. Allow the script or module the agent runs instead (\"python3 -m unittest\", \
+                             \"bash scripts/check.sh\"), or answer each request."), "error": true}),
+                    );
+                    (json!({"task": task}), subject(task))
+                } else {
+                    let project = r["project_id"].as_i64().unwrap_or(0);
+                    self.emit(0, 0, "state", json!({"project": project}));
+                    (json!({"project": project}), format!("project/{project}"))
+                };
+                let mut detail =
+                    json!({"tool": tool, "prefix": prefix, "scope": scope, "why": why});
+                if let (Some(d), Some(o)) = (detail.as_object_mut(), owner.as_object()) {
+                    d.extend(o.clone());
+                }
+                if let Err(e) = self.rec("workroom", "permission.rule_dropped", &subject_of, detail)
+                {
+                    eprintln!("workroom: NOT RECORDED (permission.rule_dropped): {e}");
+                }
+            }
+        }
     }
 
     /// What a task allows now: its grants and those of its project, and its agent's rules (the defaults when the

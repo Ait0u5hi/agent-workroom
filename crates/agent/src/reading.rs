@@ -352,7 +352,14 @@ fn split(line: &str) -> Option<Vec<Vec<Word>>> {
                             .iter()
                             .take_while(|d| d.is_ascii_digit())
                             .count();
-                        if digits == 0 {
+                        // Digits joined to more (`>&1x`, `>&1-`) are a file's name, or move the output: not read
+                        // through. They must end the word.
+                        let after = chars.get(j + 1 + digits).copied();
+                        if digits == 0
+                            || after.is_some_and(|c| {
+                                !matches!(c, ' ' | '\t' | '\n' | ';' | '|' | '&' | '<' | '>')
+                            })
+                        {
                             return None;
                         }
                         i = j + 1 + digits;
@@ -436,6 +443,8 @@ mod tests {
             "sort -u names.txt | uniq -c",
             "jq '.dependencies' package.json",
             "head -5 README.md 2>&1",
+            "head -5 README.md 2>&1|tail -1",
+            "ls >&2;ls",
             "tail -n 20 log.txt > /dev/null",
             "wc -l < src/main.rs",
             "echo done",
@@ -516,6 +525,11 @@ mod tests {
             "cat \"unclosed",
             "ls >&",
             "cat a >| b",
+            // bash writes a file named `1x` here: digits joined to more are a file's name, not an output.
+            "ls >&1x",
+            "ls 2>&1out",
+            "ls >&1-",
+            "ls >&1'x'",
         ] {
             assert!(!only_reads(line), "{line:?} was taken as reading");
         }
