@@ -32,6 +32,8 @@ import { AskCard } from "../task/Asks";
 import { attachWords, chipLetters } from "../chat/attach";
 import { Chips, useHeld } from "../chat/AttachChips";
 import { pasteKeys, shortcutWords } from "../chat/screenshot";
+import { joinSpoken, stopDictation } from "../chat/dictation";
+import { MIC_ROUND, MicButton } from "../chat/MicButton";
 import { Page } from "./Page";
 
 type Member = { id: string; name: string; task: number; state: string; answering: boolean; waits_for_person: boolean };
@@ -311,6 +313,7 @@ function Say({ id, agents, phone }: { id: number; agents: Member[]; phone: boole
     const t = text.trim();
     if (!t && !held.files.length) { setMissing(true); box.current?.focus(); return; }
     if (busy) return;
+    stopDictation();
     setBusy(true);
     logAction("team.say", { room: id, chars: t.length, files: held.files.length });
     const r = await act(() => api("POST", `/api/rooms/${id}/say`, { text: t, ...(held.files.length ? { attachments: held.wire() } : {}) }));
@@ -349,7 +352,8 @@ function Say({ id, agents, phone }: { id: number; agents: Member[]; phone: boole
             <AtSign className="size-3" aria-hidden />{a.id}
           </button>
         ))}
-        <Button id="room-send" type="submit" size="sm" className="wb-glow wb-press ml-auto h-9 rounded-full px-4">
+        <MicButton id="room-mic" clear="#room-say" className={cn(MIC_ROUND, "ml-auto")} onWords={(w) => { setText((t) => joinSpoken(t, w).slice(0, MAX_SAY)); setMissing(false); }} />
+        <Button id="room-send" type="submit" size="sm" className="wb-glow wb-press h-9 rounded-full px-4">
           <Send className="size-3.5" />{busy ? "Sending…" : "Send"}
         </Button>
       </div>

@@ -86,6 +86,15 @@ try {
     "at that address, where the browser gives no screen capture, Screenshot says how to take one and paste it", await b.text("#toast-text"));
   await w.shot("plain-http-new-task.png");
 
+  // The microphone: the browser keeps it from a page that is not a secure one, so pressing it says so, and how to get
+  // a secure address, instead of failing with no word.
+  await b.click("#task-mic");
+  await b.until("document.querySelector('[data-mic-panel]')?.dataset.micPanel === 'insecure'", "the microphone's panel", 5000).catch(() => {});
+  ok(/needs a secure address/.test(await b.text("[data-mic-panel]")) && /lan\.test/.test(await b.text("[data-mic-panel]")) && /https/.test(await b.text("[data-mic-panel]")),
+    "at that address the microphone says the browser keeps it from a plain-http page, names the address, and says to open it through https", await b.text("[data-mic-panel]"));
+  await b.key("Escape");
+  await b.gone("[data-mic-panel]", 5000).catch(() => {});
+
   // The task is made with them and started.
   await b.click("#task-create");
   await b.until("document.querySelector('#task-dialog').hidden && !!document.querySelector('#prompt-attachments')", "the new task's page", 20000);

@@ -20,6 +20,8 @@ import { agentName, doneNothingLeft, finishLabel, finishLeft, finishTitle, finis
 import { cost } from "../lib/figures";
 import { CATEGORY_DOT } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
+import { joinSpoken, stopDictation } from "../chat/dictation";
+import { MIC_ROUND, MicButton } from "../chat/MicButton";
 import { FinishBadge, useFinish } from "../task/finish";
 import { attachWords } from "../chat/attach";
 import { Chips, useHeld } from "../chat/AttachChips";
@@ -227,6 +229,7 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
   const send = async () => {
     const t = text.trim();
     if ((!t && !held.files.length) || sending) return;
+    stopDictation();
     setSending(true);
     const r = await act(() => api("POST", `/api/tasks/${card.id}/prompt`, { text: t, ...(held.files.length ? { attachments: held.wire() } : {}) }),
       running ? "It waits for the turn that is running, then goes." : ended ? "Sent: the item is open again." : "Sent.");
@@ -261,7 +264,8 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
             aria-label="Take a screenshot" title={`Take a screenshot of a window or screen and attach it. Or: ${shortcutWords()}.`}
             onClick={() => void held.screenshot()}><Camera className="size-4" /></Button>
           <span className="text-[11px] text-muted-foreground"><kbd className="rounded border bg-muted px-1 font-mono">Ctrl</kbd>+<kbd className="rounded border bg-muted px-1 font-mono">Enter</kbd> sends</span>
-          <Button id="cp-send" size="sm" className="wb-press ml-auto h-8 rounded-full" disabled={fresh || sending} onClick={() => void send()}
+          <MicButton id="cp-mic" clear="#cp-text" className={cn(MIC_ROUND, "ml-auto")} disabled={fresh} onWords={(w) => setText((t) => joinSpoken(t, w))} />
+          <Button id="cp-send" size="sm" className="wb-press h-8 rounded-full" disabled={fresh || sending} onClick={() => void send()}
             aria-label={text.trim() || held.files.length ? "Send" : "Send (write a message first)"}><Send />Send</Button>
         </div>
         {queued.length > 0 && (

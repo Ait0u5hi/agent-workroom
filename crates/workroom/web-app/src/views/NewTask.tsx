@@ -16,6 +16,8 @@ import { modelsOf } from "../task/chatView";
 import { attachWords } from "../chat/attach";
 import { Chips, useHeld } from "../chat/AttachChips";
 import { pasteKeys, shortcutWords } from "../chat/screenshot";
+import { joinSpoken, stopDictation } from "../chat/dictation";
+import { MIC_ROUND, MicButton } from "../chat/MicButton";
 
 // The choices on file edits for a new task, as the person's rules leave them.
 export const editsOptions = (rule: string): Option[] => (rule === "allow" ? [["accept-edits", "Allowed by your rules", "Your rules let agents change files without asking"]]
@@ -219,6 +221,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
   // Files and pictures attached to the prompt: from the file chooser, a paste, a drop or a screenshot.
   const held = useHeld("A task's prompt");
   const create = async () => {
+    stopDictation();
     // Refused here, before anything is made: the field is focused at its end, where the words go.
     const why = promptMissing(prompt, carry?.prompt);
     if (why) {
@@ -252,6 +255,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
         <div className="row">
           <button id="task-attach" type="button" title={attachWords(images)} onClick={() => picker.current?.click()}><Paperclip className="size-4" aria-hidden="true" />Attach files</button>
           <button id="task-shot" type="button" title={`Take a screenshot of a window or screen and attach it. Or: ${shortcutWords()}.`} onClick={() => void held.screenshot()}><Camera className="size-4" aria-hidden="true" />Screenshot</button>
+          <MicButton id="task-mic" side="bottom" align="start" className={`${MIC_ROUND} border border-border`} onWords={(t) => { setPrompt((p) => joinSpoken(p, t)); setMissing(null); }} />
           <span className="dim small">{held.files.length ? attachWords(images) : `You can also paste a screenshot (${pasteKeys()}) or drop files here.`}</span>
         </div>
         <Chips id="task-chips" files={held.files} onRemove={held.remove} off="the prompt" />
