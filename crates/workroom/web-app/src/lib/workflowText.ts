@@ -530,6 +530,15 @@ export function copyText(text: string, id: string, name: string): string {
   return lines.join("\n");
 }
 
+// The check command the example's dialog starts from: a project's own, when it is one line. The example's step runs
+// it as one line (POST .../examples/ID refuses a line break), and a text field shows a command of several lines as
+// one, so such a command starts the field empty rather than as a line the program then refuses. A tab stays: the
+// program takes it, as the shell does.
+export function checkPrefill(command: string | undefined): string {
+  const c = (command ?? "").trim();
+  return /[\r\n]/.test(c) ? "" : c;
+}
+
 // A workflow id from a name, as the format takes it. `default` is never given: default.yaml is what every new task of
 // the organization gets, in each project that names no workflow, so a workflow named Default made here would change
 // what all of them get without a word. It becomes default-2; the default is made by naming the file so.

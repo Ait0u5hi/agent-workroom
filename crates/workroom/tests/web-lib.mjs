@@ -61,6 +61,13 @@ try {
     assert.equal(wf.workflowId("Default", []), "default-2");
     assert.ok(wf.freeWord(["x".repeat(40)], "x".repeat(40)).length <= wf.MAX_WORD);
   });
+  check("the example's check field starts from a project's check command only when it is one line, tabs and all", () => {
+    assert.equal(wf.checkPrefill("  make test \n"), "make test");
+    assert.equal(wf.checkPrefill("make\ttest"), "make\ttest");
+    assert.equal(wf.checkPrefill("npm ci\nnpm test"), "");
+    assert.equal(wf.checkPrefill("a\r\nb"), "");
+    assert.equal(wf.checkPrefill(undefined), "");
+  });
   const time = await load("time");
   const now = 1_800_000_000;
   check("a short age is said in the fewest letters, and a missing time says nothing", () => {

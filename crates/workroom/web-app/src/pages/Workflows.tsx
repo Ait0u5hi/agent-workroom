@@ -28,7 +28,7 @@ import {
   workflowPlace, type Checked, type Listed, type ProjectWorkflow, type WorkflowTab, type WorkflowView,
 } from "../lib/workflows";
 import {
-  apply, blankText, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, FOLLOWS, freeWord, idleSteps, newId, renamable, STARTS, workflowId,
+  apply, blankText, checkPrefill, copyText, DEFAULT_ID, edgesOf, edit, FlowForm, FOLLOWS, freeWord, idleSteps, newId, renamable, STARTS, workflowId,
   type Model, type Op, type Step,
 } from "../lib/workflowText";
 import { Page } from "./Page";
@@ -194,8 +194,8 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   const sourceQ = useQuery<WorkflowView>({ queryKey: ["workflow", org, source], enabled: open && copying,
     queryFn: () => api("GET", `/api/orgs/${enc(org)}/workflows/${enc(source)}`) });
   const schedules = copying ? sourceQ.data?.workflow?.schedules?.length ?? 0 : 0;
-  const projectCheck = ((st?.projects ?? []) as { org?: string; check_command?: string }[])
-    .find((p) => (p.org || "default") === org && (p.check_command ?? "").trim())?.check_command?.trim() ?? "";
+  const projectCheck = checkPrefill(((st?.projects ?? []) as { org?: string; check_command?: string }[])
+    .find((p) => (p.org || "default") === org && (p.check_command ?? "").trim())?.check_command);
   const checkText = check ?? projectCheck;
   // What choosing the example adds besides the workflow: the agents and prompt files the organization has not got.
   const have = new Set((agentsQ.data?.agents ?? []).map((a) => a.id));

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- New workflow > Example: Build and review starts its test command field from a project's check command only when
+  that is one line, and takes a command with a tab; before, a project's command of several lines showed as one
+  line and "Make it" was refused.
 - Build and review with a check command: the Checking step takes an item at most three times, as the build does,
   and then the item comes to you; before, a build moved back by hand after three rounds left the item flagged in
   Building. The example in docs/workflows.md says so too.

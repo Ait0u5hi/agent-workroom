@@ -65,10 +65,15 @@ fn agent_of(id: &str, text: &str) -> NamedAgent {
 }
 
 /// A name as one YAML scalar in double quotes, read back as exactly that text: `Ship #2`, `Fix: crash`, `2025`
-/// and `true` stay text. A name has no control characters (refused before this), so a backslash and `"` are all
-/// there is to escape.
+/// and `true` stay text. A name has no control characters (refused before this) and a check command none but a
+/// tab, so a backslash, `"` and a tab are all there is to escape.
 fn quoted(name: &str) -> String {
-    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+    format!(
+        "\"{}\"",
+        name.replace('\\', "\\\\")
+            .replace('"', "\\\"")
+            .replace('\t', "\\t")
+    )
 }
 
 /// A workflow's name as a person gives it: one line of text.
@@ -89,12 +94,13 @@ const MAX_CHECK: usize = 2000;
 /// the review: a finished build goes to it, a command that ends with 0 goes on to the review, any other result goes
 /// back to the builder, who is then shown what the command printed. So the reviewer, which runs nothing itself, is
 /// given that output (its step shows `command_output`). The command is one line for `sh -c`, as a project's check
-/// command is. Refused with a 400 when it is not one line; the example's text is this program's own, so a text
+/// command is. A tab is taken, as the shell takes it (a project's check command may have one, and the dialog starts
+/// from that); refused with a 400 when it is not one line; the example's text is this program's own, so a text
 /// these lines are not found in is a mistake here, not the person's. The step may be entered as often as the build
 /// (`max_visits`), and then the item comes to the person, as from the build: without an `on_cap` a build that came
 /// back a fourth time (a person moved it back by hand) would have nowhere to go.
 fn with_check(text: &str, command: &str) -> R<String> {
-    if command.len() > MAX_CHECK || command.chars().any(char::is_control) {
+    if command.len() > MAX_CHECK || command.chars().any(|c| c.is_control() && c != '\t') {
         return Err(no(
             400,
             format!("a check command is one line of at most {MAX_CHECK} bytes"),
@@ -510,6 +516,36 @@ mod tests {
             (check.max_visits, check.on_cap.as_str()),
             (build.max_visits, "needs-me")
         );
+    }
+
+    /// What the dialog takes as a check command, and the command the step runs is that text exactly: a tab a
+    /// project's check command has is kept, as the shell would read it.
+    #[test]
+    fn a_check_command_with_a_tab_is_taken_as_it_is() {
+        let e = &EXAMPLES[0];
+        for good in [
+            "make test",
+            "make\ttest",
+            "cargo test -- --nocapture\t# all",
+            "echo \"a\\tb\"",
+            "ünï\tcödé",
+        ] {
+            let t = with_check(e.workflow, good).unwrap_or_else(|r| panic!("{good:?}: {}", r.text));
+            let p = workflows::parse(e.id, &t).unwrap_or_else(|w| panic!("{good:?}: {w:?}"));
+            let v = p.workflow.json();
+            let check = v["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["id"] == "check")
+                .unwrap()
+                .clone();
+            assert_eq!(
+                check["on"]["enter"][0]["run_command"]["run"],
+                json!(["sh", "-c", good]),
+                "{good:?}"
+            );
+        }
     }
 
     #[test]
