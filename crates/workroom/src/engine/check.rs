@@ -650,9 +650,7 @@ impl Engine {
         })
         .collect();
         let waited = worktree::wait::wait_bounded(&mut child, timeout, stop, |child| {
-            if let Some(pid) = rustix::process::Pid::from_raw(child.id() as i32) {
-                let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-            }
+            kill_group(child);
             if let Some(unit) = run.unit() {
                 kill_unit(unit);
             }

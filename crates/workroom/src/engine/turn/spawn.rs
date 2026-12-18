@@ -439,20 +439,16 @@ impl Engine {
             let mut reader = BufReader::new(stdout);
             let mut buf = Vec::new();
             loop {
-                buf.clear();
-                let read = (&mut reader)
-                    .take(MAX_LINE as u64 + 1)
-                    .read_until(b'\n', &mut buf);
-                match read {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) if buf.len() > MAX_LINE => {
+                match read_line(&mut reader, &mut buf, MAX_LINE) {
+                    Line::End => break,
+                    Line::TooLong => {
                         end.error = Some(
                             "the agent sent a line longer than 16 MiB; the turn was ended".into(),
                         );
                         end_program(&child);
                         break;
                     }
-                    Ok(_) => {
+                    Line::Read => {
                         heard.store(since.elapsed().as_millis() as u64, Ordering::SeqCst);
                         let line = String::from_utf8_lossy(&buf);
                         let line = line.trim_end_matches(['\n', '\r']);

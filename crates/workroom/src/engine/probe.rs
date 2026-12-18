@@ -12,7 +12,7 @@
 //! models on the network, which this ask, outside the sandbox, is not for. A task's own report, from its turns, comes before this one.
 
 use super::*;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::os::unix::fs::DirBuilderExt;
 use std::process::Child;
 use std::sync::mpsc;
@@ -37,12 +37,8 @@ impl Drop for Scratch {
 }
 
 fn kill(child: &mut Child) {
-    // Its own process group: whatever it started ends with it.
-    if let Ok(pid) = i32::try_from(child.id()) {
-        if let Some(pid) = rustix::process::Pid::from_raw(pid) {
-            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
-        }
-    }
+    // Its own process group: whatever it started ends with it. It is waited for only below.
+    kill_group(child);
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -125,19 +121,9 @@ pub(super) fn probe(
     std::thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
         let mut buf = Vec::new();
-        loop {
-            buf.clear();
-            match (&mut reader)
-                .take(MAX_PROBE_LINE as u64 + 1)
-                .read_until(b'\n', &mut buf)
-            {
-                Ok(0) | Err(_) => break,
-                Ok(_) if buf.len() > MAX_PROBE_LINE => break,
-                Ok(_) => {
-                    if tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
-                        break;
-                    }
-                }
+        while let Line::Read = read_line(&mut reader, &mut buf, MAX_PROBE_LINE) {
+            if tx.send(String::from_utf8_lossy(&buf).into_owned()).is_err() {
+                break;
             }
         }
     });
@@ -197,11 +183,7 @@ pub(super) fn probe(
         if v["method"] == "session/update" {
             let u = &v["params"]["update"];
             match u["sessionUpdate"].as_str().unwrap_or("") {
-                "available_commands_update" => {
-                    report["commands"] = composer::commands_of(&u["availableCommands"], |c| {
-                        c["input"]["hint"].clone()
-                    });
-                }
+                "available_commands_update" => report["commands"] = acp::commands_offered(u),
                 "current_mode_update" => report["mode_now"] = u["currentModeId"].clone(),
                 _ => {}
             }
@@ -210,7 +192,7 @@ pub(super) fn probe(
         if v["method"].is_string() && v["id"].is_number() {
             // A request of the agent's: none is answered yes here.
             let _ = send(
-                &json!({"jsonrpc": "2.0", "id": v["id"], "error": {"code": -32601, "message": "not now"}}),
+                &json!({"jsonrpc": "2.0", "id": v["id"], "error": {"code": acp::NO_SUCH_METHOD, "message": "not now"}}),
             );
             continue;
         }
@@ -224,9 +206,7 @@ pub(super) fn probe(
                 }
                 let r = &v["result"];
                 report["protocol"] = json!("acp");
-                report["images"] = json!(r["agentCapabilities"]["promptCapabilities"]["image"]
-                    .as_bool()
-                    .unwrap_or(false));
+                report["images"] = json!(acp::takes_images(r));
                 if !agent.kind.probe_opens_session() {
                     break Ok(());
                 }
