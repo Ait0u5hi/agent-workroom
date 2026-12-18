@@ -28,7 +28,8 @@ branch, `claude/` or `workroom/`, and never on the default branch.
 Where the global hook is the push check of [gh-workflows](https://github.com/Ait0u5hi/gh-workflows)
 (`scripts/push-check.py`), it has run the same text check on the push already, so `.githooks/pre-push` leaves that part
 out. It keeps what the shared check does not do, the rule on rewriting and a configured leak gate, and does all of it in
-a clone without the shared check.
+a clone without the shared check. The shared check does not read a push to a private repository or to a folder on the
+same machine, so with it those pushes get no text check.
 
 ## What is checked
 
