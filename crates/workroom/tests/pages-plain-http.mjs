@@ -26,7 +26,8 @@ try {
   execFileSync(path.resolve(bin), ["password", "set"], { input: `${secret}\n`, env: { ...process.env, WORKROOM_CONFIG: `${base}/settings.toml` } });
   const lan = url.replace("127.0.0.1", "lan.test");
   await b.evaluate(`location.href = ${JSON.stringify(lan)}`);
-  await b.until("!!document.querySelector('#signin')", "the sign-in page at lan.test", 20000);
+  // Loaded to its end: signin.js, the last thing on the page, sends the form; pressed before it runs, the browser would.
+  await b.until("document.readyState === 'complete' && !!document.querySelector('#signin')", "the sign-in page at lan.test", 20000);
   await b.type("#password", secret);
   await b.click("#signin button");
   await b.until("!!document.querySelector('#project-add')", "the page itself after the sign-in", 30000);
