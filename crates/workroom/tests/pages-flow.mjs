@@ -114,7 +114,6 @@ try {
     "Finish asks first, naming the branch, the base branch, and how many commits and files it brings", asked);
   await w.shot?.("flow-finish-confirm.png");
   await answer("Not yet");
-  await sleep(500);
   ok((await get(`/api/tasks/${work}`)).task.state === "idle", "Not yet merges nothing");
   await b.click("#t-flow-finish");
   await answer("Add to main");
@@ -184,7 +183,7 @@ steps:
   await b.evaluate("location.hash = '#overview'");
   await b.until("!document.querySelector('#t-flow')", "the item's page to close", 10000);
   await waitFor(async () => (await flowOf(away)).needs_person, "the workflow to stop while the page is elsewhere", 60000);
-  await sleep(500);
+  await b.settle();
   await b.evaluate(`location.hash = '#task-${away}'`);
   await b.until(`document.querySelector('#t-key')?.dataset.id === '${away}'`, "the item's page again", 10000);
   await b.until("!!document.querySelector('#t-flow [data-outcome=done]') && !!document.querySelector('#t-flow-again')", "the choices without a reload", 10000).catch(() => {});
@@ -197,7 +196,7 @@ steps:
   const plain = (await post("/api/tasks", { project_id: pid, title: "Plain one", prompt: "say hi", workflow: "simple" })).id;
   await b.goto(`${w.url}#task-${plain}`);
   await b.wait(`#t-key[data-id="${plain}"]`, 20000);
-  await sleep(300);
+  await b.settle();
   ok(!(await b.evaluate("!!document.querySelector('#t-flow')")), "a task on the built-in workflow shows no workflow bar");
 
   // A phone: the bar fits.

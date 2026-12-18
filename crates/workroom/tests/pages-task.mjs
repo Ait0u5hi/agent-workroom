@@ -37,11 +37,18 @@ try {
     const f = window.fetch;
     window.fetch = async (u, o) => {
       const at = String(u instanceof Request ? u.url : u);
-      if (window.__slow && new RegExp("/api/tasks/" + window.__slow + "$").test(at.split("?")[0])) await new Promise((r) => setTimeout(r, 1500));
+      // A slow program, played by time: its answer comes 1.5 s late.
+      if (window.__slow && new RegExp("/api/tasks/" + window.__slow + "$").test(at.split("?")[0])) {
+        await new Promise((r) => setTimeout(r, 1500));
+        // A read the page gave up on (it went elsewhere) is back as well.
+        try { return await f(u, o); } finally { window.__slowBack = true; }
+      }
       return f(u, o);
     };
   })()`);
+  // Loaded again: a new address that differs only after the # is the same page, which the script above is not put in.
   await b.goto(`${w.url}#task-${a}`);
+  await b.reload();
   await b.wait(`#t-key[data-id="${a}"]`, 20000);
   await b.write(ED, "a draft only for Alpha");
   // What the task's frame shows, each frame, from now on.
@@ -81,7 +88,8 @@ try {
   await b.evaluate(`window.__slow = ${slow}; location.hash = 'task-${slow}'`);
   await b.click(`.tnav[data-task="${c}"]`);
   await b.wait(`#t-key[data-id="${c}"]`, 10000);
-  await new Promise((r) => setTimeout(r, 2000));
+  await b.until("window.__slowBack", "the late answer", 10000);
+  await b.settle();
   const now = await b.evaluate(`[location.hash, document.querySelector('#t-key')?.dataset.id, document.querySelector('#t-title')?.innerText].join(' | ')`);
   ok(now === `#task-${c} | ${c} | Charlie checks the figures`, "a late answer for a task left behind does not bring it back over the one now open", now);
 

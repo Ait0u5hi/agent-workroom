@@ -204,7 +204,7 @@ try {
   // ---------------------------------------------------------------------------------------------- a phone
   await post("/api/hooks", { id: "monitor-alerts-from-the-staging-machines", project_id: w.project.id });
   await b.viewport(390, 844);
-  await w.open("overview"); await w.open("triggers"); await b.wait("#hook-list li[data-hook]"); await sleep(800);
+  await w.open("overview"); await w.open("triggers"); await b.wait("#hook-list li[data-hook]"); await b.settle();
   const over = await b.evaluate("Math.max(document.documentElement.scrollWidth - document.documentElement.clientWidth, document.querySelector('#view-triggers').scrollWidth - document.querySelector('#view-triggers').clientWidth)");
   ok(over <= 0, "on a phone, the page is not wider than the screen", `${over}px too wide`);
   await w.shot("triggers-phone.png");

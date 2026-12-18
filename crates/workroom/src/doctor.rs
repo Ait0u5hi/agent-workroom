@@ -862,25 +862,22 @@ fn install_checks(checks: &[Check]) -> Vec<Check> {
 /// `workroom doctor`.
 pub fn main(args: &[String]) -> ExitCode {
     let (mut json_out, mut home, mut port) = (false, None, None);
-    let usage = || {
-        eprintln!("usage: workroom doctor [--json] [--home DIR] [--port N]");
-        ExitCode::from(2)
-    };
-    let mut it = args.iter();
-    while let Some(w) = it.next() {
-        match w.as_str() {
+    let usage = || crate::cmdline::usage("usage: workroom doctor [--json] [--home DIR] [--port N]");
+    let mut words = crate::cmdline::Words::new(args);
+    while let Some(w) = words.next() {
+        match w {
             "--json" => json_out = true,
-            "--home" => match it.next() {
-                Some(d) => home = Some(PathBuf::from(d)),
-                None => return usage(),
+            "--home" => match words.value(w) {
+                Ok(d) => home = Some(PathBuf::from(d)),
+                Err(_) => return usage(),
             },
-            "--port" => match it.next().map(|p| p.parse::<u16>()) {
-                Some(Ok(p)) => port = Some(p),
-                Some(Err(_)) => {
+            "--port" => match words.value(w).map(|p| p.parse::<u16>()) {
+                Ok(Ok(p)) => port = Some(p),
+                Ok(Err(_)) => {
                     eprintln!("workroom doctor: --port takes a port number, 0 to 65535");
-                    return ExitCode::from(2);
+                    return ExitCode::from(crate::cmdline::CALLED_WRONGLY);
                 }
-                None => return usage(),
+                Err(_) => return usage(),
             },
             _ => return usage(),
         }
@@ -888,10 +885,7 @@ pub fn main(args: &[String]) -> ExitCode {
     let checks = Settings::load().and_then(|s| all(&s, home.as_deref(), port));
     let mut checks = match checks {
         Ok(c) => c,
-        Err(why) => {
-            eprintln!("workroom doctor: {why}");
-            return ExitCode::FAILURE;
-        }
+        Err(why) => return crate::cmdline::failed("doctor", why),
     };
     let more = install_checks(&checks);
     if more.iter().any(|c| c.name == "port") {

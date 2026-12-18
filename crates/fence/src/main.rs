@@ -450,9 +450,9 @@ fn launch(
 
 /// `describe`: what this fence is on this machine.
 fn cmd_describe(args: &[OsString]) -> Result<u8, Fail> {
-    let bwrap = match args {
-        [] => PathBuf::from(bwrap::DEFAULT_BWRAP),
-        [flag, path] if flag == "--bwrap" => PathBuf::from(path),
+    let bwrap = match pairs(args) {
+        Ok([]) => PathBuf::from(bwrap::DEFAULT_BWRAP),
+        Ok([[flag, path]]) if flag == "--bwrap" => PathBuf::from(path),
         _ => return usage("describe takes nothing, or --bwrap PATH"),
     };
     // The command has no session: there is no folder of a fenced program to keep the bubblewrap clear of.
@@ -462,14 +462,22 @@ fn cmd_describe(args: &[OsString]) -> Result<u8, Fail> {
     Ok(0)
 }
 
-/// The values of every `--NAME value` pair in `args` whose option is `name`. `args` is read pair by pair, so a
-/// value that happens to be spelled like an option is still a value.
-fn values(args: &[String], name: &str) -> Vec<String> {
-    args.as_chunks::<2>()
-        .0
+/// The options of a command that takes only `--NAME VALUE` pairs (`env pass`, `env build`, `copy-in`, `copy-out`),
+/// read pair by pair, so a value that happens to be spelled like an option is still a value. Err: the word left with
+/// no value after it.
+fn pairs<T>(args: &[T]) -> Result<&[[T; 2]], &T> {
+    match args.as_chunks::<2>() {
+        (pairs, []) => Ok(pairs),
+        (_, rest) => Err(&rest[0]),
+    }
+}
+
+/// The values of every pair whose option is `name`.
+fn values(pairs: &[[String; 2]], name: &str) -> Vec<String> {
+    pairs
         .iter()
-        .filter(|pair| pair[0] == name)
-        .map(|pair| pair[1].clone())
+        .filter(|[option, _]| option == name)
+        .map(|[_, value]| value.clone())
         .collect()
 }
 
@@ -487,16 +495,20 @@ fn cmd_env(args: &[OsString]) -> Result<u8, Fail> {
         "--keep",
         "--passed",
     ];
-    let rest_ok = |rest: &[String]| {
-        rest.len().is_multiple_of(2) && rest.chunks(2).all(|c| known.contains(&c[0].as_str()))
-    };
-    match args.first().map(String::as_str) {
-        Some("looks") if args.len() == 2 => {
+    // The options after the question, when every one is a known option with its value.
+    let rest = match args.first().map(String::as_str) {
+        Some("pass") if args.len() >= 2 => Some(&args[2..]),
+        Some("build") => Some(&args[1..]),
+        _ => None,
+    }
+    .and_then(|rest| pairs(rest).ok())
+    .filter(|p| p.iter().all(|[option, _]| known.contains(&option.as_str())));
+    match (args.first().map(String::as_str), rest) {
+        (Some("looks"), _) if args.len() == 2 => {
             println!("{}", env::looks_like_credential(&args[1]));
             Ok(0)
         }
-        Some("pass") if args.len() >= 2 && rest_ok(&args[2..]) => {
-            let rest = &args[2..];
+        (Some("pass"), Some(rest)) => {
             let owned = values(rest, "--owned-prefix");
             let owned: Vec<&str> = if owned.is_empty() {
                 env::OWNED_PREFIXES.to_vec()
@@ -513,8 +525,7 @@ fn cmd_env(args: &[OsString]) -> Result<u8, Fail> {
             println!("{}", why.map_or("ok", |w| w.word()));
             Ok(0)
         }
-        Some("build") if rest_ok(&args[1..]) => {
-            let rest = &args[1..];
+        (Some("build"), Some(rest)) => {
             let mut harness = BTreeMap::new();
             for pair in values(rest, "--harness") {
                 match pair.split_once('=') {
@@ -552,10 +563,10 @@ struct CopyArgs {
 
 fn parse_copy(args: &[OsString]) -> Result<CopyArgs, Fail> {
     let mut out = CopyArgs::default();
-    let (pairs, rest) = args.as_chunks::<2>();
-    if let Some(odd) = rest.first() {
-        return usage(format!("{} needs a value", odd.to_string_lossy()));
-    }
+    let pairs = match pairs(args) {
+        Ok(pairs) => pairs,
+        Err(odd) => return usage(format!("{} needs a value", odd.to_string_lossy())),
+    };
     for [name, value] in pairs {
         let amount = || match value.to_str().and_then(|v| v.parse::<u64>().ok()) {
             Some(n) => Ok(n),
@@ -875,6 +886,63 @@ mod tests {
         }
     }
 
+    fn said(result: Result<u8, Fail>) -> String {
+        match result {
+            Ok(c) => format!("exit {c}"),
+            Err(Fail(c, line)) => format!("exit {c}: {line}"),
+        }
+    }
+
+    #[test]
+    fn the_commands_of_pairs_read_them_pair_by_pair_and_say_what_is_wrong() {
+        let words = |list: &[&str]| list.iter().map(|w| w.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            pairs(&words(&["--keep", "A", "--keep"]))
+                .err()
+                .map(String::as_str),
+            Some("--keep")
+        );
+        let wrong = |m: &str| format!("exit 2: workroom-fence: {m} (see `workroom-fence --help`)");
+        let env = wrong("env takes `looks NAME`, `pass NAME [options]` or `build [options]`");
+        assert_eq!(
+            said(dispatch(&os(&["env", "pass", "X", "--declared"]))),
+            env
+        );
+        assert_eq!(said(dispatch(&os(&["env", "build", "--bogus", "v"]))), env);
+        assert_eq!(
+            said(dispatch(&os(&["env", "pass", "X", "--declared", "X"]))),
+            "exit 0"
+        );
+        assert_eq!(
+            said(dispatch(&os(&["copy-in", "--from"]))),
+            wrong("--from needs a value")
+        );
+        assert_eq!(
+            said(dispatch(&os(&["copy-in", "--bogus", "v"]))),
+            wrong("unknown copy option \"--bogus\"")
+        );
+        // The pairs are read in order: the first wrong one is the one said.
+        assert_eq!(
+            said(dispatch(&os(&[
+                "copy-out",
+                "--max-files",
+                "x",
+                "--bogus",
+                "y"
+            ]))),
+            wrong("--max-files needs a number")
+        );
+        let describe = wrong("describe takes nothing, or --bwrap PATH");
+        assert_eq!(said(dispatch(&os(&["describe", "--bwrap"]))), describe);
+        assert_eq!(said(dispatch(&os(&["describe", "--path", "/x"]))), describe);
+        assert_eq!(
+            said(dispatch(&os(&[
+                "describe", "--bwrap", "/x", "--bwrap", "/y"
+            ]))),
+            describe
+        );
+    }
+
     #[test]
     fn version_answers_and_a_wrong_call_is_a_usage_error() {
         assert_eq!(code(dispatch(&os(&["--version"]))), 0);
@@ -1084,8 +1152,9 @@ mod tests {
             .iter()
             .map(|s| s.to_string())
             .collect();
-        assert_eq!(values(&args, "--declared"), ["--removed"]);
-        assert_eq!(values(&args, "--removed"), ["X"]);
+        let read = pairs(&args).unwrap_or_else(|odd| panic!("{odd} left over"));
+        assert_eq!(values(read, "--declared"), ["--removed"]);
+        assert_eq!(values(read, "--removed"), ["X"]);
     }
 
     #[test]

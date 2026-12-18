@@ -318,11 +318,11 @@ fn parse(verb: &str, args: &[String]) -> Result<Words, String> {
         dry_run: false,
         follow: false,
     };
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        match a.as_str() {
+    let mut words = crate::cmdline::Words::new(args);
+    while let Some(a) = words.next() {
+        match a {
             "--name" => {
-                w.name = it.next().ok_or("--name needs a name")?.clone();
+                w.name = words.value_or("--name needs a name")?;
                 check_name(&w.name)?;
             }
             "--dry-run" if verb == "install" => w.dry_run = true,
@@ -338,15 +338,11 @@ const USAGE: &str = "usage: workroom service install [--name NAME] [--dry-run] |
 /// `workroom service`.
 pub fn main(args: &[String]) -> ExitCode {
     let Some(verb) = args.first().map(String::as_str) else {
-        eprintln!("{USAGE}");
-        return ExitCode::from(2);
+        return crate::cmdline::usage(USAGE);
     };
     let words = match parse(verb, &args[1..]) {
         Ok(w) => w,
-        Err(why) => {
-            eprintln!("workroom service: {why}\n{USAGE}");
-            return ExitCode::from(2);
-        }
+        Err(why) => return crate::cmdline::usage(&format!("workroom service: {why}\n{USAGE}")),
     };
     let done = match verb {
         "install" => install(&words),
@@ -354,18 +350,12 @@ pub fn main(args: &[String]) -> ExitCode {
         "status" => status(&words),
         "start" | "stop" | "restart" => pass_on(verb, &words),
         "logs" => logs(&words),
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::from(2);
-        }
+        _ => return crate::cmdline::usage(USAGE),
     };
     match done {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
-        Err(why) => {
-            eprintln!("workroom service {verb}: {why}");
-            ExitCode::FAILURE
-        }
+        Err(why) => crate::cmdline::failed(&format!("service {verb}"), why),
     }
 }
 
@@ -639,6 +629,32 @@ fn logs(w: &Words) -> Result<bool, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_verb_takes_only_its_own_options() {
+        let read = |verb: &str, words: &[&str]| {
+            parse(
+                verb,
+                &words.iter().map(|w| w.to_string()).collect::<Vec<_>>(),
+            )
+        };
+        let w = read("install", &["--name", "wr-2", "--dry-run"]).unwrap();
+        assert_eq!(
+            (w.name.as_str(), w.dry_run, w.follow),
+            ("wr-2", true, false)
+        );
+        assert!(read("logs", &["-f"]).unwrap().follow);
+        assert_eq!(read("status", &[]).unwrap().name, "workroom");
+        assert_eq!(
+            read("status", &["--name"]).err().unwrap(),
+            "--name needs a name"
+        );
+        assert_eq!(
+            read("logs", &["--dry-run"]).err().unwrap(),
+            "unknown word --dry-run"
+        );
+        assert_eq!(read("install", &["-f"]).err().unwrap(), "unknown word -f");
+    }
 
     #[test]
     fn the_unit_runs_this_program_with_the_environment_it_was_given() {

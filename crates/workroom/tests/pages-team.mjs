@@ -174,7 +174,7 @@ try {
   await b.goto(`${w.url}#team/${id}`);
   await b.reload();
   await b.wait("#room #room-title", 15000);
-  await sleep(600);
+  await b.settle();
   const dock = await b.evaluate(`(() => {
     const box = document.querySelector('#room-text').getBoundingClientRect(), send = document.querySelector('#room-send').getBoundingClientRect();
     const lines = document.querySelector('#room-lines'), main = document.querySelector('#main'), last = [...lines.querySelectorAll('li')].at(-1).getBoundingClientRect();
@@ -196,7 +196,7 @@ try {
       await b.goto(`${w.url}#team/${id}`);
       await b.reload();
       await b.wait("#room #room-title", 15000);
-      await sleep(600);
+      await b.settle();
       const dark = await b.evaluate("document.documentElement.classList.contains('dark')");
       ok(dark === (theme === "dark"), `${size} ${theme}: the page is in the ${theme} look`);
       const ratio = await b.evaluate(CONTRAST);

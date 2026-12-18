@@ -71,6 +71,7 @@ try {
   const refusal = await b.text("#toast-text");
   ok(refusal.length > 0 && (await b.text("#toast-say [role=alert]")) === refusal, "a refusal is in the toast strip, marked as one, and read out at once", refusal);
   await w.shot("toast-refusal.png");
+  // About time itself: past a note's time, the refusal is still there.
   await sleep(5000);
   ok(await shown("#toast"), "a refusal stays longer than a note, until it is closed or 15 seconds have gone");
   await b.click("#toast-close");
@@ -97,6 +98,7 @@ try {
     "a note is in the toast strip in the plain look, and read out politely", await b.text("#toast"));
   // Pointing is a pointer that moves on the strip; one at rest where the strip came in is not (pages-setup.mjs).
   await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointermove', { clientX: 7, clientY: 7 }))");
+  // About time itself: past its time, the note pointed at is still there.
   await sleep(5000);
   ok(await shown("#toast"), "a note that is pointed at waits");
   await b.evaluate("document.querySelector('#toast').dispatchEvent(new PointerEvent('pointerleave'))");
@@ -129,7 +131,7 @@ try {
   await b.evaluate("[...document.querySelectorAll('[data-slot=alert-dialog-content] button')].find((e) => e.innerText.trim() === 'Discard chat').click()");
   await b.until("location.hash === '#overview' && /Chat discarded/.test(document.querySelector('#toast-text')?.textContent ?? '') && !document.querySelector('#toast').hidden", "the note on the Overview");
   await b.until("document.querySelector('#toast').hidden", "the note to go", 7000).catch(() => {});
-  await b.evaluate("location.hash = 'tasks'"); await sleep(800);
+  await b.evaluate("location.hash = 'tasks'"); await b.settle();
   ok(JSON.stringify(await b.evaluate("window.__slid")) === JSON.stringify(["Chat discarded."]) && await b.evaluate("document.querySelector('#toast').hidden"),
     "a note carried to the next view slides in once, and once gone does not come back on the view after", JSON.stringify(await b.evaluate("window.__slid")));
   // An answer that comes after the person went to another view is about the one they left: its note is not shown here.
@@ -137,11 +139,13 @@ try {
   await post(`/api/tasks/${slow}/start`);
   await b.goto(`${w.url}#task-${slow}`); await b.wait("#task:not([hidden])", 20000);
   await b.until("!document.querySelector('#act-stop').hidden", "Stop to be offered", 20000);
-  await b.evaluate(`(() => { const f = window.fetch; window.fetch = (u, o) => (/\\/stop$/.test(String(u)) ? new Promise((r) => setTimeout(r, 1500)).then(() => f(u, o)) : f(u, o)); })()`);
+  // A slow program, played by time: the page's stop is answered 1.5 s late.
+  await b.evaluate(`(() => { const f = window.fetch; window.fetch = (u, o) => (/\\/stop$/.test(String(u)) ? new Promise((r) => setTimeout(r, 1500)).then(() => f(u, o)).then((r) => { window.__stopped = true; return r; }) : f(u, o)); })()`);
   await b.click("#act-stop");
   await b.evaluate("location.hash = 'workflows'");
   await b.until(`fetch('/api/tasks/${slow}').then((r) => r.json()).then((v) => v.task.state !== 'working')`, "the stop", 20000);
-  await sleep(1500);
+  await b.until("window.__stopped", "the page's stop to be answered", 10000);
+  await b.settle();
   ok(await b.evaluate("document.querySelector('#toast').hidden || !/Stopped/.test(document.querySelector('#toast-text')?.textContent ?? '')"),
     "a note answered after the person left its view does not follow them to the next", await b.text("#toast"));
 

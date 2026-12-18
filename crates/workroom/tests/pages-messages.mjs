@@ -74,8 +74,9 @@ try {
   await b.wait(`#stream .event.wake a[href="#task-${sec}"]`, 20000);
   const wake = await b.text("#stream .event.wake");
   ok(/Started by (message #\d+|\d+ messages) from/.test(wake) && /item/.test(wake), "the conversation shows the turn the message started, with a link to the sender's item", wake);
-  ok(/Sent a message to item/.test(await b.evaluate(`(() => { location.hash = 'task-${sec}'; return new Promise((r) => setTimeout(() => r(document.querySelector('#stream').innerText), 1500)); })()`)),
-    "the sender's conversation says it sent a message, in words");
+  await b.evaluate(`location.hash = 'task-${sec}'`);
+  await b.until("/Sent a message to item/.test(document.querySelector('#stream')?.innerText ?? '')", "the sender's conversation", 10000).catch(() => {});
+  ok(/Sent a message to item/.test(await b.text("#stream")), "the sender's conversation says it sent a message, in words");
 
   // ---------------------------------------------------------------------------------------------- held, then released
   await turn(sec, `wr send_message {"to": ${qa}, "text": "bounce", "needs_reply": true}`);
