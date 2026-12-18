@@ -215,6 +215,10 @@ pub const ACTIONS: &[Action] = &[
     a("permission.ask", "asks to use {tool}"),
     a("permission.answer", "answered a request to use {tool}"),
     a("permission.rule", "answered by a rule: {what}"),
+    a(
+        "permission.rule_dropped",
+        "took out an \"always allow\" of commands that start with {prefix}: it let any code through",
+    ),
     a("work.commit", "committed {commit}"),
     a("work.takeback", "brought back {written} files"),
     a("work.left_out", "left build output out of the commit"),

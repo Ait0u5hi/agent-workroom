@@ -166,7 +166,8 @@ that very line through under your rules; when none would, none are offered. Word
 through are never offered and not taken when you type them: a program that runs the code it is handed (`python3`,
 `bash`, `node`) needs the script or module it runs after it (`python3 -m unittest`, `bash scripts/ci.sh`), never an
 option such as `-c` or `-lc`, and one that only starts another (`sudo`, `env`, `nohup`, `timeout 10`) is looked
-through to the one it starts (`timeout 10 cargo test`, but not `sudo bash`). A rule that refuses a kind of request wins over "always allow" given in a task. One thing is not a rule
+through to the one it starts (`timeout 10 cargo test`, but not `sudo bash`). Such words that an earlier version took
+are taken out at the next start, each with an entry in the record and a note in the task it was given in. A rule that refuses a kind of request wins over "always allow" given in a task. One thing is not a rule
 and does not change: a question an agent puts to you is yours to answer. An agent
 cannot change your rules, since the settings file is outside its sandbox. A rule made stricter holds at once, from the
 agent's next request, even in a turn that runs; a rule that lets agents do more is used from their next turn, and
