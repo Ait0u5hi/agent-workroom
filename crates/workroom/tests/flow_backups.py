@@ -55,5 +55,17 @@ def backups(base, others):
         time.sleep(5)
         check(len(made()) == 3, "with backup.keep 0, none is made")
         h.kill(signal.SIGTERM)
+
+        # A backup dated later than now (made while the clock was ahead) neither stops the next nor counts as recent.
+        home = base / "h-backup-ahead"
+        (home / "backups" / "20991231-000000").mkdir(parents=True)
+        os.chmod(home, 0o700)
+        h = Workroom(home).start(); others.append(h)
+        got = until(lambda: [e["detail"] for e in h.entries("workroom.backup")], "a backup despite one dated 2099", 30, 0.3)
+        recent = h.ok("GET", "/api/health")["checks"]["backup:recent"][0]
+        check(got[0].get("name", "2099") < "2099" and (home / "backups" / got[0]["name"]).is_dir()
+              and recent["status"] == "pass" and 0 <= recent["observedValue"] < 3600,
+              "a backup dated in the future does not stop the next one, and its age is not taken for recent", f"{got} {recent}")
+        h.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the backup checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

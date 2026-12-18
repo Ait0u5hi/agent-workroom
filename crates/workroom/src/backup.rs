@@ -75,6 +75,16 @@ pub fn list(home: &Path) -> Vec<(i64, String)> {
     out
 }
 
+/// When the newest backup made at `now` or before was made. One dated later was made while the clock was wrong (ahead
+/// then, or behind now): counted, it would stop backups until that time and show as recent with an age below zero.
+pub fn newest_by(home: &Path, now: i64) -> Option<i64> {
+    list(home)
+        .into_iter()
+        .map(|(t, _)| t)
+        .filter(|t| *t <= now)
+        .max()
+}
+
 /// Copy a folder's folders and plain files, readable by their owner only; no link is followed or copied, nothing
 /// under any of `skip` is copied, and a file larger than `most` is left out. Gives the bytes copied.
 fn copy_tree(from: &Path, to: &Path, skip: &[PathBuf], most: u64) -> Result<u64, String> {
@@ -285,9 +295,13 @@ fn make_with(
     let _ = fs::remove_dir_all(&done);
     fs::rename(&partial, &done)
         .map_err(|e| format!("the backup could not be put in place: {e}"))?;
+    // The one just made is kept whatever its name says: with the clock behind, it is named before older ones.
     let mut removed = Vec::new();
-    let all = list(home);
-    for (_, old) in all.iter().take(all.len().saturating_sub(keep.max(1))) {
+    let others: Vec<_> = list(home).into_iter().filter(|(_, n)| *n != name).collect();
+    for (_, old) in others
+        .iter()
+        .take(others.len().saturating_sub(keep.max(1) - 1))
+    {
         if fs::remove_dir_all(root.join(old)).is_ok() {
             removed.push(old.clone());
         }
@@ -395,6 +409,22 @@ mod tests {
             ledger::report::verify(&crate::paths::record_file(&b), Some(&anchors)).unwrap();
         assert!(report.ok, "{:?}", report.problems);
         assert_eq!(anchors.len(), 2);
+    }
+
+    #[test]
+    fn the_backup_just_made_is_never_the_one_removed() {
+        // A backup made while the clock was ahead is named later than the one made now; keeping the newest by name
+        // removed the one just made.
+        let t = testdir::TestDir::new("wr-backup", "keep-the-new-one");
+        let home = data_folder(t.path());
+        fs::create_dir_all(home.join(FOLDER).join("20991231-000000")).unwrap();
+        let made = make(&home, None, 1, crate::cron::utc(2026, 12, 17, 9, 5)).unwrap();
+        assert!(home.join(FOLDER).join(&made.name).is_dir());
+        assert_eq!(
+            list(&home).into_iter().map(|(_, n)| n).collect::<Vec<_>>(),
+            std::slice::from_ref(&made.name)
+        );
+        assert_eq!(made.removed, ["20200101-000000", "20991231-000000"]);
     }
 
     #[test]

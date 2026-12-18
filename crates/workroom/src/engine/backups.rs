@@ -14,11 +14,9 @@ impl Engine {
         }
         {
             let mut next = lock(&self.backup_next);
-            if *next == 0 {
-                // The first look after a start: from the newest backup there is.
-                *next = backup::list(&self.home)
-                    .last()
-                    .map_or(now, |(t, _)| t + backup::EVERY_SECS);
+            if *next == 0 || *next > now + backup::EVERY_SECS {
+                // The first look after a start, or the clock went back: from the newest backup made by now.
+                *next = backup::newest_by(&self.home, now).map_or(now, |t| t + backup::EVERY_SECS);
             }
             if now < *next {
                 return;

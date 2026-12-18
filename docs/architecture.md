@@ -123,14 +123,15 @@ change both the file and the database: the anchor copy never did.
 Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the record copied while
 the record's lock keeps appends out, and the database after, without the lock, with SQLite's `VACUUM INTO`; the anchor
 rows of entries appended meanwhile are taken out of the copy (rows are only ever added), so the two agree as of one
-moment, and appends are not held up for the database's copy. With them goes the settings folder; keys stay out, as each is promised to be in one file only. The settings folder and the data
-folder are compared by their real paths, so a settings folder that holds the data folder leaves it out however it is
-named (a relative `WORKROOM_CONFIG`, a link), and when the settings file is in the data folder itself only it and the
-organizations, named agents, workflows and prompts beside it are copied. A backup is written as `.partial-NAME` and
-renamed when whole, into
-`backups/` of the data folder, folders and files readable by their owner only; it is a data folder of its own, which
-`workroom record verify --home` checks. The newest `backup.keep` (7) are kept. Projects are not in it: they are the
-person's repositories and hold every task's branch.
+moment, and appends are not held up for the database's copy. With them goes the settings folder; keys stay out, as each
+is promised to be in one file only. The settings folder and the data folder are compared by their real paths, so a
+settings folder that holds the data folder leaves it out however it is named (a relative `WORKROOM_CONFIG`, a link), and
+when the settings file is in the data folder itself only it and the organizations, named agents, workflows and prompts
+beside it are copied. A backup is written as `.partial-NAME` and renamed when whole, into `backups/` of the data folder,
+folders and files readable by their owner only; it is a data folder of its own, which `workroom record verify --home`
+checks. The newest `backup.keep` (7) are kept, the one just made always among them; a backup dated later than now (made
+while the clock was wrong) neither puts off the next one nor counts as recent in `GET /api/health`. Projects are not in
+it: they are the person's repositories and hold every task's branch.
 
 The page checks the record every 20 seconds while it is open. That check goes on from the last one that found the
 record intact (`report::verify_since`): when every byte that check read is still there unchanged (a SHA-256 of them,
