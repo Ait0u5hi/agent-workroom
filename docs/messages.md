@@ -61,7 +61,7 @@ An agent that finds work for a task of its own proposes it; you decide. Every ag
 
 | Tool | What it does |
 |---|---|
-| `propose_task` | `title` (one line), `prompt` (what that task's agent should do) and optionally `project` (the name of the project it belongs in, when that is not the agent's own) |
+| `propose_task` | `title` (one line), `prompt` (what that task's agent should do) and optionally `project` (the name of the project it belongs in, when that is not the agent's own), `goal` (another goal of its organization to ask for the work: started, it is a request whose answer comes back to the agent, [requests.md](requests.md)) and `wait` (with `goal`: whether its item waits for the answer, true by default) |
 
 Nothing is made and nothing starts by itself. The proposal waits in Needs you (and in the state, `proposals`), with
 the item it came from: **Start it** makes the task as the New task form does, by you, in the project shown (you can

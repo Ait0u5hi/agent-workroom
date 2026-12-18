@@ -186,6 +186,7 @@ impl Engine {
             self.children_soon(parent);
         }
         self.blocker_ended(task_id);
+        self.request_ended(task_id);
     }
 
     /// When a task's `children_done` is due, carry it out in a thread of its own: whoever asks (the end of an

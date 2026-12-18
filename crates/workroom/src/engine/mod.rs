@@ -73,6 +73,7 @@ mod publish;
 mod reading;
 mod recover;
 mod referred;
+mod requests;
 mod rest;
 mod restart;
 mod rooms;

@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Requests between goals (docs/requests.md): a task's Details have Ask a goal, which makes a task in another goal of
+  the organization and links the asker as waiting on it; when that task ends, its summary comes back as the answer,
+  in the asker's conversation and to its agent, which starts on it when idle. An agent proposes one with
+  `propose_task`'s new `goal`, and the person's Start makes it. The Overview lists requests between goals. API:
+  `POST|GET /api/tasks/N/requests`, `GET /api/requests`, `requests` in `/api/state`; record `request.make`,
+  `request.answer`.
 - `GET /api/accounts` no longer gives a model-server account (a local model) its agent program's install page as
   `install_docs`: it has nothing to install.
 - Update main (the button on the note that a project's base is behind its remote) no longer refuses a base with

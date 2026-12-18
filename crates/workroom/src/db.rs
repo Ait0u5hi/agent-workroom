@@ -131,6 +131,11 @@ CREATE TABLE IF NOT EXISTS links (id INTEGER PRIMARY KEY, from_task INTEGER NOT 
   kind TEXT NOT NULL, by TEXT NOT NULL, ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS links_from ON links (from_task);
 CREATE INDEX IF NOT EXISTS links_to ON links (to_task);
+CREATE TABLE IF NOT EXISTS requests (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, to_task INTEGER NOT NULL,
+  from_goal TEXT NOT NULL DEFAULT '', to_goal TEXT NOT NULL, org TEXT NOT NULL, wait INTEGER NOT NULL DEFAULT 1,
+  state TEXT NOT NULL, outcome TEXT NOT NULL DEFAULT '', answer TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL,
+  answered_ts INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS requests_to ON requests (to_task);
 CREATE TABLE IF NOT EXISTS proposals (id INTEGER PRIMARY KEY, from_task INTEGER NOT NULL, from_turn INTEGER NOT NULL,
   project_id INTEGER NOT NULL, project_named TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL,
   state TEXT NOT NULL DEFAULT 'open', task_made INTEGER NOT NULL DEFAULT 0, ts INTEGER NOT NULL,
@@ -236,6 +241,10 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("tasks", "goal"),
         ("tasks", "goal_name"),
         ("tasks", "goal_notes"),
+        // the goal of the item's organization a proposal asks, by its id: started, it is a request to that goal
+        // (`engine::requests`); empty is none. `wait`: "1" when the item that proposed it waits for its answer
+        ("proposals", "goal"),
+        ("proposals", "wait"),
         // what a project is: empty for a person's own, "chats" for the one Workroom keeps for quick chats
         ("projects", "kind"),
         // the workflow the task is on, by its id, and the SHA-256 of its file as it was when the task was made:

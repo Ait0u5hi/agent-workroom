@@ -804,7 +804,7 @@ fn ended_in(c: &Connection, task: &Value) -> bool {
 /// Write a message the sender may send, and say whether its recipient has ended by now. The look is made after the
 /// write, in the same hold of the database: an item that ends from here on finds the message among those it closes,
 /// and one that ended before was looked at too early to see it, which the caller is told.
-fn write_message(c: &Connection, m: &Value) -> Result<(i64, bool), String> {
+pub(in crate::engine) fn write_message(c: &Connection, m: &Value) -> Result<(i64, bool), String> {
     let s = |k: &str| m[k].as_str().unwrap_or("").to_string();
     let i = |k: &str| m[k].as_i64().unwrap_or(0);
     let id = db::insert(

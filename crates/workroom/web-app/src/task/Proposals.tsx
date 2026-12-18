@@ -33,8 +33,9 @@ export function ProposalCard({ p, st }: { p: any; st: any }) {
   };
   return (
     <div className="need proposal" data-proposal={p.id} data-task={p.from_task}>
-      <div className="top"><span>{`Proposal #${p.id}`}</span><span className="pill warn tag">proposed task</span><span className="age">{ago(p.ts)}</span></div>
+      <div className="top"><span>{`Proposal #${p.id}`}</span><span className="pill warn tag">{p.goal ? "request to a goal" : "proposed task"}</span><span className="age">{ago(p.ts)}</span></div>
       <h3 className="text-balance">{p.title}</h3>
+      {p.goal ? <div className="proposal-goal small">{`Asks the goal “${p.goal}”${p.wait === "1" ? ", and waits for its answer" : ""}. Started, it is a task of that goal; its answer goes back to the agent that asked.`}</div> : null}
       <div className="dim small">{`Proposed by ${from}${p.project_named && String(p.project_id) !== project ? ` · it named “${p.project_named}”` : ""}`}</div>
       <pre className="msg-text">{p.prompt}</pre>
       <div className="row">
