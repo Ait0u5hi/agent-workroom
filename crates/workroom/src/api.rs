@@ -165,13 +165,13 @@ fn read_request_for(
     let limit = most(path_of, &headers).min(MAX_BODY);
     if let Some(id) = hook_of(path_of).filter(|_| length > limit) {
         *too_large_for = Some(id.to_string());
-        // What it sends is read and dropped, up to what any request may hold, so that the sender reads the answer
-        // and not a connection that closed on it. Nothing of it is kept.
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(BODY_SECS)));
+        // What it sends is read and dropped, up to what any request may hold and for BODY_SECS in all, so that the
+        // sender reads the answer and not a connection that closed on it. Nothing of it is kept.
+        let dropping = Instant::now();
         let mut left = length
             .min(MAX_BODY)
             .saturating_sub(data.len() - head_end - 4);
-        while left > 0 {
+        while left > 0 && wait_at_most(stream, dropping, BODY_SECS) {
             match stream.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => left = left.saturating_sub(n),
@@ -2288,6 +2288,38 @@ mod tests {
         let got = read_request(&mut stream, &|_, _| MAX_BODY);
         assert_eq!(got.err().map(|e| e.0), Some(408));
         assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 2));
+        drop(stream);
+        client.join().unwrap();
+    }
+
+    /// A body too large for a hook is read and dropped so that its sender reads the answer, but only for BODY_SECS
+    /// in all: a sender that trickles it is not waited for.
+    #[test]
+    fn a_body_too_large_for_a_hook_that_comes_slowly_is_let_go() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = std::thread::spawn(move || {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _ = c.write_all(b"POST /hooks/any HTTP/1.1\r\nContent-Length: 1000000\r\n\r\n");
+            for _ in 0..(BODY_SECS + 5) {
+                if c.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        let started = Instant::now();
+        let got = read_request(&mut stream, &|_, _| MAX_BODY_SIGNED_OUT);
+        assert_eq!(
+            got.err().map(|e| (e.0, e.2)),
+            Some((413, Some("any".into())))
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(BODY_SECS + 2),
+            "{:?}",
+            started.elapsed()
+        );
         drop(stream);
         client.join().unwrap();
     }
