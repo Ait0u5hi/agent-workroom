@@ -669,7 +669,24 @@ impl Engine {
         // Not CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: with it the program (2.1.339) puts empty .env, package.json and lock
         // files into every work folder and commands cannot change them. There is no
         // credential in this environment to remove.
-        env.insert("GIT_DIR".into(), wall::NO_GIT_DIR.into());
+        // The task's repository, read-only (`worktree::view`): its folder and the repository's objects are shown at
+        // their own paths, and `GIT_DIR` names the view, so git in the sandbox (the agent's commands, and the
+        // program's own calls) reads the repository Workroom laid out and no other. A quick chat gets none: its
+        // repository holds every other chat. Where the objects cannot be found, `GIT_DIR` points nowhere, as before.
+        let git_view = self.git_view_place(task_id, sid);
+        match &git_view {
+            Some((view, objects)) => {
+                crate::fsutil::private_dir(view).map_err(|e| no(500, e))?;
+                for p in [view, objects] {
+                    let p = p.to_string_lossy().into_owned();
+                    start.ro_binds.push((p.clone(), p));
+                }
+                env.insert("GIT_DIR".into(), view.to_string_lossy().into_owned());
+            }
+            None => {
+                env.insert("GIT_DIR".into(), wall::NO_GIT_DIR.into());
+            }
+        }
         if let Some(path) = agent.fenced_path() {
             env.insert("PATH".into(), path);
         }
@@ -753,6 +770,15 @@ impl Engine {
         };
         let mut lines = fence.describe().map(|d| d.lines).unwrap_or_default();
         lines.extend(wall_lines.iter().cloned());
+        lines.push(match &git_view {
+            Some((view, _)) => format!(
+                "git: the task's repository, read-only at {} (GIT_DIR): its branches, history and an index of the \
+                 commit the work copy holds, brought up to date before each turn; git status, diff and log work there, \
+                 and nothing in it can be changed. Workroom commits the work, as before",
+                view.display()
+            ),
+            None => "git: none in this sandbox (a quick chat, or a repository whose objects were not found)".into(),
+        });
         let tools: Vec<String> = tools
             .iter()
             .map(|(src, dst)| format!("tools: {src}, read-only at {dst}"))

@@ -423,6 +423,11 @@ pub fn text(f: &Facts) -> Value {
     if let Some((who, line)) = &new_work {
         can.push(new_work_line(who, line));
     }
+    can.push(
+        "Read that project's git history, branches and tags, read-only: git status, diff and log work, and nothing \
+         there can be changed"
+            .to_string(),
+    );
     let chosen = if new_work.is_some() {
         format!(
             " when a task runs as {}'s default account, which you choose for it",
