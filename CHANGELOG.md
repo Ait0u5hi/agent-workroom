@@ -148,6 +148,37 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   rests the account when the turn then fails for another reason.
 - Another program's "Rate limit reached for requests" or "context length limit reached" no longer rests its account
   for an hour and starts the turn again by itself: only Claude Code's own words for its usage limit are read so.
+- An example workflow's agents run only as a login a task of its organization may choose: a login that only a
+  project of another organization runs is refused, as the example's own words say.
+- New workflow > Copy of a workflow whose `schedules:` list is written at the key's own column, or as a flow list
+  over several lines, comments the whole list out; before, only part of it was, and the copy was refused.
+- The Usage page shows the usage when the machine's time zone database does not know the browser's zone: `GET
+  /api/usage` counts in the machine's zone then, says it in `tz` and names the unknown one in `tz_unknown`, where it
+  answered 400 before.
+- Adding an organization takes over only a real folder of its id in the settings folder's `orgs/`: a link to a
+  folder elsewhere (whose workflows would then run as the organization's own) and a plain file of that name are
+  refused with 409, saying which, instead of being used or failing with 500.
+- `GET /api/health`'s `clock:looked` warns when a look of the clock thread stops with an error, and fails after
+  three in a row, instead of passing; a slow look that gets on (the daily tidy) passes for up to 30 minutes instead
+  of failing after two, so a monitor does not restart Workroom in the middle of it; and a slow start no longer
+  fails it before the first look.
+- Merge, Discard and the daily tidy take a task's worktree out at once and delete its files afterwards, so a
+  worktree of gigabytes of build output no longer holds up every turn start, reopen and merge meanwhile. A message
+  to a task whose worktree folder a removal left half done makes the worktree again instead of failing each time.
+- The tidy of merged tasks loses nothing it did not mean to: a worktree that holds a file the ignore rules leave
+  out of every commit (a `.env` copied in by hand) stays, and the task names the file; build output and the folders
+  the project's check carries in do not keep it. The daily look forgets only the missing worktrees in Workroom's
+  own folder, no longer a worktree of yours whose disk is not plugged in. A task merged before Workroom kept its
+  last commit still shows its change after its branch is deleted.
+- New workflow > Example: Build and review starts its test command field from a project's check command only when
+  that is one line, and takes a command with a tab; before, a project's command of several lines showed as one
+  line and "Make it" was refused.
+- Build and review with a check command: the Checking step takes an item at most three times, as the build does,
+  and then the item comes to you; before, a build moved back by hand after three rounds left the item flagged in
+  Building. The example in docs/workflows.md says so too.
+- A message to a finished item of your own workflow whose move back to its work step cannot be made still reopens
+  it, once, and the item says why it stays in its step; before, it stayed finished and each message rebuilt its
+  worktree again. The agent the message starts is no longer told the choice that took the item into its final step.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
   whether there is work to finish.
 - `cargo test` leaves no folders behind in the temp folder.

@@ -61,6 +61,31 @@ try {
     assert.equal(wf.workflowId("Default", []), "default-2");
     assert.ok(wf.freeWord(["x".repeat(40)], "x".repeat(40)).length <= wf.MAX_WORD);
   });
+  check("the example's check field starts from a project's check command only when it is one line, tabs and all", () => {
+    assert.equal(wf.checkPrefill("  make test \n"), "make test");
+    assert.equal(wf.checkPrefill("make\ttest"), "make\ttest");
+    assert.equal(wf.checkPrefill("npm ci\nnpm test"), "");
+    assert.equal(wf.checkPrefill("a\r\nb"), "");
+    assert.equal(wf.checkPrefill(undefined), "");
+  });
+  check("a copy comments out the whole schedules block: indented, a list at column 0, or a flow list over lines", () => {
+    const head = "schema: 1\nid: a\nname: A\nstart: todo\n\n";
+    const steps = "steps:\n  - id: todo\n    name: To do\n    category: backlog\n";
+    for (const block of [
+      "schedules:\n  - id: morning\n    cron: \"0 9 * * *\"\n",
+      "schedules:\n- id: morning\n  cron: \"0 9 * * *\"\n\n- id: evening   # late\n  cron: \"0 18 * * *\"\n",
+      "schedules: [\n  {id: morning, cron: \"0 9 * * *\"},\n  {id: \"a]b\", cron: \"0 18 * * *\"}  # ] in a comment\n]\n",
+      "schedules: [{id: morning, cron: \"0 9 * * *\"}]\n",
+    ]) {
+      const out = wf.copyText(head + block + "\n" + steps, "b", "B").split("\n");
+      const at = out.findIndex((l) => l.startsWith("# schedules:"));
+      const end = out.indexOf("steps:");
+      assert.ok(at > 0 && end > at, out.join("\n"));
+      for (const l of out.slice(at, end)) assert.ok(l === "" || l.startsWith("# "), `${JSON.stringify(l)} in\n${out.join("\n")}`);
+      assert.equal(out.slice(end).join("\n"), steps, out.join("\n"));
+      assert.ok(out.includes("id: b") && out.includes("name: B"), out.join("\n"));
+    }
+  });
   const time = await load("time");
   const now = 1_800_000_000;
   check("a short age is said in the fewest letters, and a missing time says nothing", () => {

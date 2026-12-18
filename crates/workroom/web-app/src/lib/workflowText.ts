@@ -523,11 +523,49 @@ export function copyText(text: string, id: string, name: string): string {
   const lines = edit(edit(text, { op: "top", key: "id", value: id }), { op: "top", key: "name", value: name }).split("\n");
   const at = lines.findIndex((l) => /^schedules:/.test(l));
   if (at >= 0) {
-    const end = under(lines, at, 0, lines.length);
+    const end = topBlockEnd(lines, at);
     for (let i = at; i < end; i++) if (lines[i] !== "") lines[i] = `# ${lines[i]}`;
     lines.splice(at, 0, SCHEDULES_OFF);
   }
   return lines.join("\n");
+}
+
+// The check command the example's dialog starts from: a project's own, when it is one line. The example's step runs
+// it as one line (POST .../examples/ID refuses a line break), and a text field shows a command of several lines as
+// one, so such a command starts the field empty rather than as a line the program then refuses. A tab stays: the
+// program takes it, as the shell does.
+export function checkPrefill(command: string | undefined): string {
+  const c = (command ?? "").trim();
+  return /[\r\n]/.test(c) ? "" : c;
+}
+
+// Where the value of a key at the top of the file ends: the lines indented under it, a list written at the key's own
+// column (`schedules:` then `- id: ...`, as stepsOf reads `steps:`), and a flow list or map (`schedules: [`) through
+// its closing bracket, wherever that is.
+function topBlockEnd(lines: string[], at: number): number {
+  let e = at + 1;
+  let depth = flowDepth(lines[at].slice(lines[at].indexOf(":") + 1));
+  while (e < lines.length && depth > 0) depth += flowDepth(lines[e++]);
+  while (e < lines.length && (quiet(lines[e]) || ind(lines[e]) > 0 || /^-(\s|$)/.test(lines[e]))) e++;
+  while (e > at + 1 && quiet(lines[e - 1])) e--;
+  return e;
+}
+
+// How many flow brackets (`[`, `{`) a line opens and leaves open, less those it closes: outside quotes and a comment.
+function flowDepth(line: string): number {
+  let depth = 0;
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (quote) {
+      if (c === "\\" && quote === '"') i++;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'") quote = c;
+    else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) break;
+    else if (c === "[" || c === "{") depth++;
+    else if (c === "]" || c === "}") depth--;
+  }
+  return depth;
 }
 
 // A workflow id from a name, as the format takes it. `default` is never given: default.yaml is what every new task of
