@@ -594,11 +594,15 @@ impl Engine {
     /// `GET /api/usage?by=account|org|item|model|day&since=`: what the meter holds, added up. Without `since`, this
     /// month in the machine's time zone.
     /// `tz` is the zone whose calendar `since` (a day) and the days of `by=day` are in: the page sends the browser's,
-    /// so its days are the person's own. Without it, the machine's.
+    /// so its days are the person's own. Without it, the machine's; and the machine's too for a name this machine's
+    /// time zone database does not have (an older one, or none), so the page still shows the usage: the answer's
+    /// `tz` says which zone was counted in, and `tz_unknown` the name that was not.
     pub fn usage_view(&self, by: Option<&str>, since: Option<&str>, tz: Option<&str>) -> R<Value> {
-        let tz = match tz.filter(|t| !t.is_empty()) {
-            Some(name) => budgets::zone(Some(name)).map_err(|e| no(400, e))?,
-            None => jiff::tz::TimeZone::system(),
+        let asked = tz.map(str::trim).filter(|t| !t.is_empty());
+        let (tz, unknown) = match asked.map(|name| (name, budgets::zone(Some(name)))) {
+            Some((_, Ok(zone))) => (zone, None),
+            Some((name, Err(_))) => (jiff::tz::TimeZone::system(), Some(name)),
+            None => (jiff::tz::TimeZone::system(), None),
         };
         let by = by.unwrap_or("account");
         let since = match since {
@@ -614,8 +618,12 @@ impl Engine {
             budgets::usage(&conn, by, since, &tz).map_err(|e| no(400, e))?
         };
         let zone = tz.iana_name();
-        Ok(json!({"by": by, "since": since, "tz": zone, "usage": rows,
-            "note": "Sums are of what the agent programs reported. A turn that reported no cost or no tokens is counted beside them, not as 0."}))
+        let mut answer = json!({"by": by, "since": since, "tz": zone, "usage": rows,
+            "note": "Sums are of what the agent programs reported. A turn that reported no cost or no tokens is counted beside them, not as 0."});
+        if let Some(name) = unknown {
+            answer["tz_unknown"] = json!(name);
+        }
+        Ok(answer)
     }
 
     /// An account's budget in a measure its program never reports could never count a turn: refused, with the

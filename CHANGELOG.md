@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The Usage page shows the usage when the machine's time zone database does not know the browser's zone: `GET
+  /api/usage` counts in the machine's zone then, says it in `tz` and names the unknown one in `tz_unknown`, where it
+  answered 400 before.
 - Adding an organization takes over only a real folder of its id in the settings folder's `orgs/`: a link to a
   folder elsewhere (whose workflows would then run as the organization's own) and a plain file of that name are
   refused with 409, saying which, instead of being used or failing with 500.
