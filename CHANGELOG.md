@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An item on a workflow of your own that the workflow flagged, or that asked you, and that you then merged or discarded
+  by hand leaves Needs you and the count in the side column, as the board already showed.
 - A page check that cannot start (the program does not say where it is, a first call is refused, the browser does not
   open) stops the program it started and removes its folder in /var/tmp, instead of leaving them behind.
 - Settings: "Accounts to go on with at a usage limit" (`agent.fallback`) can be set on the page. Its default no longer
