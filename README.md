@@ -123,7 +123,7 @@ page password.
 `workroom config set KEY VALUE` writes `~/.config/workroom/config.toml`; `workroom config list` shows every setting and
 where it comes from. An environment variable of the same meaning wins over the file, and a flag wins over both.
 
-<!-- settings: made from SETTINGS in crates/workroom/src/settings/mod.rs; WORKROOM_WRITE_README=1 cargo test -p workroom readme_says writes it -->
+<!-- settings: made from SETTINGS in crates/workroom/src/settings/table.rs; WORKROOM_WRITE_README=1 cargo test -p workroom readme_says writes it -->
 
 | Setting | Variable | What it is | A project may set it |
 |---|---|---|---|
