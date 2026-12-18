@@ -7,6 +7,28 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - `docs/finding-bugs.md` sets how bugs are looked for and handed on: reviews read the newest `main`, agents write one
   sorted list and never open issues, page tests do what a person does, stand-in agents learn real agents' habits, and a
   real agent drives the page before a deploy. `AGENTS.md` and the pull request template point at it.
+- @ a past task: typing `@` in a task's reply box lists your other tasks, of every project, under Tasks, after the
+  files. One picked goes with the message as its summary (`task-N-its-title.md`), which Workroom builds from the task
+  (`GET /api/tasks/N/summary`): title, project, state, first prompt, the agent's last reply and the files it changed.
+  Agents still never reach another project; the record says you referred to the task (`task.referred`).
+- A read-only bind of cargo's packages at `/tmp/home/.cargo/...` (`agent.extra_ro`) now reaches Antigravity's,
+  Copilot's and any other ACP agent's commands: their `HOME` is their own folder, so Workroom sets
+  `CARGO_HOME=/tmp/home/.cargo` (and `RUSTUP_HOME` for a bind in `/tmp/home/.rustup`) when such a bind is there (#260).
+- A project's `AGENTS.md` is passed to the agent as its `CLAUDE.md` is: alone, or after `CLAUDE.md` when it has both,
+  each named, within the same size limit, and as it was at the base commit for a turn that only reads (#261). Adding a
+  project says whether each is committed.
+- The empty `.gemini/config/mcp_config.json` Antigravity writes each time it starts is still removed before every
+  turn and written to the record (`session.settings_removed`, now with `empty`), but no longer shows a red note in the
+  conversation each turn (#235). A settings file with anything in it still does.
+- An ACP agent's turn (Antigravity, Copilot) now refreshes what the agent offers to tasks that have not run: the New
+  task form and their reply boxes get its models, thinking levels and commands, and lose the "Authentication required"
+  left from the ask at start. An update of one part (only its commands) no longer empties the others.
+- Make it a task (from a quick chat) no longer makes a task that only retells the chat: with nothing written after
+  "What to do now, in this project:", Create task says what is missing and puts the cursor there.
+- A picture pasted into the reply box (Ctrl+V of a screenshot) is attached to the message, as the + menu says it can be.
+- Attaching from the reply box's + menu works: a file picked in the file chooser was dropped, both because every
+  file was refused before Workroom saw it (its list of accepted files matched none) and because the chooser's field
+  went away with the menu. The field now stays in the box, and a refused file says why.
 - A sandbox whose network bridge does not come up (its `socat` ended, or the port did not answer within a second) now
   stops the command with exit 70 and says why, instead of starting it with no way out to the places it may reach.
 - `scripts/check_licences.py` reads `cargo metadata` offline first, so `make licences` runs without a network when
@@ -532,7 +554,7 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - `workroom doctor` reads at most 64 KiB of what each program it asks prints, as the Agents page does; and neither
   leaves a program that prints more waiting until its time runs out.
 - Contributors: hashes and random marks are written in hexadecimal by `ledger::hex` (`hex`, `sha256_hex`) and
-  `password::random_hex`, in place of a dozen hand-written loops.
+  `password::random_hex`, in place of a dozen hand-written loops. <!-- leak-gate: allow a function name in prose, no key -->
 - Contributors: `workroom config account ID key` and the Accounts page set and remove a key through the same two
   functions (`keys_cli::set_recorded`, `keys_cli::remove_recorded`).
 - Removing a named agent is written to the record before its file goes, as every other removal is: when the record

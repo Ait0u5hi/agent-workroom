@@ -291,26 +291,28 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         ),
         Err(e) => check("size", Status::Warn, e, vec![]),
     });
-    // Claude Code reads CLAUDE.md in the folder it starts in: the copy, so only a committed one.
-    let committed = worktree::file_at(dir, "HEAD", "CLAUDE.md", 1 << 20);
-    let here = dir.join("CLAUDE.md").is_file();
-    match (committed, here) {
-        (Some(text), _) => out.push(check(
-            "CLAUDE.md",
-            Status::Pass,
-            format!(
-                "{} lines, committed: it is in the copy, and the agent reads it",
-                text.lines().count()
-            ),
-            vec![],
-        )),
-        (None, true) => out.push(check(
-            "CLAUDE.md",
-            Status::Warn,
-            "there is one, but it is not committed, so it is not in the copy",
-            vec!["Commit it if the agent should read it.".into()],
-        )),
-        (None, false) => {}
+    // Workroom passes the project's instruction files to the agent as the task's copy has them: only committed ones.
+    for name in crate::engine::PROJECT_NOTE_FILES {
+        let committed = worktree::file_at(dir, "HEAD", name, 1 << 20);
+        let here = dir.join(name).is_file();
+        match (committed, here) {
+            (Some(text), _) => out.push(check(
+                name,
+                Status::Pass,
+                format!(
+                    "{} lines, committed: it is in the copy, and the agent is given it",
+                    text.lines().count()
+                ),
+                vec![],
+            )),
+            (None, true) => out.push(check(
+                name,
+                Status::Warn,
+                "there is one, but it is not committed, so it is not in the copy",
+                vec!["Commit it if the agent should read it.".into()],
+            )),
+            (None, false) => {}
+        }
     }
     out
 }
@@ -593,14 +595,21 @@ mod tests {
     fn size_and_claude_md_are_read_from_the_commit() {
         let t = repo(
             "size",
-            &[("README", "hello\n"), ("CLAUDE.md", "one\ntwo\n")],
+            &[
+                ("README", "hello\n"),
+                ("CLAUDE.md", "one\ntwo\n"),
+                ("AGENTS.md", "three\n"),
+            ],
         );
         let checks = checks(t.path(), &Ok(()));
         let size = find(&checks, "size").unwrap();
-        assert!(size.words.starts_with("2 files, 1 KB"), "{}", size.words);
+        assert!(size.words.starts_with("3 files, 1 KB"), "{}", size.words);
         let md = find(&checks, "CLAUDE.md").unwrap();
         assert_eq!(md.status, Status::Pass);
         assert!(md.words.starts_with("2 lines"), "{}", md.words);
+        let agents = find(&checks, "AGENTS.md").unwrap();
+        assert_eq!(agents.status, Status::Pass);
+        assert!(agents.words.starts_with("1 line"), "{}", agents.words);
         // No language seen: no build output row.
         assert!(find(&checks, "build output").is_none());
     }

@@ -605,7 +605,7 @@ impl Engine {
         self.emit(ctx.task_id, ctx.sid, "note", json!({"text": format!("The turn failed: {why}. The agent's processes were ended; send a follow-up to go on."), "error": true}));
         let reported = crate::budgets::Reported {
             no_cost: crate::budgets::NEVER_ENDED.into(),
-            no_tokens: crate::budgets::NEVER_ENDED.into(),
+            no_tokens: crate::budgets::NEVER_ENDED.into(), // leak-gate: allow a token-count constant, no key
             ..Default::default()
         };
         self.meter_finish(ctx.turn_id, "failed", &reported);

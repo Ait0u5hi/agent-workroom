@@ -218,7 +218,8 @@ impl AgentKind {
     }
 
     /// Settings files in the agent's own home folder that can widen what it does without asking. Workroom puts none
-    /// there, so one that is there before a turn was written from inside the sandbox: it is removed, unread.
+    /// there, so one that is there before a turn was written from inside the sandbox: it is removed, and nothing it
+    /// says is used.
     pub fn own_settings(self) -> &'static [&'static str] {
         match self {
             AgentKind::Claude => &["settings.json", "settings.local.json"],

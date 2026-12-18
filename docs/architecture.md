@@ -191,7 +191,9 @@ not at all: its sandbox is shown that account's sign-in file, in the same place 
 login's, and a task whose account is gone does not start with another login. Every agent, whichever account it runs
 as, is refused a tool folder or a read-only bind (`agent.extra_ro`) that holds or lies in any account's login folder,
 any kind's default sign-in or a folder of the home folder that holds keys (a folder of downloaded packages in one, such as
-`~/.cargo/registry`, may be shown), checked again before every turn. And Workroom moves work between accounts only
+`~/.cargo/registry`, may be shown), checked again before every turn. Such a bind lands in the sandbox's home folder
+(`/tmp/home`), never in an agent's own folder, which the sandbox lets it write; an agent whose `HOME` is its own folder
+is given the tool's variable for the place (`CARGO_HOME`, `RUSTUP_HOME`), and only for a tool a bind is there for. And Workroom moves work between accounts only
 where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default),
 and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
 outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder
@@ -277,8 +279,8 @@ it was before. What is promised of them:
   empties its work copy and brings nothing back (`workroom.recover` has `read_only: true`). And a request to change
   a file, or to run a command that does more than read (`reading::only_reads`), is refused before the person's
   rules and grants are asked; a mode that accepts edits without asking does not apply. The project's
-  instructions (its `CLAUDE.md`, which Workroom hands to Claude Code) are given to such a turn as the file was at
-  the task's base commit, so an agent that changed the work has not written them. What the turn still is:
+  instructions (its `CLAUDE.md` and `AGENTS.md`, which Workroom hands to the agent) are given to such a turn as the
+  files were at the task's base commit, so an agent that changed the work has not written them. What the turn still is:
   an agent with its network list, its sign-in and its conversation, which reads the whole work copy, the
   worktree as it was when the turn started. It can still tell its model's service what it read. Two tests hold
   the boundary: the fence's live check (`crates/fence/tests/live.py`) writes, adds and removes in a read-only

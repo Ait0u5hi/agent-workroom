@@ -49,9 +49,12 @@ async function openBrowserOnce(profileParent) {
   let nextId = 1;
   const waiting = new Map();
   const errors = [];
+  // Who waits for an event of the browser's own (`next`), by its method.
+  const heard = new Set();
   ws.addEventListener("message", (m) => {
     const msg = JSON.parse(m.data);
     if (msg.id && waiting.has(msg.id)) { waiting.get(msg.id)(msg); waiting.delete(msg.id); }
+    if (msg.method) for (const h of heard) h(msg);
     if (msg.method === "Runtime.exceptionThrown") errors.push(msg.params.exceptionDetails?.exception?.description ?? msg.params.exceptionDetails?.text ?? "page error");
     if (msg.method === "Log.entryAdded" && msg.params.entry.source === "security") errors.push(msg.params.entry.text);
     // The page asks with its own dialogs, never the browser's: one that opens anyway is dismissed and counts as an error.
@@ -76,9 +79,39 @@ async function openBrowserOnce(profileParent) {
     throw new Error(`page: timed out waiting for ${what}`);
   }
   const q = (css) => JSON.stringify(css);
+  // A press of the mouse where the element `find` (an expression) is, once it holds still and nothing lies on it.
+  async function tapAt(find, what, ms) {
+    await until(`(() => { const e = ${find}; return !!e && !e.hidden && !e.disabled && e.getClientRects().length > 0; })()`, `${what} to be there to tap`, ms);
+    // Pressed where the control is now and nothing lies on it: a strip that comes or goes (a note at the foot of the
+    // frame) moves what is above it, and a press aimed before that lands beside the control.
+    const at = `(() => { const e = ${find}; if (!e) return null; const r = e.getBoundingClientRect();
+      const x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
+      return top && (top === e || e.contains(top)) ? { x, y } : null; })()`;
+    let x, y;
+    for (let i = 0; ; i++) {
+      const one = await evaluate(at);
+      await sleep(100);
+      const two = await evaluate(at);
+      if (one && two && one.x === two.x && one.y === two.y) { ({ x, y } = two); break; }
+      if (i >= 50) throw new Error(`${what} did not hold still, uncovered, to be tapped`);
+    }
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
+    await sleep(200);
+  }
   await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");
   return {
     errors, evaluate, until,
+    // A command of the DevTools Protocol, for what the helpers here do not do (answering a file chooser).
+    send,
+    // The next event of the browser's own with this method (such as "Page.fileChooserOpened"), as its params. Ask for
+    // it before doing what sends it.
+    next(method, ms = 10000) {
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { heard.delete(h); reject(new Error(`page: the browser did not send ${method} in ${ms / 1000}s`)); }, ms);
+        const h = (msg) => { if (msg.method === method) { clearTimeout(timer); heard.delete(h); resolve(msg.params); } };
+        heard.add(h);
+      });
+    },
     async goto(url) { await send("Page.navigate", { url }); await until("document.readyState === 'complete' && !!document.querySelector('#project-add')", "the page to load", 60000); },
     // Loads the page again from the server, at the address it is at; the old document is marked so it is not taken for the new.
     async reload() { await evaluate("window.__beforeReload = true"); await send("Page.reload", {}); await until("!window.__beforeReload && document.readyState === 'complete' && !!document.querySelector('#project-add')", "the page to load again", 60000); },
@@ -91,24 +124,9 @@ async function openBrowserOnce(profileParent) {
     async type(css, text) { await until(`!!document.querySelector(${q(css)})`, css); await evaluate(`(() => { const el = document.querySelector(${q(css)}); el.focus(); Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value').set.call(el, ${JSON.stringify(text)}); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); })()`); },
     // A press of the mouse as a person makes it, for controls that answer the pointer and not a bare click (the reply
     // box's menus open on the press).
-    async tap(css, ms) {
-      await until(`(() => { const e = document.querySelector(${q(css)}); return !!e && !e.hidden && !e.disabled && e.getClientRects().length > 0; })()`, `${css} to be there to tap`, ms);
-      // Pressed where the control is now and nothing lies on it: a strip that comes or goes (a note at the foot of the
-      // frame) moves what is above it, and a press aimed before that lands beside the control.
-      const at = `(() => { const e = document.querySelector(${q(css)}); if (!e) return null; const r = e.getBoundingClientRect();
-        const x = r.left + r.width / 2, y = r.top + r.height / 2, top = document.elementFromPoint(x, y);
-        return top && (top === e || e.contains(top)) ? { x, y } : null; })()`;
-      let x, y;
-      for (let i = 0; ; i++) {
-        const one = await evaluate(at);
-        await sleep(100);
-        const two = await evaluate(at);
-        if (one && two && one.x === two.x && one.y === two.y) { ({ x, y } = two); break; }
-        if (i >= 50) throw new Error(`${css} did not hold still, uncovered, to be tapped`);
-      }
-      for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await send("Input.dispatchMouseEvent", { type, x, y, button: "left", buttons: type === "mousePressed" ? 1 : 0, clickCount: 1 });
-      await sleep(200);
-    },
+    tap: (css, ms) => tapAt(`document.querySelector(${q(css)})`, css, ms),
+    // The same press, on the first of `css` whose words hold `words`: what a person looks for in a menu.
+    tapWords: (css, words, ms) => tapAt(`[...document.querySelectorAll(${q(css)})].find((e) => e.innerText.includes(${q(words)}))`, `${words} in ${css}`, ms),
     // The pointer moved to a place of the window and left there, pressing nothing: where it rests when something
     // comes in under it.
     async point(x, y) { await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y, button: "none", buttons: 0 }); await sleep(100); },

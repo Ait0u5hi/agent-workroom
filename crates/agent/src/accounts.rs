@@ -456,7 +456,7 @@ mod tests {
             "a:b",
             "50%",
             "k=v,w",
-            "me@host",
+            "me@host", // leak-gate: allow an example address in a test, names nobody
             "x+y_z.md",
         ] {
             assert_eq!(shell_word(plain), plain);
