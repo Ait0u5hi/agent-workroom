@@ -378,6 +378,7 @@ pub const SETTINGS: [Setting; 23] = [
     )
     .page("agent", "Agent program", "The program each agent runs.")
     .widening()
+    .project()
     .follows_kind()
     .empty_is_default(),
     Setting::new(
@@ -392,6 +393,7 @@ pub const SETTINGS: [Setting; 23] = [
         "For an agent that speaks ACP. Split at spaces.",
     )
     .widening()
+    .project()
     .follows_kind(),
     Setting::new(
         "agent.login_file",
@@ -650,7 +652,7 @@ pub(super) const fn keys_where<const N: usize>(flag: Flag, vars: bool) -> [&'sta
 /// Settings a project can have of its own. Each takes the place of the setting of the same name for an agent that works
 /// on that project. The rest (the data folder, the port, the agent program and its sign-in) are the same for every
 /// project; a project that runs another kind of agent gets that kind's program and sign-in as they are found.
-pub const PROJECT_KEYS: [&str; 8] = keys_where(Flag::Project, false);
+pub const PROJECT_KEYS: [&str; 10] = keys_where(Flag::Project, false);
 
 /// What is set for one kind of agent program, and not taken by a project that runs another kind, by its variable.
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);

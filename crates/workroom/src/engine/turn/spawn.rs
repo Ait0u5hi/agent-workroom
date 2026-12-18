@@ -168,7 +168,7 @@ impl Engine {
         // find itself: a `.mcp.json` in the work copy, its own `.claude.json`, a plugin's. With no tools there is
         // no list, and so no server at all.
         // `--mcp-config` takes every word up to the next flag, so the flag after it must stay where it is.
-        if !agent.mcp.is_empty() || self.messaging_for(ctx.task_id) {
+        if !agent.mcp.is_empty() || self.workroom_server_for(ctx.task_id) {
             add(&["--mcp-config", entry::FENCED_MCP_CONFIG]);
         }
         add(&["--strict-mcp-config"]);

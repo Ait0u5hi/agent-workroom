@@ -45,6 +45,23 @@ pub struct Account {
     pub program: Option<String>,
     /// The person's own model server, for a local-model account (`server.rs`). Such an account has no sign-in.
     pub server: Option<ModelServer>,
+    /// What an account of an open ACP agent (`acp`) names of its own: the words that start its program, its network
+    /// list and its sign-in file. Empty for every other kind, whose program Workroom knows.
+    pub acp: AcpOwn,
+}
+
+/// What an account of an open ACP agent (`acp`) says of its own program: a named profile of a program Workroom does
+/// not know, beside the one `agent.kind = "acp"` runs. Each is that account's alone: an account is never given the
+/// words, network list or sign-in that the settings set for `agent.kind = "acp"`, which are another program's.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AcpOwn {
+    /// The words after the program that start its ACP mode (`args`), split at spaces. Empty: none.
+    pub args: Vec<String>,
+    /// The places it may reach on the network (`egress`), each `host:port`. Empty: no network at all.
+    pub egress: Vec<(String, u16)>,
+    /// The file the program keeps its sign-in in (`login_file`), by its full path: shown read-only, as a kind's
+    /// default sign-in is, and never opened by Workroom. None: no sign-in is shown.
+    pub sign_in_file: Option<PathBuf>,
 }
 
 /// Is this a name an account can have? A short slug, and not a kind's word: that is the name of the kind's own
@@ -74,6 +91,9 @@ pub fn id_ok(id: &str) -> Result<(), String> {
 impl Account {
     /// The account's sign-in file, when it has a login folder of its own. It is named, never opened.
     pub fn login_file(&self) -> Option<PathBuf> {
+        if let Some(file) = &self.acp.sign_in_file {
+            return Some(file.clone());
+        }
         let (_, file) = self.kind.login_dir_file()?;
         self.login_dir.as_ref().map(|d| d.join(file))
     }
@@ -246,6 +266,58 @@ pub fn login_dir(
     Ok(dir)
 }
 
+/// The sign-in file of an open ACP agent's account (`login_file`) from what the settings say, by its full path, or why
+/// it is refused. It is named, never opened.
+///
+/// It is absolute or starts with `~/`; it lies inside the person's home folder and is not a folder; and it does not
+/// meet Workroom's data folder or a project, by its name or by where links lead. It need not be there yet: the program
+/// writes it when the person signs in.
+pub fn sign_in_file(
+    text: &str,
+    home: Option<&Path>,
+    data: &Path,
+    projects: &[PathBuf],
+) -> Result<PathBuf, String> {
+    let bad = |why: &str| Err(format!("login_file {text:?}: {why}"));
+    if text.len() > MAX_DIR || text.chars().any(char::is_control) {
+        return bad("a file is one line of plain text");
+    }
+    let Some(home) = home else {
+        return bad("HOME is not set, so the home folder is not known");
+    };
+    let file = match text.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None if text.starts_with('/') => PathBuf::from(text),
+        None => {
+            return bad("give the file as an absolute path, or from your home folder as ~/NAME")
+        }
+    };
+    if file.components().any(|c| c == Component::ParentDir) {
+        return bad("name the file without `..`");
+    }
+    let file: PathBuf = file.components().collect();
+    if file.to_str().is_none() {
+        return bad("its name is not plain text");
+    }
+    let (real, real_home) = (settled(&file), settled(home));
+    if !real.starts_with(&real_home) || !file.starts_with(home) && !file.starts_with(&real_home) {
+        return bad("an account's sign-in file lies inside your home folder");
+    }
+    if real == real_home || std::fs::symlink_metadata(&real).is_ok_and(|m| m.is_dir()) {
+        return bad("is a folder; name the one file the program keeps its sign-in in");
+    }
+    if folders_meet(&file, data) {
+        return bad("meets Workroom's data folder");
+    }
+    if let Some(project) = projects.iter().find(|p| folders_meet(&file, p)) {
+        return bad(&format!(
+            "lies in the project {}; a sign-in is kept outside every project",
+            project.display()
+        ));
+    }
+    Ok(file)
+}
+
 /// Do two folders meet: is one of them the other, or inside it? Each is taken by its name and by where it leads, so
 /// a link to a folder meets what the folder meets.
 pub fn folders_meet(a: &Path, b: &Path) -> bool {
@@ -382,6 +454,7 @@ mod tests {
             login_dir: Some("/srv/person/.claude-work".into()),
             program: None,
             server: None,
+            acp: Default::default(),
         };
         assert_eq!(
             work.login_file(),
@@ -404,6 +477,7 @@ mod tests {
             login_dir: Some("/srv/person/copilot team".into()),
             program: None,
             server: None,
+            acp: Default::default(),
         };
         assert_eq!(team.name(), "The team's plan");
         assert_eq!(
@@ -441,6 +515,7 @@ mod tests {
             login_dir: None,
             program: None,
             server: None,
+            acp: Default::default(),
         };
         assert_eq!(plain.login_file(), None);
         assert!(plain.kept().is_empty() && plain.env().is_none());

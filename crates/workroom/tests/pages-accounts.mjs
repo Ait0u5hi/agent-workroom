@@ -110,6 +110,35 @@ try {
   ok(/Offered for new tasks, though not answering/.test(await b.text("#account-list li[data-account=llama-on-this-machine] [data-offered]")),
     "nor is an offered server that does not answer called ready", await b.text("#account-list li[data-account=llama-on-this-machine] [data-offered]"));
 
+  // A named profile of an ACP agent Workroom does not know: its program, the words that start it, its network list
+  // and its sign-in file, each typed into the form, and each in the account as saved.
+  await b.click("#account-add"); await b.wait("#account-form");
+  await b.click("#account-form button[aria-label=Program]");
+  await choose("Another ACP agent");
+  await b.wait("#account-form input[name=args]");
+  await b.type("#account-form input[name=label]", "Fast local agent");
+  await b.type("#account-form input[name=program]", "/bin/sh");
+  await b.type("#account-form input[name=args]", "serve --acp --model fast");
+  await b.type("#account-form input[name=egress]", "llm.example.com:443");
+  await b.type("#account-form input[name=login_file]", "~/.fast-agent/token.json");
+  await b.click("#account-form-save");
+  await b.until("/Account added/.test(document.querySelector('[data-slot=dialog-content]')?.innerText ?? '')", "the ACP profile to be added");
+  await press("Done"); await noDialog();
+  acc = (await get("/api/accounts")).accounts.find((a) => a.id === "fast-local-agent");
+  ok(acc?.kind === "acp" && acc.args === "serve --acp --model fast" && acc.egress === "llm.example.com:443" && /\.fast-agent\/token\.json$/.test(acc.sign_in_file ?? ""),
+    "an ACP profile added through the page keeps its own start words, network list and sign-in file", JSON.stringify(acc));
+  // Its edit form shows them back, and a change of its words is saved as typed.
+  await b.wait("#account-list li[data-account=fast-local-agent]");
+  await b.evaluate("document.querySelector('#account-list li[data-account=fast-local-agent]').scrollIntoView({ block: 'center' })"); await sleep(300);
+  await b.tap("#account-list li[data-account=fast-local-agent] button[aria-label^='More for']");
+  await b.click("#account-edit-fast-local-agent");
+  await b.wait("#account-form input[name=args]");
+  ok((await b.evaluate("document.querySelector('#account-form input[name=args]').value")) === "serve --acp --model fast", "the edit form shows the profile's start words");
+  await b.type("#account-form input[name=args]", "serve --acp --model slow");
+  await b.click("#account-form-save"); await noDialog();
+  acc = (await get("/api/accounts")).accounts.find((a) => a.id === "fast-local-agent");
+  ok(acc.args === "serve --acp --model slow" && acc.egress === "llm.example.com:443", "a profile's start words changed through the page are saved, its network kept", JSON.stringify(acc));
+
   // An API key: kept, and never shown back.
   // Made up as the test runs, so no key-shaped text sits in the repository.
   const secret = ["made", "up", "for", "this", "run", String(Date.now())].join("-");

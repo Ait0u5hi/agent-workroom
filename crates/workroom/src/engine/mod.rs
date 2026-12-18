@@ -41,6 +41,7 @@ mod acp;
 mod actions;
 mod adding;
 mod agents_page;
+mod asking;
 mod backups;
 mod base_remote;
 mod budgets;
@@ -48,6 +49,7 @@ mod chats;
 mod check;
 mod composer;
 mod examples;
+mod gate;
 mod health;
 mod intake;
 mod mcp;
@@ -58,6 +60,7 @@ mod org_files;
 mod orgs;
 mod probe;
 mod prompts;
+mod proposals;
 mod publish;
 mod recover;
 mod referred;
@@ -481,6 +484,11 @@ enum Pending {
     Claude { request_id: String, input: Value },
     /// An ACP agent's: the JSON-RPC id of its request and the options it offered.
     Acp { id: Value, options: Vec<Value> },
+    /// A question asked with Workroom's own tool `ask_user` (`messages.rs`): the call that waits for the answer, which
+    /// is handed `{"answers": ...}` or `{"declined": TEXT}`.
+    Workroom {
+        to: std::sync::mpsc::SyncSender<Value>,
+    },
 }
 
 /// A session's fence and what runs in it now. It lives as long as this Workroom process: after a restart the next
@@ -603,8 +611,9 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<String>>>,
-    /// What each agent said it offers when Workroom started, by the agent's name (see `probe`).
-    offers: Mutex<HashMap<String, Value>>,
+    /// What each agent said it offers, at Workroom's start or in a turn, by the agent's name, program and words, as
+    /// the `agent_offers` table keeps it (see `probe`).
+    offers: Mutex<probe::Offers>,
     /// The agents as the settings file says now, the file as it was when they were read, and why the file as it is
     /// now could not be used, when it could not (the agents before it stay).
     agents: Mutex<(Seen, Arc<crate::settings::Agents>, Option<String>)>,
@@ -737,7 +746,7 @@ impl Engine {
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
-            offers: Mutex::new(HashMap::new()),
+            offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),
             flowing: Mutex::new(HashSet::new()),
             commands: Mutex::new(HashMap::new()),
@@ -771,6 +780,7 @@ impl Engine {
         engine.rooms_after_restart();
         engine.drop_open_grants();
         engine.news_sync();
+        engine.load_offers();
         engine.probe_agents();
         engine.start_schedules();
         Ok(engine)
@@ -1516,6 +1526,8 @@ impl Engine {
             "last_event": last.map_or(json!(0), |l| l["id"].clone()),
             "waiting": waiting,
             "held_messages": held,
+            // Follow-up tasks agents proposed, waiting for the person to start or dismiss (`proposals.rs`).
+            "proposals": self.open_proposals(),
             // "Before you start" waits to be read: a change made anywhere (an account added, a setting, the terminal)
             // shows the page's banner at its next reading of the state.
             "consent_needed": self.require_consent().is_err(),

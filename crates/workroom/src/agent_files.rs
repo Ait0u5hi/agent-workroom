@@ -734,6 +734,7 @@ mod tests {
                 login_dir: Some("/srv/person/.claude-work".into()),
                 program: None,
                 server: None,
+                acp: Default::default(),
             },
             Account {
                 id: "team".into(),
@@ -742,6 +743,7 @@ mod tests {
                 login_dir: None,
                 program: None,
                 server: None,
+                acp: Default::default(),
             },
         ];
         let with = |account: &str| NamedAgent {

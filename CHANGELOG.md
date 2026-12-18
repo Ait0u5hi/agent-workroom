@@ -7,6 +7,24 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - New task takes attachments as the reply box does (Attach files, a paste, a drop), and they go with the task's
   prompt. A file that is neither text nor a picture (a PDF, a spreadsheet) is no longer refused: it is saved in the
   agent's work copy as `.workroom/attachments/NAME`, kept out of commits, and the message tells the agent its path.
+- An agent can propose a follow-up task with Workroom's `propose_task` tool: it waits in Needs you until you start
+  it or dismiss it, and nothing starts by itself (#256).
+- An ACP agent (Antigravity CLI, Copilot CLI, Hermes Agent, any other) can ask you a question mid-turn with Workroom's
+  `ask_user` tool: it shows on the same card as Claude Code's questions, and your answer goes back into the same turn
+  (#214).
+- A project can set its own `agent.program` and `agent.args`, so two projects run two different ACP programs; "Before
+  you start" names them and asks again when they change, as for `agent.kind` (#220).
+- Settings shows "More agents to choose for a task" (`agent.kinds`) as one switch for each agent program and account,
+  each saying whether its program is installed on this machine, in place of a list to type into (#220).
+- At start, every agent of the settings is asked what it offers at the same time, each in a scratch folder of its own,
+  so the menus wait for the slowest agent rather than for all of them one after another (#258).
+- What each agent offers (models, thinking levels, commands) is kept in an `agent_offers` table by the agent's id,
+  program and start words, so it survives a restart (an Antigravity or Copilot agent's models stay in New task's menu
+  after its last turn), is never shown for a changed program, and `GET /api/state` no longer reads 200 task rows (#219).
+- Named ACP profiles: an account of an open ACP agent (`kind = "acp"`) can now name its own start words (`args`),
+  network list (`egress`) and sign-in file (`login_file`), so several ACP programs, or one program on different models,
+  run side by side, each under its own id in `agent.kinds` and New task's Agent menu, asked at start under that id, and
+  named with its words in "Before you start". The Accounts page's Add dialog takes them for "Another ACP agent" (#212).
 - Review & finish previews a changed file as what it is: Markdown drawn (HTML in it stays text, as in the
   conversation), a CSV or TSV file as a table with its new rows marked, a picture as it was and as it is. Changes shows
   its diff, as before. `GET /api/tasks/N/file?path=P&side=old|new` reads a file from the commits the diff compares.

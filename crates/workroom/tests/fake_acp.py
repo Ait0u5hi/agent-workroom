@@ -27,6 +27,10 @@ What it does is written in the prompt, one command a line; other lines are ignor
   silent                   end the turn without a word, as Antigravity CLI did after a refused command
   only TEXT                the whole answer is TEXT and nothing else, as Copilot CLI sends a failed request to its
                            model service ("Error: You have exceeded your monthly quota ...")
+  wr TOOL JSON             call Workroom's own tool TOOL with the input JSON on the `workroom` server its conversation
+                           was opened with (streamable HTTP: initialize, the initialized notice, then tools/call), as
+                           an agent calls a remote tool it was given without asking, and say what it said
+  wrgive SECONDS TOOL JSON the same, giving up on the call after SECONDS, as an MCP client with a short timeout does
 Its conversations are kept in its home folder, so `session/load` continues the count of turns, and an unknown id is an error, as with a real agent.
 It offers config options (models fast and smart, thinking low and high, modes default, plan and never-ask) and two
 commands, and takes images; after each prompt it reports how full its conversation is (12000 tokens a turn, of
@@ -128,6 +132,40 @@ def offer():
     return {"configOptions": options()}
 
 
+def workroom_call(name, arguments, timeout):
+    """One call of a tool on the `workroom` server it was given; what to say."""
+    import http.client, urllib.parse
+    server = next((s for s in mcp_given if s.get("name") == "workroom" and s.get("type") == "http"), None)
+    if server is None:
+        return "no workroom server was given"
+    where = urllib.parse.urlsplit(server["url"])
+    conn = http.client.HTTPConnection(where.hostname, where.port, timeout=timeout)
+    headers = {"content-type": "application/json", "accept": "application/json, text/event-stream"}
+    def post(body):
+        conn.request("POST", where.path, json.dumps(body), headers)
+        r = conn.getresponse()
+        data = r.read()
+        return r.status, (json.loads(data) if data else None)
+    try:
+        status, init = post({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                             "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "stand-in", "version": "0"}}})
+        if status != 200 or "result" not in (init or {}):
+            return f"initialize: {status} {init}"
+        headers["mcp-protocol-version"] = init["result"]["protocolVersion"]
+        post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        if name == "list":
+            status, said = post({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+            return "tools: " + ", ".join(t["name"] for t in ((said or {}).get("result") or {}).get("tools", []))
+        status, said = post({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+        result = (said or {}).get("result") or {}
+        text = "".join(p.get("text", "") for p in result.get("content", [])) or f"{status} {said}"
+        return ("error: " if result.get("isError") else "") + text
+    except (OSError, ValueError) as e:
+        return f"gave up on the call: {e}"
+    finally:
+        conn.close()
+
+
 def run_prompt(msg):
     sid = msg["params"]["sessionId"]
     blocks = msg["params"]["prompt"]
@@ -222,6 +260,18 @@ def run_prompt(msg):
             save()
         elif verb == "exists":
             last = f"exists: {rest} {'yes' if os.path.exists(rest) else 'no'}"; say(sid, last)
+        elif verb in ("wr", "wrgive"):
+            timeout = 600
+            if verb == "wrgive":
+                secs, _, rest = rest.partition(" ")
+                timeout = float(secs)
+            name, _, given = rest.partition(" ")
+            tid = "call_" + uuid.uuid4().hex[:10]
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": tid, "title": f"workroom: {name}", "kind": "other", "status": "in_progress",
+                         "rawInput": json.loads(given or "{}")})
+            last = f"{name} said: " + workroom_call(name, json.loads(given or "{}"), timeout)
+            done(sid, tid, last, last.startswith(f"{name} said: error"))
+            say(sid, last)
         elif verb == "net":
             import socket
             host, _, port = rest.partition(" ")

@@ -9,32 +9,8 @@ mod finish;
 mod spawn;
 mod stream;
 
-/// In plan mode the author changes no file, whatever the rules and grants say: the request is refused before them.
-/// Once the person approved the agent's plan in this turn (`Live::plan_approved`), the task has left plan mode and
-/// its requests go to the rules and grants as in the mode it is in now.
-pub(super) fn plan_refuses(ctx: &TurnCtx, live: &Live, tool: &str) -> Option<&'static str> {
-    (ctx.mode == "plan"
-        && !live.plan_approved.load(Ordering::SeqCst)
-        && rules::Kind::of(tool) == rules::Kind::Edits)
-        .then_some(
-        "The task is in plan mode: no file is changed until the person switches the mode. Propose the change instead.",
-    )
-}
-
-/// In a turn that may only read the work (`access: read` on the task's step) a request to change a file, or to run
-/// a command that does more than read, is refused before the rules and grants, whatever they say.
 /// How often a running turn is looked at for `agent.quiet_minutes`.
 const QUIET_LOOK_MS: u64 = 2000;
-
-pub(super) fn reading_refuses(
-    ctx: &TurnCtx,
-    tool: &str,
-    command: Option<&str>,
-) -> Option<&'static str> {
-    ctx.read_only
-        .then(|| rules::read_only_refuses(tool, command))
-        .flatten()
-}
 
 /// The id of Workroom's `initialize` control request to Claude Code, which it answers with its models and commands.
 /// How a turn's outcome names the files that were put back for holding something shaped like a sign-in token.
@@ -42,7 +18,7 @@ const TOKENS_NOT_KEPT: &str = "these files hold what looks like a sign-in token 
 
 const OFFER_REQUEST: &str = "workroom-offer";
 /// How much of a plan the person is shown with the request to start work on it.
-const PLAN_SHOWN: usize = 60_000;
+pub(super) const PLAN_SHOWN: usize = 60_000;
 /// After its answer Claude Code is asked how full the conversation is, measured as it measures it itself: against
 /// the point where it compacts the conversation, which on a model with a 1M window is well before 1M.
 const CONTEXT_REQUEST: &str = "workroom-context";
