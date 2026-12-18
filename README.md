@@ -319,7 +319,8 @@ folders. Agents can read everything in such a folder.
   switched on to keep it from the agent's tools, and **they are not proven**: nothing has tried to get past them.
 - Any program that runs as you on this machine can use the page without the password. The password guards the other
   ways in.
-- A project's `CLAUDE.md` is passed to the agent. Its `.claude/settings` files are not used.
+- A project's `CLAUDE.md` and `AGENTS.md` are passed to the agent (both when both are there, `CLAUDE.md` first). Its
+  `.claude/settings` files are not used.
 - Nothing is pushed for you, and the commits are not signed.
 
 `workroom record verify` checks the record of every step and names each line that was changed, removed or

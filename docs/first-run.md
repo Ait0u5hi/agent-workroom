@@ -202,7 +202,7 @@ Adding a project checks that it is a git repository with a commit, and says what
 | Build output that is committed already (`__pycache__/*.pyc` in the first commit, say) | "`__pycache__/` is committed already (12 files). A task commits its changes to them like any other file's, so they come with its Finish, and a Finish is refused while your own runs have changed the same files here", with `git rm -r --cached __pycache__` and the `.gitignore` line to add, for you to run. A task leaves build output out of its commits only while nothing in its folder is committed |
 | Uncommitted changes | "Tasks start from your last commit. Your uncommitted changes are not in the copy" |
 | Size | "Each task copies the project's files, about 1.2 GB here, once per task" |
-| A `CLAUDE.md` | "Passed to the agent" when present; nothing when absent |
+| A `CLAUDE.md`, an `AGENTS.md` | For each: "committed: it is in the copy, and the agent is given it" when committed; a warning when it is there but not committed; nothing when absent |
 
 It does not say which programs or packages the project's work needs, or whether an agent can reach them: what an
 agent is shown and may reach is yours to set (`agent.tools`, `agent.egress`).

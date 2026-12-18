@@ -18,14 +18,24 @@ def acp_flow(base, others):
     token.write_text("not a real sign-in\n")
     rel = ".gemini/antigravity-cli/antigravity-oauth-token"
     home, repo = base / "h-acp", new_repo(base / "repo-acp")
-    env = {"WORKROOM_AGENT_KIND": "antigravity", "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": f"acp --sign-in {rel}",
+    env = {"WORKROOM_AGENT_KIND": "antigravity", "WORKROOM_AGENT_PROGRAM": FAKE_ACP, "WORKROOM_AGENT_ARGS": f"acp --sign-in {rel} --empty-mcp-config",
            "WORKROOM_AGENT_LOGIN_FILE": str(token), "WORKROOM_AGENT_EGRESS": "", "WORKROOM_CONFIG": str(base / "acp-settings" / "config.toml")}
     h = Workroom(home, env).start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})
 
+    def acp_reports():
+        return [r for r in h.ok("GET", "/api/state")["agent_reports"].values() if r.get("probed") and r.get("protocol") == "acp"]
+
+    def probed():
+        """what an ACP agent that wants its sign-in says when Workroom starts, before any turn"""
+        asked = until(acp_reports, "the ACP agent's report from Workroom's start", 30)
+        check(asked and asked[0].get("images") is True and asked[0].get("why") == "Authentication required" and "models" not in asked[0],
+              "an ACP agent that wants its sign-in to open a conversation was asked without it: what it said at initialize is kept",
+              str(asked)[:400])
+
     def one():
         """a task, a follow-up, a review step of a workflow"""
-        prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nexists /run/workroom-login/credentials.json\nargv\nenv HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private"
+        prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nexists /run/workroom-login/credentials.json\nargv\nenv HOME\nenv CARGO_HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private"
         t = h.new_task(project["id"], prompt, title="ACP", start=True)
         v = h.wait(t, lambda v: v["permissions"])
         p = v["permissions"][0]
@@ -46,7 +56,8 @@ def acp_flow(base, others):
               and any("The agent's plan:" in n for n in notes), "its thoughts and plan are shown")
         sid = v["sessions"][0]["id"]
         login = home / "login" / f"s{sid}"
-        check(f"HOME={login}" in said, "its home folder is the session's own folder, kept for the next turn", str(said))
+        check(f"HOME={login}" in said and "CARGO_HOME=(unset)" in said,
+              "its home folder is the session's own folder, kept for the next turn, and with no bind in the sandbox's no tool is sent there", str(said))
         # The stand-in opens a conversation only when it can read its sign-in, so the turn itself shows that the file
         # was there at the start. By the prompt it is gone: the agent's own reads and its commands find nothing.
         check(any(x.startswith("no sign-in at") and x.endswith("No such file or directory") for x in said)
@@ -82,8 +93,16 @@ def acp_flow(base, others):
         v = h.wait(t, idle)
         check((wt / "third.txt").exists() and any(e["kind"] == "answer" and e["data"]["by"] == "rule" and e["data"]["tool"] == "acp:edit" for e in v["events"]),
               "an edit allowed for the rest of the task is not asked about again")
-        check(not planted.exists() and any("settings file the agent had written" in n for n in (e["data"].get("text", "") for e in v["events"] if e["kind"] == "note")),
-              "a settings file the agent wrote for itself in its home folder is removed before the next turn")
+        notes = [e["data"] for e in v["events"] if e["kind"] == "note"]
+        check(not planted.exists() and any("settings file the agent had written" in n.get("text", "") and "settings.json" in n.get("text", "") and n.get("error")
+                                           for n in notes),
+              "a settings file the agent wrote for itself in its home folder is removed before the next turn, with a warning", str(notes)[-600:])
+        # Antigravity writes an empty mcp_config.json each time it starts (the stand-in does with --empty-mcp-config):
+        # it is removed before every turn and written to the record, with no warning, since it allows nothing.
+        removed = [r for r in record_of(h, t, "session.settings_removed") if r.get("file") == ".gemini/config/mcp_config.json"]
+        check(len(removed) >= 2 and all(r.get("empty") is True for r in removed) and not any("mcp_config.json" in n.get("text", "") for n in notes),
+              "an empty settings file the agent leaves at each start is removed before each turn and recorded, with no warning in the conversation",
+              f"{removed} {[n.get('text') for n in notes if 'settings file' in n.get('text', '')]}")
         # A review the person set up as a step of a workflow of their own: what an ACP agent reports there is read
         # as any agent's is.
         h.ok("POST", "/api/orgs/default/workflows", {"text": workflow_yaml("acp-review", "todo",
@@ -229,16 +248,19 @@ def acp_flow(base, others):
         """the reply box with an ACP agent: its config options and commands are kept, the task's choices are set before the
         prompt, and an image and a file it points at go as parts of the prompt"""
         t = h.new_task(project["id"], "blocks", title="Box")
-        asked = [r for r in h.ok("GET", "/api/state")["agent_reports"].values() if r.get("probed") and r.get("protocol") == "acp"]
-        check(asked and asked[0].get("images") is True and asked[0].get("why") == "Authentication required" and "models" not in asked[0],
-              "an ACP agent that wants its sign-in to open a conversation was asked without it: what it said at initialize is kept",
-              str(asked)[:400])
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
         report = json.loads(v["task"]["agent_report"])
         check([m["value"] for m in report["models"]] == ["fast", "smart"] and [e["value"] for e in report["efforts"]] == ["low", "high"]
               and [c["name"] for c in report["commands"]] == ["explain", "tidy"] and report["images"] is True,
               "an ACP agent's models, thinking levels and commands are kept with the task", str(report)[:400])
         check(report.get("context") == {"used": 12000, "size": 128000}, "an ACP agent's usage_update is kept as how full its conversation is", str(report.get("context")))
+        # What the agent offers, as its turns said it, is what the New task form and a task with no report of its own
+        # show from now on: its models and commands, and no longer the sign-in it lacked when Workroom started.
+        shared = acp_reports()
+        check(shared and [m["value"] for m in shared[0].get("models", [])] == ["fast", "smart"]
+              and [e["value"] for e in shared[0].get("efforts", [])] == ["low", "high"]
+              and [c["name"] for c in shared[0].get("commands", [])] == ["explain", "tidy"] and "why" not in shared[0],
+              "an ACP agent's turn refreshes what the agent offers to every task: its models, thinking levels and commands, without the stale reason", str(shared)[:400])
         h.ok("POST", f"/api/tasks/{t}/config", {"model": "smart", "effort": "high", "mode": "plan"})
         png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "blocks @README.md", "attachments": [{"name": "s.png", "type": "image/png", "data": png}]})
@@ -266,6 +288,30 @@ def acp_flow(base, others):
         line = [x for x in "\n".join(says(v)).splitlines() if x.startswith("parts:")][-1]
         check("mode default" in line, "the next turn starts back in the task's own mode", line)
 
+    def notes():
+        """the project's AGENTS.md reaches an ACP agent ahead of its first prompt"""
+        repo_n = new_repo(base / "repo-acp-agents")
+        (repo_n / "AGENTS.md").write_text("acp-agents-rule\n"); git(repo_n, "add", "-A"); git(repo_n, "commit", "-q", "-m", "rules")
+        pn = h.ok("POST", "/api/projects", {"path": str(repo_n)})["id"]
+        t = h.new_task(pn, "preamble", title="Notes", start=True)
+        told = next((x for x in "\n".join(says(h.wait(t, idle))).splitlines() if x.startswith("preamble: ")), "")
+        check("(its AGENTS.md), which you follow:" in told and "acp-agents-rule" in told,
+              "a project's AGENTS.md is passed to an ACP agent ahead of its first prompt, named as such", told[-300:])
+
+    def caches():
+        """a read-only bind of a tool's packages in the sandbox's home folder reaches an ACP agent's commands (#260)"""
+        registry = base / "acp-cargo-registry"; registry.mkdir()
+        (registry / "marker").write_text("a crate\n")
+        home6, repo6 = base / "h-acp6", new_repo(base / "repo-acp6")
+        w = Workroom(home6, {**env, "WORKROOM_AGENT_LOGIN_FILE": "none", "WORKROOM_AGENT_ARGS": "acp",
+                             "WORKROOM_AGENT_EXTRA_RO": f"{registry}=/tmp/home/.cargo/registry"}).start(); others.append(w)
+        pid = w.ok("POST", "/api/projects", {"path": str(repo6)})["id"]
+        t = w.new_task(pid, "env CARGO_HOME\nenv RUSTUP_HOME\nexists /tmp/home/.cargo/registry/marker", title="Caches", start=True)
+        said = "\n".join(says(w.wait(t, idle))).splitlines()
+        check("CARGO_HOME=/tmp/home/.cargo" in said and "RUSTUP_HOME=(unset)" in said and "exists: /tmp/home/.cargo/registry/marker yes" in said,
+              "an ACP agent, whose home folder is its own, is told where a bind of cargo's packages is (CARGO_HOME), and nothing for a tool with none", str(said))
+        w.kill(signal.SIGTERM)
+
     def asked():
         """an ACP agent that opens a conversation without a sign-in: its models, thinking levels and commands are in the
         menus before any turn"""
@@ -277,6 +323,6 @@ def acp_flow(base, others):
               "an ACP agent that needs no sign-in to open a conversation is asked what it offers when Workroom starts", str(r)[:400])
         w.kill(signal.SIGTERM)
 
-    for fn in (one, four, two, quota, script, three, asked):
+    for fn in (probed, one, four, notes, caches, two, quota, script, three, asked):
         part(fn)
     h.kill(signal.SIGTERM)

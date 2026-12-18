@@ -356,8 +356,8 @@ starts while the item is in the step gets the item's work to read and nothing to
   agent whose mode accepts edits accepts none here, and one that plans first does not plan here: with nothing it
   could change, there is no plan to approve, so it reads and reports ([agents.md](agents.md)).
 - It holds for every turn that starts in the step: the one `start_agent` begins, and one your message begins.
-- The project's own instructions (its `CLAUDE.md`) are given to it as they were before the item's changes, so the
-  agent that changed the work has not written them. An agent program that reads instruction files from its
+- The project's own instructions (its `CLAUDE.md` and `AGENTS.md`) are given to it as they were before the item's
+  changes, so the agent that changed the work has not written them. An agent program that reads instruction files from its
   working folder by itself reads them as the work has them.
 
 The agent is told so. It still has its network list, its sign-in and its conversation, as in any turn: reading

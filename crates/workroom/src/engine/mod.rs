@@ -83,7 +83,10 @@ const SIGN_IN_LOST: [&str; 3] = [
     "Failed to authenticate",
     "authentication_error",
 ];
-/// How much of a project's CLAUDE.md is passed on to the agent.
+/// The files of a project's own instructions that are passed on to its agent, in this order: Claude Code's, and the
+/// one many other agents read.
+pub(crate) const PROJECT_NOTE_FILES: [&str; 2] = ["CLAUDE.md", "AGENTS.md"];
+/// How much of a project's instruction files, together, is passed on to the agent.
 const MAX_PROJECT_NOTES: usize = 64 * 1024;
 /// How long the agent program may keep running after it sent its result, before Workroom ends it.
 const RESULT_GRACE_MS: u64 = 8_000;
