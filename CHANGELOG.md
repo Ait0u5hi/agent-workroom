@@ -4,6 +4,15 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Goals: what work across an organization's projects is for, one file each in its `goals/` folder (`name`, `about`,
+  `status` and notes; docs/goals.md). A task is put in a goal when it is made (`"goal"` in `POST /api/tasks`) or
+  later (`POST /api/tasks/N/goal`); an item a workflow made is in its maker's goal. Its agent is told the goal and its
+  notes as they were then. `GET /api/goals` lists every goal with how many of its tasks are open and finished. The new
+  `messages.reach` word `goal` lets an agent message the items of its goal in the organization's other projects too;
+  "Before you start" names it. The record has `goal.add`, `goal.change`, `goal.remove` and `task.goal`.
+- The page has a Goals page (Organization in the side column): each goal of the organization with what waits on you,
+  what runs, what is open and finished, in how many projects, and its open tasks; make, edit and remove goals there.
+  New task has a Goal menu with the active goals of the project's organization, and the Overview a Goals list.
 - Accounts and Agents say that GitHub Copilot CLI is signed in when `copilot login` kept its token in Copilot's own
   `config.json` (a machine with no keyring); before, the row said "Sign-in not known" whatever the file held. Only the
   file's shape is read: whether it names a signed-in account and whether a token entry for it is there. The token is
