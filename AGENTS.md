@@ -5,6 +5,7 @@ This repository is public from the first push, and it is being filled piece by p
 - [docs/architecture.md](docs/architecture.md): the parts, how they fit, and what each protects against
 - [docs/roadmap.md](docs/roadmap.md): what is here, what is next, and what the first version leaves out
 - [docs/publishing.md](docs/publishing.md): the path from a change to a release
+- [docs/finding-bugs.md](docs/finding-bugs.md): how bugs are looked for, written down and handed on
 
 ## Commands
 
@@ -28,6 +29,10 @@ This repository is public from the first push, and it is being filled piece by p
 - A change to a security boundary (the sandbox, the proxy, the environment rules, the record) needs a test that fails
   without it, and a matching change in `docs/architecture.md` if what is promised changes.
 - Reverse an earlier design choice openly: say so in the pull request, not silently in code.
+- Never open issues yourself. Write findings as one sorted list, each with the commit it was checked on, read on the
+  newest `main` (docs/finding-bugs.md).
+- A change to something a person does on the page comes with a page test that does it the way a person does, through
+  the browser. A fix for a real agent's habit teaches the stand-in agent that habit too.
 - Say what was run and what it printed. A check that was not run is reported as not run.
 - Add a line to `CHANGELOG.md` for a change a user or contributor would notice.
 - A change someone who used Workroom yesterday would notice on the page today (a new place, something that moved) also
