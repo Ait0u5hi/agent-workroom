@@ -437,7 +437,8 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
 Messages between agents (`engine/messages.rs`, [messages.md](messages.md)) are tools Workroom serves itself, as an
 MCP server named `workroom`, to the agent of every item while `messages.reach` is not `off`. The same server gives an
 agent of another program than Claude Code, which has no question tool of its own, `ask_user` (`engine/asking.rs`)
-whether messages are on or off; "messages on" below means a session with that server. What is promised:
+whether messages are on or off, and every agent given the server `propose_task`; "messages on" below means a
+session with that server. What is promised:
 
 - **The sender is the session, not what an agent says.** The server is reached at `http://127.0.0.1:8081/.workroom/mcp`:
   a second port of the fence's bridge (`SANDBOX_WORKROOM_URL`), on the same relay socket as `8080`, so a program
@@ -474,6 +475,10 @@ whether messages are on or off; "messages on" below means a session with that se
   person only and written as `permission.answer`. The call waits for the answer while the turn runs, the program
   holds the connection and at most 540 seconds; then the request is cancelled and an answer after it is refused.
   The answer is words for the agent: it allows nothing. A test in `crates/workroom/tests/flow_acp_flow.py` holds it.
+- **A proposal starts nothing.** `propose_task` (`engine/proposals.rs`) keeps a title and a prompt for the person;
+  a task is made and started only by the person's Start, as the New task form makes one, in the project the person
+  picks, with that project's agent and checks. The agent's answer does not say whether a project it named exists.
+  A test in `crates/workroom/tests/flow_acp_flow.py` holds it.
 - **The tools are not asked about.** Their calls are allowed by the rules (`agent::rules::WORKROOM_TOOLS`) and
   recorded as such, since a message gives its recipient nothing it may do. A tool of another server whose name only
   begins like Workroom's is asked about as before.

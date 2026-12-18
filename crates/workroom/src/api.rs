@@ -595,6 +595,8 @@ fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
             engine.remove_project_rule(id_of(id)?, id_of(rule)?)
         }
         ("POST", ["api", "tasks"]) => engine.create_task(&body),
+        ("POST", ["api", "proposals", id, "accept"]) => engine.accept_proposal(id_of(id)?, &body),
+        ("POST", ["api", "proposals", id, "dismiss"]) => engine.dismiss_proposal(id_of(id)?),
         ("POST", ["api", "chats"]) => engine.create_chat(&body),
         ("GET", ["api", "tasks", id, "carry"]) => engine.carry_chat(id_of(id)?),
         ("GET", ["api", "tasks", id]) => engine.task_view(id_of(id)?),

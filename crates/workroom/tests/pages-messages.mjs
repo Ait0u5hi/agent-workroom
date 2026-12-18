@@ -3,8 +3,8 @@
 // conversation shows that turn as started by the message, with a link back; a chain of agents answering each other is
 // held, shows in the item's head, the side column and Needs you, opens its item on Messages from there (and only that
 // item), and is released from the item's tab and dropped from Needs you (after a Keep it), each checked in the API;
-// an ACP agent's question asked with Workroom's ask_user, answered on the question card with one tap; the setting's
-// words in Settings; the agent's messages choice where the API has it; and a phone's width with nothing
+// an ACP agent's question asked with Workroom's ask_user, answered on the question card with one tap; a task an
+// agent proposed, dismissed and started from Needs you; the setting's words in Settings; the agent's messages choice where the API has it; and a phone's width with nothing
 // pushed out sideways.
 //   node pages-messages.mjs WORKROOM [PICTURE-FOLDER]
 import path from "node:path";
@@ -164,6 +164,28 @@ try {
   ok(/ask_user said: The person answered: next/.test(said), "one tap on an option answers the ACP agent, in the same turn", said);
   await b.until("!document.querySelector('.question')", "the card to go once answered", 10000);
   ok(true, "the question card goes once it is answered");
+
+  // ---------------------------------------------------------------------------------------------- a proposed task
+  // An agent proposes follow-up tasks; they wait in Needs you, and nothing is made until the person presses Start (#256).
+  const tasksBefore = (await get("/api/state")).tasks.length;
+  await turn(sec, 'wr propose_task {"title": "Mark the session cookie Secure", "prompt": "say marking the cookie"}\nwr propose_task {"title": "Rotate the old keys", "prompt": "say rotating"}');
+  const props = (await get("/api/state")).proposals;
+  ok(props.length === 2 && (await get("/api/state")).tasks.length === tasksBefore, "the proposals wait for the person, and no task is made", JSON.stringify(props));
+  await w.open("needs");
+  const pcard = `#needs-list .proposal[data-proposal="${props[0].id}"]`;
+  await b.wait(pcard, 10000);
+  const pwords = await b.text(pcard);
+  ok(/Mark the session cookie Secure/.test(pwords) && /Security pass/.test(pwords) && /say marking the cookie/.test(pwords) && /proposed task/.test(pwords),
+    "Needs you shows each proposal with its title, the item it came from and what the agent would be told", pwords);
+  await b.click(`#needs-list .proposal[data-proposal="${props[1].id}"] .proposal-dismiss`);
+  await b.until(`!document.querySelector('#needs-list .proposal[data-proposal="${props[1].id}"]')`, "the dismissed proposal to go", 10000);
+  await b.click(`${pcard} .proposal-start`);
+  await b.until("/^#task-\\d+$/.test(location.hash)", "the started task to open", 15000);
+  const made = (await get("/api/state")).tasks.find((t) => t.title === "Mark the session cookie Secure");
+  await waitFor(() => idle(made.id), "the started task's turn");
+  const madeSaid = (await get(`/api/tasks/${made.id}`)).events.filter((e) => e.kind === "say").map((e) => e.data.text).join("\n");
+  ok(made && made.project_id === pid && /marking the cookie/.test(madeSaid) && (await get("/api/state")).proposals.length === 0,
+    "Start makes the proposed task in its project and starts its agent; Dismiss makes none", JSON.stringify(made));
 
   // ---------------------------------------------------------------------------------------------- a phone
   await b.viewport(390, 844);

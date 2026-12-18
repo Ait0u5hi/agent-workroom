@@ -60,6 +60,7 @@ mod org_files;
 mod orgs;
 mod probe;
 mod prompts;
+mod proposals;
 mod recover;
 mod referred;
 mod rest;
@@ -1524,6 +1525,8 @@ impl Engine {
             "last_event": last.map_or(json!(0), |l| l["id"].clone()),
             "waiting": waiting,
             "held_messages": held,
+            // Follow-up tasks agents proposed, waiting for the person to start or dismiss (`proposals.rs`).
+            "proposals": self.open_proposals(),
             // "Before you start" waits to be read: a change made anywhere (an account added, a setting, the terminal)
             // shows the page's banner at its next reading of the state.
             "consent_needed": self.require_consent().is_err(),

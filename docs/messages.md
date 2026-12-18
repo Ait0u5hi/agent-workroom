@@ -55,6 +55,27 @@ longer waits. Your answer is words for the agent, like a message of yours: it al
 The agent is given the server only when it says it takes servers over HTTP, as for the message tools. Claude Code is
 not given `ask_user`.
 
+### A follow-up task: `propose_task`
+
+An agent that finds work for a task of its own proposes it; you decide. Every agent given the server has the tool:
+
+| Tool | What it does |
+|---|---|
+| `propose_task` | `title` (one line), `prompt` (what that task's agent should do) and optionally `project` (the name of the project it belongs in, when that is not the agent's own) |
+
+Nothing is made and nothing starts by itself. The proposal waits in Needs you (and in the state, `proposals`), with
+the item it came from: **Start it** makes the task as the New task form does, by you, in the project shown (you can
+pick another), and starts it; **Dismiss** drops it. Over the API: `POST /api/proposals/ID/accept` with
+`{"project_id": N}` (optional; `"start": false` makes it without starting it) and `POST /api/proposals/ID/dismiss`.
+Each is decided once.
+
+An agent reaches no other project this way. A project it names only says where you may want the task: the agent is
+told the same whether you have a project by that name or not, so it learns nothing of your other projects, and the
+task runs as that project's agent, with every check of a task of that project. A proposal from a quick chat names
+no project of its own: you pick one. One turn proposes at most 3 tasks, and at most 10 of one item's wait for you.
+In the record: `proposal.make` by the agent, with its words and their SHA-256; `proposal.accept` and
+`proposal.dismiss` by you. Claude Code gets the tool where it gets the message tools (messages on).
+
 An agent with no name of its own (no named agent) is called by its item and its program, such as
 `Agent on “QA pass” (Qwen 4 on this machine)`, so two agents of the same program are told apart.
 

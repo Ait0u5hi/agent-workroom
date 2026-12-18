@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An agent can propose a follow-up task with Workroom's `propose_task` tool: it waits in Needs you until you start
+  it or dismiss it, and nothing starts by itself (#256).
 - An ACP agent (Antigravity CLI, Copilot CLI, Hermes Agent, any other) can ask you a question mid-turn with Workroom's
   `ask_user` tool: it shows on the same card as Claude Code's questions, and your answer goes back into the same turn
   (#214).

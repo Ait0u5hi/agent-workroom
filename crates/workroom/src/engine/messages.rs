@@ -80,6 +80,10 @@ const ASK_INSTRUCTIONS: &str =
     "ask_user asks the person a question, with the answers to pick from when there are \
 any, and gives you their answer. Ask only what you need to go on.";
 
+const PROPOSE_INSTRUCTIONS: &str =
+    "propose_task proposes a follow-up task to the person, who starts it or \
+dismisses it; nothing starts by itself.";
+
 /// The calls of `send_message` that wait for an answer: each by the waiting item and the message it asked with, and
 /// the item it asked. One item may wait in several calls at once, since an agent may call tools side by side: each
 /// call is its own entry, and ends only its own.
@@ -677,9 +681,12 @@ impl Engine {
                 } else {
                     json!([])
                 };
-                if self.asks_here(task_id) {
-                    if let Some(l) = list.as_array_mut() {
+                if let Some(l) = list.as_array_mut() {
+                    if self.asks_here(task_id) {
                         l.push(asking::ask_tool());
+                    }
+                    if self.workroom_server_for(task_id) {
+                        l.push(proposals::propose_tool());
                     }
                 }
                 json!({"tools": list})
@@ -705,6 +712,20 @@ impl Engine {
                         }
                         said(text, false)
                     }
+                    Err(e) => said(e.text, true),
+                }
+            }
+            "tools/call" if msg["params"]["name"] == "propose_task" => {
+                let task_id = self.task_of_session(sid);
+                let proposed = if self.workroom_server_for(task_id) {
+                    self.running_turn(sid).and_then(|turn_id| {
+                        self.propose_task(task_id, turn_id, &msg["params"]["arguments"])
+                    })
+                } else {
+                    Err(no(404, "there is no tool \"propose_task\" here"))
+                };
+                match proposed {
+                    Ok(text) => said(text, false),
                     Err(e) => said(e.text, true),
                 }
             }
@@ -826,6 +847,7 @@ impl Engine {
         if self.asks_here(task_id) {
             out.push(ASK_INSTRUCTIONS);
         }
+        out.push(PROPOSE_INSTRUCTIONS);
         out.join(" ")
     }
 

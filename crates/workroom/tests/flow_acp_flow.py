@@ -429,7 +429,8 @@ def acp_flow(base, others):
         w.kill(signal.SIGTERM)
 
     def questions():
-        """an ACP agent asks the person a question mid-turn with Workroom's ask_user, on the same card as Claude Code's (#214)"""
+        """an ACP agent asks the person a question mid-turn with Workroom's ask_user, on the same card as Claude Code's
+        (#214), and proposes follow-up tasks the person starts or dismisses (#256)"""
         cfg = base / "acp-ask-settings" / "config.toml"; cfg.parent.mkdir()
         # Messages are off: the server is given for the question alone.
         w = Workroom(base / "h-acp-ask", {"WORKROOM_CONFIG": str(cfg), "WORKROOM_AGENT_KIND": "acp", "WORKROOM_AGENT_PROGRAM": FAKE_ACP,
@@ -448,8 +449,8 @@ def acp_flow(base, others):
               "it waits on the person across tasks, and the record has it as permission.ask, as Claude Code's question", str(waiting)[:300] + str(asked_rec)[:300])
         w.ok("POST", f"/api/permissions/{q['id']}/answer", {"decision": "allow", "answers": {"Which base?": "next"}})
         said = "\n".join(says(w.wait(t, idle)))
-        check("tools: ask_user" in said and "send_message" not in said,
-              "with messages off the agent's server offers the question tool alone", said[-600:])
+        check("tools: ask_user, propose_task" in said and "send_message" not in said,
+              "with messages off the agent's server offers the question and proposal tools alone", said[-600:])
         check("ask_user said: The person answered: next" in said and said.rstrip().endswith("done"),
               "the person's answer is the call's result, and the agent goes on in the same turn", said[-600:])
         check([r["answers"] for r in record_of(w, t, "permission.answer")] == [{"Which base?": "next"}],
@@ -474,6 +475,41 @@ def acp_flow(base, others):
         rule = record_of(w, t, "permission.rule")
         check("ask_user said: error: This request names the agent's sign-in file" in said and rule and rule[-1]["decision"] == "deny",
               "a question that names the sign-in is refused by the rule every request meets", said[-300:] + str(rule)[-300:])
+
+        # A follow-up task proposed by the agent waits for the person; nothing is made or started until they say (#256).
+        other = w.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-acp-elsewhere"))})
+        before = len(w.ok("GET", "/api/state")["tasks"])
+        calls = [{"title": "Fix the docs", "prompt": "say fixing the docs"},
+                 {"title": "Over there", "prompt": "say working elsewhere", "project": other["name"]},
+                 {"title": "Nowhere", "prompt": "say nowhere", "project": "no project by this name"},
+                 {"title": "One too many", "prompt": "say more"}]
+        w.ok("POST", f"/api/tasks/{t}/prompt", {"text": "\n".join("wr propose_task " + json.dumps(c) for c in calls)})
+        said = [x for x in "\n".join(says(w.wait(t, idle))).splitlines() if x.startswith("propose_task said:")]
+        st = w.ok("GET", "/api/state")
+        props = st["proposals"]
+        check(len(said) == 4 and all("Proposed as #" in x and "nothing starts by itself" in x for x in said[:3]) and "at most 3" in said[3],
+              "a turn proposes up to three tasks, and is told the same whether the project it named is the person's or not", str(said))
+        check([(p["title"], p["project_id"]) for p in props] == [("Fix the docs", pid), ("Over there", other["id"]), ("Nowhere", pid)]
+              and len(st["tasks"]) == before and props[0]["from_task"] == t,
+              "the proposals wait for the person, each with the project it belongs in, and no task is made", str(props)[:500])
+        made = record_of(w, t, "proposal.make")
+        check(len(made) == 3 and made[0]["prompt"] == "say fixing the docs" and len(made[0]["sha256"]) == 64,
+              "each proposal is in the record by the agent, with its words and their SHA-256", str(made)[:400])
+        # Started by the person: made in the project it names, by the person, and run as that project's agent.
+        took = w.ok("POST", f"/api/proposals/{props[1]['id']}/accept", {})
+        v = w.wait(took["task"], idle)
+        check(took["started"] is True and v["task"]["project_id"] == other["id"] and "working elsewhere" in "\n".join(says(v)),
+              "a proposal the person starts is made in its project and runs", str(took))
+        status, _ = w.call("POST", f"/api/proposals/{props[1]['id']}/accept", {})
+        w.ok("POST", f"/api/proposals/{props[0]['id']}/dismiss", {})
+        status2, _ = w.call("POST", f"/api/proposals/{props[0]['id']}/accept", {})
+        kept = w.ok("POST", f"/api/proposals/{props[2]['id']}/accept", {"start": False})
+        made_kept = w.ok("GET", f"/api/tasks/{kept['task']}")["task"]
+        check(status == 409 and status2 == 409 and made_kept["state"] == "new" and w.ok("GET", "/api/state")["proposals"] == [],
+              "a proposal is decided once: started, dismissed, or made without starting", f"{status} {status2} {made_kept['state']}")
+        acc, dis = w.entries("proposal.accept"), w.entries("proposal.dismiss")
+        check(len(acc) == 2 and all(e["actor"] == "person" for e in acc + dis) and len(dis) == 1 and dis[0]["detail"]["proposal"] == props[0]["id"],
+              "the person's starts and dismissals are in the record", str(acc)[:300] + str(dis)[:300])
         w.kill(signal.SIGTERM)
 
     for fn in (probed, one, four, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project, questions):
