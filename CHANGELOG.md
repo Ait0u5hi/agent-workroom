@@ -4,6 +4,43 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Security: "Always allow" no longer offers words that end at a wrapper or an interpreter (`nohup python3`, `sudo bash`,
+  `timeout 10`); it looks through sudo, env, nohup, timeout and the like to the program they start.
+- Security: words that let any code through (`bash -lc`, `python3 -c`, `node -e`, `sudo bash`, `env python3`, a quoted
+  `'bash'`) are refused when typed for "always allow", and such a grant covers no command.
+- Security: saved "always allow" grants whose words let any code through (`python3`, `bash`, `sudo bash`...) are taken
+  out at start, each with a `permission.rule_dropped` record entry and a note in its task.
+- Security: the check for commands that only read no longer takes `>&1x` as a joined output (bash writes a file `1x`).
+- Security: "Always allow" also knows ash, csh, tcsh, mksh, ipython, ts-node, tsx, time, command and builtin, and the
+  package runners (uv run, npm exec, pnpm dlx, yarn dlx, poetry run...), which are never offered or taken alone.
+- Security: one address (an IPv6 one by its /64) holds at most 32 of the page's 256 connections, and 32 are kept for
+  this user's own browser on this machine; a body too large for a hook is dropped for 10 seconds in all.
+- Security: the 2 MB body allowance goes only to a request let in without a password by the full rule; only a hook
+  that exists takes a 256 KB body.
+- Security: wrong page passwords and setup codes from one IPv6 network are counted together, by its /64.
+- Security: a page started on every address (0.0.0.0, [::]) is recognised on this machine's network address too.
+- Security: the proxy refuses fd20:ce::254 for a listed name; a `localhost` name reaches loopback addresses only; an
+  API-key account's provider name is joined as a listed name is (refused with 403 when it resolves to this machine).
+- Security: a read-only bind (`agent.extra_ro`) is refused when it meets any kind's default sign-in, a home folder that
+  holds keys, or the data folder, and is checked again before every turn.
+- Security: a removed account's id cannot be taken by a new account while items or named agents still use it; account
+  checks refuse instead of passing when the database cannot be read.
+- Security: an ACP agent's sandbox opens only the remote tool places it was built with.
+- Security: a tool changed in the settings file by hand drops its "always allow" answers
+  (`settings.mcp.grants_dropped`); an "always" answer asked before a change is refused; a tool taken out mid-turn makes
+  every later request of that turn be refused.
+- Security: a folder holding any sign-in file (`agent.login_file`, an account's, a kind's default) is not made a project.
+- Security: a message's end word is taken out until no copy is left; sender names and titles in message headers are put
+  on one line with quotes and brackets changed.
+- Security: a Hermes install entry whose type cannot be read is refused rather than passed over.
+- The record's repair after a power loss anchors a whole entry left with zero bytes after it, and cuts a torn line only
+  when it follows the line the entry chains to; an append that fails after its line is written takes the line back; a
+  cut-short line is kept in a file of its own (`.cut-N.2` and on).
+- Backups compare the settings and data folders by their real paths (a relative `WORKROOM_CONFIG` no longer copies keys
+  and earlier backups into a backup), no longer hold up record writes while copying the database, are not stopped by
+  one dated in the future, say what they left out, and are not begun without room for the database's copy.
+- Fixed: `agent.quiet_minutes` ends the turn's whole scope, as a stop does, timed on a monotonic clock; an MCP program
+  in `/usr/local/bin` is bound by its file or refused with why; a hook's new key forgets the webhook-ids of the old one.
 - An agent that answers a message the asker waits for in a call is always told the call takes it. When the call took
   the answer first, it was told "the message is delivered".
 - `workroom record verify` with no database beside the record says it checked the chain alone (`RESULT: INTACT, BY
