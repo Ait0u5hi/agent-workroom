@@ -67,6 +67,17 @@ export function againAgents(org?: string) {
 export const useAccounts = (eager: Eager = {}) =>
   useQuery<Accounts>({ queryKey: ["accounts"], queryFn: () => api("GET", "/api/accounts"), ...eager });
 
+/** "Check again": Workroom shows what each program said a short while ago and asks again in the background; this asks
+ *  every program now (`?fresh=1`) and waits for the answers. Accounts and Agents read the same answers. */
+export async function checkAgain() {
+  const [accounts, programs] = await Promise.allSettled([
+    api<Accounts>("GET", "/api/accounts?fresh=1"),
+    api<{ agents: Program[]; kinds: KindFacts[] }>("GET", "/api/agent-programs?fresh=1"),
+  ]);
+  if (accounts.status === "fulfilled") queryClient.setQueryData(["accounts"], accounts.value);
+  if (programs.status === "fulfilled") queryClient.setQueryData(["agent-programs"], programs.value);
+}
+
 /** An agent program of this machine, as GET /api/agent-programs reports it. */
 export type Program = { kind: string; name: string; found: boolean; version: string | null; default?: boolean; [more: string]: any };
 export const useAgentPrograms = (eager: Eager = {}) =>
