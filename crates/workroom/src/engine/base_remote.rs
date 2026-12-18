@@ -10,10 +10,12 @@
 //! - A project whose base follows no remote branch and a quick chat do nothing, and nothing does with
 //!   `base.check_remote` off.
 //! - The note carries a button, Update BASE ([`Engine::update_base`]): it fetches again and moves the base forward to
-//!   the remote branch, only as a fast-forward (`worktree::fast_forward`: nothing of the person's is lost or
-//!   rewritten), then brings the task up to date from it when its work is at rest. With `base.check_remote = "update"`
-//!   that is done by itself before the task's worktree is made, and before Update from the base merges, instead of
-//!   the look; where it cannot be done, the task says why, with the button.
+//!   the remote branch as a fast-forward (`worktree::fast_forward`: nothing of the person's is lost or rewritten),
+//!   or, where the base has commits of its own the remote lacks, merges the remote branch into it with a merge commit
+//!   (`worktree::bring_up_to_date`: its own commits stay as they are), then brings the task up to date from it when
+//!   its work is at rest. With `base.check_remote = "update"` the fast-forward (never the merge) is done by itself
+//!   before the task's worktree is made, and before Update from the base merges, instead of the look; where it cannot
+//!   be done, the task says why, with the button.
 
 use super::*;
 
@@ -171,10 +173,22 @@ impl Engine {
                     up.remote, changes(count), &to[..to.len().min(10)]
                 )})
             }
+            // fast_forward never merges.
+            Ok(worktree::FastForward::Merged { .. }) => Value::Null,
             Err(why) => {
                 let behind = worktree::behind_upstream(repo, base, &up).unwrap_or(0);
+                // By itself Workroom only moves the base forward. Commits of the base's own that the remote lacks
+                // (work finished here and not yet pushed) are kept by a merge, which is the person's to ask for.
+                let own =
+                    worktree::commits_between(repo, &up.tracking, &format!("refs/heads/{base}"))
+                        .unwrap_or(0);
+                let how = if own > 0 {
+                    format!(" Update {base} merges {upstream} into it and keeps its own commits.")
+                } else {
+                    String::new()
+                };
                 json!({"text": format!(
-                    "{} It could not be brought up to date by itself: {why}.",
+                    "{} It could not be brought up to date by itself: {why}.{how}",
                     behind_words(look, base, &up.remote, &branch, behind)
                 ), "warn": true,
                     "base_behind": {"project": project_id, "task": task_id, "base": base, "upstream": upstream, "behind": behind}})
@@ -210,8 +224,38 @@ impl Engine {
         }
     }
 
+    /// The base had commits of its own, so the person's Update merged the remote branch into it: the record has it.
+    #[allow(clippy::too_many_arguments)]
+    fn base_merged(
+        &self,
+        task_id: i64,
+        project_id: i64,
+        base: &str,
+        upstream: &str,
+        from: &str,
+        to: &str,
+        count: u64,
+        own: u64,
+    ) {
+        let subject = if task_id > 0 {
+            subject(task_id)
+        } else {
+            format!("project/{project_id}")
+        };
+        if let Err(e) = self.rec(
+            "person",
+            "project.base_merge",
+            &subject,
+            json!({"project": project_id, "base": base, "upstream": upstream, "from": from, "to": to, "commits": count, "own": own}),
+        ) {
+            eprintln!("workroom: NOT RECORDED (project.base_merge): {e}");
+        }
+    }
+
     /// The person's Update BASE, from the note that a project's base is behind its remote branch: fetch that branch
-    /// again and move the base forward to it, only as a fast-forward. With `task` (the task whose note it was), that
+    /// again and move the base forward to it, as a fast-forward where it can be one; where the base has commits of its
+    /// own the remote lacks, the remote branch is merged into it instead, keeping them (`worktree::bring_up_to_date`).
+    /// With `task` (the task whose note it was), that
     /// task is then brought up to date from the base too, when its work is at rest; else its conversation says how.
     pub fn update_base(self: &Arc<Self>, project_id: i64, body: &Value) -> R<Value> {
         let project = self.row("projects", project_id)?;
@@ -240,7 +284,7 @@ impl Engine {
             .strip_prefix("refs/heads/")
             .unwrap_or(&up.branch)
             .to_string();
-        let moved = worktree::fast_forward(repo, base, &up)
+        let moved = worktree::bring_up_to_date(repo, base, &up)
             .map_err(|why| no(409, format!("{base} was not moved: {why}")))?;
         let mut said = match &moved {
             worktree::FastForward::UpToDate => {
@@ -256,6 +300,21 @@ impl Engine {
                 format!(
                     "Brought the project's {base} up to date with {}'s {branch}: {}, now at {}.",
                     up.remote,
+                    changes(*count),
+                    &to[..to.len().min(10)]
+                )
+            }
+            worktree::FastForward::Merged {
+                from,
+                to,
+                count,
+                own,
+            } => {
+                self.base_merged(task_id, project_id, base, &upstream, from, to, *count, *own);
+                format!(
+                    "Merged {}'s {branch} into the project's {base}, which keeps its {}: {} came in, now at {}.",
+                    up.remote,
+                    worktree::own_commits(*own),
                     changes(*count),
                     &to[..to.len().min(10)]
                 )
@@ -289,7 +348,8 @@ impl Engine {
             );
         }
         Ok(
-            json!({"ok": true, "said": said, "moved": matches!(moved, worktree::FastForward::Moved { .. })}),
+            json!({"ok": true, "said": said, "moved": !matches!(moved, worktree::FastForward::UpToDate),
+                "merged": matches!(moved, worktree::FastForward::Merged { .. })}),
         )
     }
 }

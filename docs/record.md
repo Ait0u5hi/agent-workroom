@@ -33,6 +33,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.new_folder` | made a new folder {path} | Workroom |
 | `project.track` | started tracking a folder with git | Workroom |
 | `project.base_update` | moved the project's {base} forward to {upstream} ({commits} commits) | Workroom |
+| `project.base_merge` | merged {upstream} into the project's {base} ({commits} commits in, {own} of its own kept) | Workroom |
 | `project.check_command` | set the check command to {command} | Workroom |
 | `project.after_finish` | set the command for after Finish to {command} | Workroom |
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |

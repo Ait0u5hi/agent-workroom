@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Update main (the button on the note that a project's base is behind its remote) no longer refuses a base with
+  commits of its own: where work was finished into main here and is not on the remote yet, and the remote moved on,
+  it merges the remote branch into main with a merge commit, keeping those commits, and the task is updated from it.
+  A conflict is taken back and named; a change not committed in the way is named. By itself (`base.check_remote =
+  update`) Workroom still only fast-forwards, and the note now says the button merges. Record: `project.base_merge`.
+  A base ahead of its remote with nothing to bring in counts as up to date instead of being refused.
 - Dictation: a microphone beside every box you write to an agent in (New task, the reply box of a task or quick chat,
   a team chat, a board card's message). Press it and speak: what is heard shows above it, and the words go into the
   box, after what is there, to read over and send; press it again to stop, and sending stops it too. The words come

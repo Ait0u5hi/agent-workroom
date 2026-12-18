@@ -15,10 +15,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
    is behind it, the task says so in its conversation (`task.base_behind`). The fetch writes only that branch's
    remote-tracking ref (`refs/remotes/...`): no tag, no other branch, never one of your branches, and nothing is
    merged or reset by the look. The note has an Update button: pressed, Workroom fetches again and moves the base
-   forward to the remote branch only as a fast-forward (`worktree::fast_forward`, as `git pull --ff-only`): refused
-   when the base has commits of its own, while a rebase or bisect is on it, or where a change not committed would be
-   overwritten; moved in the worktree that has it checked out with `git merge --ff-only` and no hook, else as the
-   branch only, from the commit just read (`project.base_update`). Then the task is updated from it: at once when its
+   forward to the remote branch as a fast-forward (`worktree::fast_forward`, as `git pull --ff-only`): refused
+   while a rebase or bisect is on it, or where a change not committed would be overwritten; moved in the worktree that
+   has it checked out with `git merge --ff-only` and no hook, else as the branch only, from the commit just read
+   (`project.base_update`). Where the base has commits of its own the remote lacks (work finished into it here, not
+   pushed yet), the remote branch is merged into it instead, in the project folder, with a merge commit under the
+   person's name and no hook (`worktree::bring_up_to_date`, as `git pull --no-rebase`; `project.base_merge`): its own
+   commits stay; a conflict is taken back and named. Then the task is updated from it: at once when its
    work is at rest, else when its turn ends. Update from the base asked for while a turn runs waits the same way
    (`tasks.update_after`, `task.update_waits`, `engine/update_waits.rs`): it is made where a waiting message would go,
    before that message, and after a restart of Workroom. `base.check_remote = "update"` does that by itself before a task's worktree is made and before Update

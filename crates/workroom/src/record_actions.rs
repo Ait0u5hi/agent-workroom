@@ -93,6 +93,10 @@ pub const ACTIONS: &[Action] = &[
         "moved the project's {base} forward to {upstream} ({commits} commits)",
     ),
     a(
+        "project.base_merge",
+        "merged {upstream} into the project's {base} ({commits} commits in, {own} of its own kept)",
+    ),
+    a(
         "project.check_command",
         "set the check command to {command}",
     ),
