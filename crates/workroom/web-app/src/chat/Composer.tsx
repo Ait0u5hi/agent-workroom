@@ -12,12 +12,14 @@ import {
 import { $isDirectiveNode, LexicalComposerInput } from "@assistant-ui/react-lexical";
 import { useLexicalComposerContext } from "@lexical/react/LexicalComposerContext";
 import { $dfs } from "@lexical/utils";
-import { Brain, Check, ListTodo, Star } from "lucide-react";
+import { Brain, Camera, Check, ListTodo, Star } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { newId } from "@/components/workbench/id";
 import { StatePill } from "../task/pills";
 import { chipLetters, filesIn, readAttachment, wireOf, type Picked } from "./attach";
+import { Thumb } from "./AttachChips";
+import { canCapture, pasteKeys, shortcutWords, takeScreenshot } from "./screenshot";
 
 // ---- what the page hands over
 export type Choice = { value: string; name: string; sub?: string; on?: boolean; inUse?: boolean; disabled?: boolean; ico?: string };
@@ -71,7 +73,7 @@ function attachments(view: () => View, bridge: Bridge): AttachmentAdapter {
       let p: Picked;
       if (task != null) p = { name: file.name, text: await file.text(), size: file.size, task };
       else {
-        try { p = await readAttachment(file, v.images); } catch (e) { const why = (e as Error).message; bridge.toast(why, true); throw e; }
+        try { p = await readAttachment(file); } catch (e) { const why = (e as Error).message; bridge.toast(why, true); throw e; }
       }
       picked.set(file, p);
       return { id: newId(), type: p.url ? "image" : "document", name: p.name, contentType: file.type, file, status: { type: "requires-action", reason: "composer-send" } } satisfies PendingAttachment;
@@ -339,6 +341,11 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
   // with it.
   const picker = useRef<HTMLInputElement>(null);
   const take = (files: File[]) => { for (const f of files) aui.composer().addAttachment(f).catch(() => { /* refused: the toast said why */ }); };
+  // A screenshot taken through the browser's own dialog, where the browser allows it; elsewhere a toast says which
+  // keys take one and paste it.
+  const shot = async () => {
+    try { const f = await takeScreenshot(); if (f) take([f]); } catch (e) { bridge.toast((e as Error).message, true); }
+  };
   // A paste that holds files (a screenshot, a copied picture) attaches them; one of words alone is left to the input.
   const pasted = (e: ClipboardEvent) => {
     if (v.plusDisabled) return;
@@ -365,8 +372,8 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
         <div id="cm-chips" className="cm-chips" hidden={!attached}>
             <ComposerPrimitive.Attachments>
               {({ attachment }) => (
-                <AttachmentPrimitive.Root className="cm-chip" title={attachment.name} data-task={attachment.file ? summaries.get(attachment.file) : undefined}>
-                  {attachment.file && picked.get(attachment.file)?.url ? <img src={picked.get(attachment.file)!.url} alt="" />
+                <AttachmentPrimitive.Root className={attachment.file && picked.get(attachment.file)?.url ? "cm-chip pic" : "cm-chip"} title={attachment.name} data-task={attachment.file ? summaries.get(attachment.file) : undefined}>
+                  {attachment.file && picked.get(attachment.file)?.url ? <Thumb url={picked.get(attachment.file)!.url!} name={attachment.name} />
                     : attachment.file && summaries.has(attachment.file) ? <span className="ic" title="A task's summary"><ListTodo className="size-3.5" aria-hidden="true" /></span>
                     : <span className="ic">{chipLetters(attachment.name)}</span>}
                   <span className="nm"><AttachmentPrimitive.Name /></span>
@@ -401,9 +408,13 @@ function Box({ v, bridge, restore }: { v: View; bridge: Bridge; restore: { curre
               <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted font-mono text-xs text-muted-foreground" aria-hidden="true">⇪</span>
               <span className="min-w-0 flex-1"><span className="block">Attach files or images</span><span className="block text-xs text-muted-foreground">{v.plus.attachSub}</span></span>
             </DropdownMenuItem>
+            <DropdownMenuItem className={ITEM} data-shot="" onClick={() => void shot()}>
+              <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground" aria-hidden="true"><Camera className="size-3.5" /></span>
+              <span className="min-w-0 flex-1"><span className="block">Take a screenshot</span><span className="block text-xs text-muted-foreground">{canCapture() ? "A window, a tab or a whole screen, picked in your browser's dialog" : shortcutWords()}</span></span>
+            </DropdownMenuItem>
             <Opt c={{ value: "at", ico: "@", name: "Point at a file in the work copy", sub: "The agent is told where it is; nothing is copied" }} attr={{ "data-point": "" }}
               onClick={() => { const t = aui.composer().getState().text; aui.composer().setText(`${t}${t && !/\s$/.test(t) ? " " : ""}@`); }} />
-            <Foot>You can also paste or drop files into the box.</Foot>
+            <Foot>You can also paste a screenshot ({pasteKeys()}) or drop files into the box.</Foot>
           </Menu>
           <Menu kind="mode" open={open} setOpen={setOpen} trigger={
             <DropdownMenuTrigger id="cm-mode" className={`cm-tb ${v.mode.cls}${v.mode.short ? " has-short" : ""}`} disabled={v.closed} title={v.mode.title}><Label ico={v.mode.ico} main={v.mode.words} short={v.mode.short} /></DropdownMenuTrigger>}>

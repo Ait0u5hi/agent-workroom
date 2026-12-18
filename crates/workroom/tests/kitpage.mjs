@@ -128,6 +128,24 @@ export function kit(b) {
     dialogText: () => b.text("[data-slot=dialog-content]"),
     noDialog: () => b.until("!document.querySelector('[data-slot=dialog-content]')", "the dialog to close"),
     fits: () => b.evaluate(FITS),
+    // Puts a picture on the browser's clipboard as a screenshot tool does (Win Shift S, Cmd Ctrl Shift 4): written from
+    // the page it is on, which must be a secure one (127.0.0.1 is), with the clipboard allowed for it.
+    async copyPicture(width = 120, height = 80) {
+      await b.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+      await b.send("Browser.grantPermissions", { origin: await b.evaluate("location.origin"), permissions: ["clipboardReadWrite", "clipboardSanitizedWrite"] });
+      const said = await b.evaluate(`(async () => {
+        const c = document.createElement('canvas'); c.width = ${width}; c.height = ${height};
+        const x = c.getContext('2d'); x.fillStyle = '#d33'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#fff'; x.fillRect(10, 10, 40, 20);
+        const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+        try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]); return 'copied'; } catch (e) { return String(e); }
+      })()`);
+      if (said !== "copied") throw new Error(`the picture could not be put on the clipboard: ${said}`);
+    },
+    // Ctrl V, as a person presses it, where the focus is: the browser pastes what its clipboard holds.
+    async pressPaste() {
+      await b.send("Input.dispatchKeyEvent", { type: "rawKeyDown", key: "v", code: "KeyV", windowsVirtualKeyCode: 86, modifiers: 2, commands: ["paste"] });
+      await b.send("Input.dispatchKeyEvent", { type: "keyUp", key: "v", code: "KeyV", windowsVirtualKeyCode: 86, modifiers: 2 });
+    },
   };
 }
 

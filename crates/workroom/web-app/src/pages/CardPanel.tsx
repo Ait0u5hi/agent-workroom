@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightLeft, ExternalLink, GitMerge, Play, RotateCw, Send, Zap } from "lucide-react";
+import { ArrowRightLeft, Camera, ExternalLink, GitMerge, Paperclip, Play, RotateCw, Send, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
@@ -21,6 +21,9 @@ import { cost } from "../lib/figures";
 import { CATEGORY_DOT } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
 import { FinishBadge, useFinish } from "../task/finish";
+import { attachWords } from "../chat/attach";
+import { Chips, useHeld } from "../chat/AttachChips";
+import { pasteKeys, shortcutWords } from "../chat/screenshot";
 
 // A card of the board, opened beside the board: what the item is doing, what its agent said last, a message to its
 // agent, and a move to another step with a note for the next agent. The whole item stays one click away.
@@ -217,14 +220,18 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
   const queued: { id: number; text: string }[] = v.queued ?? [];
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  // Files and pictures that go with the message: pasted, dropped, picked or a screenshot.
+  const held = useHeld();
+  const picker = useRef<HTMLInputElement>(null);
+  const images = v.task?.agent_report?.images !== false;
   const send = async () => {
     const t = text.trim();
-    if (!t || sending) return;
+    if ((!t && !held.files.length) || sending) return;
     setSending(true);
-    const r = await act(() => api("POST", `/api/tasks/${card.id}/prompt`, { text: t }),
+    const r = await act(() => api("POST", `/api/tasks/${card.id}/prompt`, { text: t, ...(held.files.length ? { attachments: held.wire() } : {}) }),
       running ? "It waits for the turn that is running, then goes." : ended ? "Sent: the item is open again." : "Sent.");
     setSending(false);
-    if (r) setText("");
+    if (r) { setText(""); held.clear(); }
   };
   const who = agent;
   return (
@@ -240,13 +247,22 @@ function Body({ card, v, agent, steps, builtin }: { card: PanelCard; v: any; age
 
       <Section id="cp-message" title={`Message ${who}`}
         hint={fresh ? (builtin ? "Start the item first: its agent has not begun." : "Its agent has not begun: move it to a step that starts its agent first (Move it, below).") : running ? "It waits for the turn that is running and goes when it ends, unless you send it now." : ended ? "A message opens the item again." : "It goes to the agent now."}>
+        <input ref={picker} id="cp-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or pictures to attach"
+          onChange={(e) => { const list = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; void held.take(list); }} />
+        <Chips id="cp-chips" files={held.files} onRemove={held.remove} off="the message" />
         <Textarea id="cp-text" aria-label={`Message ${who}`} placeholder={running ? "Message the running agent…" : `Message ${who}…`} value={text} disabled={fresh}
-          onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }}
+          onChange={(e) => setText(e.target.value)} onPaste={fresh ? undefined : held.onPaste} onDragOver={fresh ? undefined : held.onDragOver} onDrop={fresh ? undefined : held.onDrop} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void send(); } }}
           className="min-h-20 rounded-xl" />
         <div className="flex items-center gap-2">
+          <Button id="cp-attach" type="button" size="icon" variant="ghost" className="wb-press size-8 rounded-full text-muted-foreground" disabled={fresh}
+            aria-label="Attach files or pictures" title={`${attachWords(images)}. You can also paste a screenshot (${pasteKeys()}) or drop files on the box.`}
+            onClick={() => picker.current?.click()}><Paperclip className="size-4" /></Button>
+          <Button id="cp-shot" type="button" size="icon" variant="ghost" className="wb-press size-8 rounded-full text-muted-foreground" disabled={fresh}
+            aria-label="Take a screenshot" title={`Take a screenshot of a window or screen and attach it. Or: ${shortcutWords()}.`}
+            onClick={() => void held.screenshot()}><Camera className="size-4" /></Button>
           <span className="text-[11px] text-muted-foreground"><kbd className="rounded border bg-muted px-1 font-mono">Ctrl</kbd>+<kbd className="rounded border bg-muted px-1 font-mono">Enter</kbd> sends</span>
           <Button id="cp-send" size="sm" className="wb-press ml-auto h-8 rounded-full" disabled={fresh || sending} onClick={() => void send()}
-            aria-label={text.trim() ? "Send" : "Send (write a message first)"}><Send />Send</Button>
+            aria-label={text.trim() || held.files.length ? "Send" : "Send (write a message first)"}><Send />Send</Button>
         </div>
         {queued.length > 0 && (
           <ul id="cp-queued" className="flex flex-col gap-1.5">

@@ -1,7 +1,8 @@
-// Files attached to a message, read as Workroom's prompt routes take them: one place for the reply box and New task.
-// A picture a model reads goes as a picture, made no larger than models read; a text file goes as its words; any
-// other file (a PDF, a spreadsheet, an archive) goes as its bytes, and the server saves it in the agent's work copy,
-// under .workroom/attachments, and tells the agent where. The limits are the server's (engine/composer.rs).
+// Files attached to a message, read as Workroom's prompt routes take them: one place for every box that writes to an
+// agent. A picture goes as a picture, made no larger than models read; the server gives it to an agent whose model
+// cannot read pictures as a file in its work copy instead. A text file goes as its words; any other file (a PDF, a
+// spreadsheet, an archive) goes as its bytes, and the server saves it in the agent's work copy, under
+// .workroom/attachments, and tells the agent where. The limits are the server's (engine/composer.rs).
 export type Picked = { name: string; text?: string; type?: string; data?: string; url?: string; size: number; task?: number };
 
 // At most this many files and pictures go with one message.
@@ -14,7 +15,7 @@ const IMAGE = /^image\/(png|jpeg|gif|webp)$/;
 // What the + menu says goes with a message.
 export const attachWords = (images: boolean) => (images
   ? "Pictures and text go with the message; other files are saved in the work copy for the agent"
-  : "Text goes with the message, other files are saved in the work copy; this agent does not take images");
+  : "Text goes with the message; pictures and other files are saved in the work copy, since this agent's model cannot read pictures");
 
 async function shrink(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
@@ -35,15 +36,24 @@ async function words(file: File): Promise<string | null> {
   } catch { return null; }
 }
 
+// A pasted picture's name: browsers call every one "image.png"; one from the time it was pasted tells them apart.
+function pastedName(file: File): string {
+  if (file.name && file.name !== "image.png") return file.name;
+  const at = new Date(), p = (n: number) => String(n).padStart(2, "0");
+  return `pasted-${at.getFullYear()}-${p(at.getMonth() + 1)}-${p(at.getDate())}-${p(at.getHours())}${p(at.getMinutes())}${p(at.getSeconds())}.${file.type.split("/")[1] === "jpeg" ? "jpg" : file.type.split("/")[1] || "png"}`;
+}
+
 // Read a file the person attached. It throws, with the words to show, what cannot go.
-export async function readAttachment(file: File, images: boolean): Promise<Picked> {
-  const name = file.name || (IMAGE.test(file.type) ? "pasted-image.png" : "attachment");
+export async function readAttachment(file: File): Promise<Picked> {
+  const name = IMAGE.test(file.type) ? pastedName(file) : file.name || "attachment";
   if (IMAGE.test(file.type)) {
-    if (!images) throw new Error("This agent does not take images. Describe it in words, or attach a text file.");
     const url = await shrink(file);
     const data = url.split(",")[1] ?? "";
     if (data.length > MAX_IMAGE_B64) throw new Error(`${name} is too large, even made smaller.`);
-    return { name, type: url.slice(5, url.indexOf(";")), data, url, size: data.length * 0.75 };
+    const type = url.slice(5, url.indexOf(";"));
+    // A large picture is made smaller as a JPEG: its name says so, for an agent given it as a file.
+    const named = type === "image/jpeg" && type !== file.type ? name.replace(/\.[^.]*$/, "") + ".jpg" : name;
+    return { name: named, type, data, url, size: data.length * 0.75 };
   }
   if (file.size > MAX_DOC) throw new Error(`${name} is larger than 1 MB. Put it in the project and point at it with @.`);
   const text = file.size <= MAX_TEXT ? await words(file) : null;

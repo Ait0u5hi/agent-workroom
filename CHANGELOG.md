@@ -4,6 +4,16 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Pictures for agents, everywhere a person writes to one: New task, a task's reply box (quick chats too), a team chat
+  and the board's card panel each take a pasted picture (a screenshot copied with the computer's own keys), a dropped
+  file, the file chooser, and a Screenshot button that uses the browser's screen capture where the browser allows it
+  (https or localhost; elsewhere it says which keys take one and paste it). A held picture shows as a picture that
+  opens larger when pressed, with an × to take it off. A team chat's message takes files and pictures, and each agent
+  it is for is given them with its turn. An agent whose model cannot read pictures gets each as a file in its work
+  copy (`.workroom/attachments`), with where it is: a local-model server is asked whether its model reads pictures
+  (llama.cpp's `GET /props` says `modalities.vision`; without its vision part it refuses a message with a picture, and
+  the turn failed), and an ACP agent that says it takes none is no longer sent the words alone. Pasted pictures get a
+  name from the time they were pasted instead of all being `image.png`.
 - The page works when it is opened at a plain-http address that is not this machine's own name (another computer on
   the network, a Tailscale name, a host name, after the page password). There the browser leaves out
   `crypto.randomUUID` and the Clipboard API, and attaching a file in New task or the reply box blanked the whole page;

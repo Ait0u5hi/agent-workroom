@@ -9,7 +9,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { AtSign, ChevronLeft, ExternalLink, Hand, MessagesSquare, Plus, Send, Square, Users } from "lucide-react";
+import { AtSign, Camera, ChevronLeft, ExternalLink, Hand, MessagesSquare, Paperclip, Plus, Send, Square, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentAvatar } from "@/components/workbench/agent-avatar";
@@ -29,6 +29,9 @@ import { listenReread } from "../lib/soon";
 import { go, place, replace, useRoute } from "../lib/route";
 import { ago, hm } from "../lib/time";
 import { AskCard } from "../task/Asks";
+import { attachWords, chipLetters } from "../chat/attach";
+import { Chips, useHeld } from "../chat/AttachChips";
+import { pasteKeys, shortcutWords } from "../chat/screenshot";
 import { Page } from "./Page";
 
 type Member = { id: string; name: string; task: number; state: string; answering: boolean; waits_for_person: boolean };
@@ -284,6 +287,13 @@ function LineView({ l }: { l: Line }) {
           mine ? "rounded-tr-sm bg-primary text-primary-foreground whitespace-pre-wrap" : "rounded-tl-sm bg-muted")}>
           {mine ? l.text : <Markdown text={l.text} />}
         </div>
+        {Array.isArray(l.extra?.attachments) && l.extra.attachments.length > 0 && (
+          <div className="cm-chips sent-with m-0" data-attached="">
+            {(l.extra.attachments as { name: string; type?: string }[]).map((a, i) => (
+              <span key={i} className="cm-chip" title={a.name}><span className="ic">{chipLetters(a.name)}</span><span className="nm">{a.name}</span></span>
+            ))}
+          </div>
+        )}
       </div>
     </li>
   );
@@ -294,15 +304,18 @@ function Say({ id, agents, phone }: { id: number; agents: Member[]; phone: boole
   const [busy, setBusy] = useState(false);
   const [missing, setMissing] = useState(false);
   const box = useRef<HTMLTextAreaElement>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  // Files and pictures for the agents the message is for: pasted, dropped, picked or a screenshot.
+  const held = useHeld("A message to a team chat");
   const send = async () => {
     const t = text.trim();
-    if (!t) { setMissing(true); box.current?.focus(); return; }
+    if (!t && !held.files.length) { setMissing(true); box.current?.focus(); return; }
     if (busy) return;
     setBusy(true);
-    logAction("team.say", { room: id, chars: t.length });
-    const r = await act(() => api("POST", `/api/rooms/${id}/say`, { text: t }));
+    logAction("team.say", { room: id, chars: t.length, files: held.files.length });
+    const r = await act(() => api("POST", `/api/rooms/${id}/say`, { text: t, ...(held.files.length ? { attachments: held.wire() } : {}) }));
     setBusy(false);
-    if (r) { setText(""); void queryClient.invalidateQueries({ queryKey: ["room", id] }); }
+    if (r) { setText(""); held.clear(); void queryClient.invalidateQueries({ queryKey: ["room", id] }); }
   };
   const mention = (handle: string) => {
     const at = `@${handle} `;
@@ -312,14 +325,24 @@ function Say({ id, agents, phone }: { id: number; agents: Member[]; phone: boole
   };
   return (
     <form id="room-say" className="wb-float flex flex-col gap-1 rounded-2xl border bg-background p-2 focus-within:ring-2 focus-within:ring-ring"
-      onSubmit={(e) => { e.preventDefault(); void send(); }}>
+      onSubmit={(e) => { e.preventDefault(); void send(); }} onDragOver={held.onDragOver} onDrop={(e) => { held.onDrop(e); setMissing(false); }}>
+      <input ref={picker} id="room-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or pictures to attach"
+        onChange={(e) => { const list = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; void held.take(list); setMissing(false); }} />
+      <Chips id="room-chips" files={held.files} onRemove={held.remove} off="the message" />
       <Textarea id="room-text" ref={box} value={text} maxLength={MAX_SAY} aria-label="Message the team" aria-invalid={missing || undefined}
         placeholder="Write to everyone, or @mention one agent…"
         className={cn("resize-none border-0 bg-transparent shadow-none focus-visible:ring-0", phone ? "max-h-32 min-h-12" : "min-h-[72px]")}
         onChange={(e) => { setText(e.target.value); setMissing(false); }}
+        onPaste={(e) => { held.onPaste(e); setMissing(false); }}
         onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
       {missing && <p className="m-0 px-2 text-xs text-destructive">Write something first.</p>}
       <div className="flex flex-wrap items-center gap-1.5 px-1">
+        <Button id="room-attach" type="button" size="icon" variant="ghost" className="wb-press size-9 rounded-full text-muted-foreground"
+          aria-label="Attach files or pictures" title={`${attachWords(true)}. You can also paste a screenshot (${pasteKeys()}) or drop files here.`}
+          onClick={() => picker.current?.click()}><Paperclip className="size-4" /></Button>
+        <Button id="room-shot" type="button" size="icon" variant="ghost" className="wb-press size-9 rounded-full text-muted-foreground"
+          aria-label="Take a screenshot" title={`Take a screenshot of a window or screen and attach it. Or: ${shortcutWords()}.`}
+          onClick={() => void held.screenshot()}><Camera className="size-4" /></Button>
         {agents.map((a) => (
           <button key={a.id} type="button" data-mention={a.id} onClick={() => mention(a.id)} title={`Ask ${a.name}`}
             className="wb-press inline-flex min-h-9 items-center gap-0.5 rounded-full px-2.5 font-mono text-xs text-muted-foreground transition-colors duration-(--wb-dur-micro) hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

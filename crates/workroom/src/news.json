@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-paste-screenshots",
+    "date": "2026-12-18",
+    "title": "Paste screenshots into every box",
+    "body": "Paste a picture (Ctrl V), drop it, attach it or press Screenshot in New task, a task's reply box, a team chat and the board's card panel. Each shows as a small picture you can press to see larger, with an × to take it off. An agent whose model cannot read pictures, such as a local model without its vision part, gets the picture as a file in its work copy and is told where.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-after-finish",
     "date": "2026-12-18",
     "title": "Run your own command after Finish",
