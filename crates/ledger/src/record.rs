@@ -174,8 +174,8 @@ impl Record {
     }
 
     /// Append one entry: lock, read where to continue from, write the line, `fsync`, copy the hash to the anchor,
-    /// unlock. Any failure is returned and nothing after it is done; the caller must not go on as if it had been
-    /// recorded.
+    /// unlock. Any failure is returned and nothing after it is done; a line already written is cut back off the file
+    /// and its intent ended. The caller must not go on as if it had been recorded.
     pub fn append(&self, entry: NewEntry<'_>, anchors: &mut dyn AnchorCopy) -> Result<Map, String> {
         self.append_at(entry, now_ts(), anchors)
     }
@@ -446,14 +446,40 @@ impl Record {
             .mode(0o644)
             .open(&self.path)
             .map_err(|e| format!("append failed: {e}"))?;
-        f.write_all(text.as_bytes())
-            .map_err(|e| format!("append failed: {e}"))?;
-        f.sync_all()
-            .map_err(|e| format!("append failed: fsync: {e}"))?;
-        anchors
-            .put(seq, &hash)
-            .map_err(|e| format!("append failed: anchor copy: {e}"))?;
+        // Where the file ended before this entry: an append that fails from here on cuts the file back to it, so
+        // that a line whose action the caller then gives up is not taken in by the next append as made.
+        let at = f
+            .metadata()
+            .map_err(|e| format!("append failed: {e}"))?
+            .len();
+        let written = f
+            .write_all(text.as_bytes())
+            .map_err(|e| format!("append failed: {e}"))
+            .and_then(|_| {
+                f.sync_all()
+                    .map_err(|e| format!("append failed: fsync: {e}"))
+            })
+            .and_then(|_| {
+                anchors
+                    .put(seq, &hash)
+                    .map_err(|e| format!("append failed: anchor copy: {e}"))
+            });
+        if let Err(e) = written {
+            return Err(self.take_back(&f, at, anchors, e));
+        }
         Ok(m)
+    }
+
+    /// Cut the record back to `at` bytes after a failed append, and end its intent. Returns the append's error, with
+    /// what could not be undone added to it.
+    fn take_back(&self, f: &File, at: u64, anchors: &mut dyn AnchorCopy, e: String) -> String {
+        if let Err(cut) = f.set_len(at).and_then(|_| f.sync_all()) {
+            return format!("{e}; the line could not be taken back: {cut}");
+        }
+        match anchors.forget_intent() {
+            Ok(()) => e,
+            Err(forget) => format!("{e}; its intent could not be ended: {forget}"),
+        }
     }
 }
 
@@ -680,6 +706,37 @@ mod tests {
 
     fn actions_raw(path: &Path) -> String {
         String::from_utf8_lossy(&fs::read(path).unwrap()).into_owned()
+    }
+
+    #[test]
+    fn an_append_that_fails_after_its_line_is_written_takes_the_line_back() {
+        // The anchor copy refuses the hash: the append fails and the caller does not go on, so the line must not
+        // stay for the next append to take in as an entry that was made.
+        for unterminated in [false, true] {
+            let p = Place::new(&format!("put-fails-{unterminated}"));
+            let mut a = Mem::default();
+            for name in ["one", "two"] {
+                p.record().append(entry(name), &mut a).unwrap();
+            }
+            if unterminated {
+                let mut b = fs::read(p.file()).unwrap();
+                b.pop();
+                fs::write(p.file(), &b).unwrap();
+            }
+            let before = fs::read(p.file()).unwrap();
+            a.fail_put = true;
+            assert!(p.record().append(entry("aborted"), &mut a).is_err());
+            assert_eq!(fs::read(p.file()).unwrap(), before);
+            assert_eq!(a.intent, None);
+            a.fail_put = false;
+            p.record().append(entry("four"), &mut a).unwrap();
+            let text = actions_raw(&p.file());
+            assert!(!text.contains("aborted"), "{text}");
+            assert!(!text.contains("record.repair"), "{text}");
+            if !unterminated {
+                assert!(check(&p, &a).ok);
+            }
+        }
     }
 
     #[test]

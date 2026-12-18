@@ -105,7 +105,9 @@ a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
 
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied
-to the anchor table, which ends the intent. `workroom record verify` names every line that does not fit its hash, the
+to the anchor table, which ends the intent. An append that fails after its line was written (the flush, or the
+anchor copy) cuts the file back to where it ended and ends the intent, so that the action the caller then gives up is
+not taken in by the next write as one that happened. `workroom record verify` names every line that does not fit its hash, the
 one before it, or the anchor copy. Workroom repairs one thing only, the entry it was writing itself when it was
 stopped (a crash, a kill, the power going), and only on its next write, which is the `workroom.start` entry when it
 starts again: a whole line that is the intended one gets its anchor row (zero bytes after it, which a power loss
