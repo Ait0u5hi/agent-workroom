@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `@` in the reply box shows your five newest other tasks first, under Recent tasks, above the work copy's files, so
+  a repository with many files no longer pushes them out of sight; a word after `@` still looks through more.
 - New workflow offers a second example, "Example: Bug review": one agent that only reads looks over the project as it
   is and writes one sorted list of findings (where, what goes wrong, how to see it, how sure; grouped by cause,
   duplicates marked, a ranked top 5), then the item waits for you. It files nothing and contacts nobody. Its files are
