@@ -273,7 +273,8 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         printed = subprocess.run([WORKROOM, "wall-settings", "--home", str(home4)], capture_output=True, text=True).stdout
         check(seen == printed and json.loads(seen)["sandbox"]["failIfUnavailable"] is True,
               "the wall's settings are at the managed place in the sandbox, the same as `workroom wall-settings` prints")
-        check("git=/nonexistent/workroom-no-git" in facts, "the agent program's own git calls find no repository", str(facts))
+        check(any(x.startswith(f"git={home4}/git-views/s") for x in facts),
+              "the agent program's own git calls read the repository's read-only view Workroom laid out, and no other", str(facts))
         wt = pathlib.Path(v["task"]["worktree"])
         check((wt / "empty.txt").exists() and not (wt / ".bashrc").exists(),
               "an empty read-only file left by the agent's command sandbox is not brought back; an ordinary empty file is")

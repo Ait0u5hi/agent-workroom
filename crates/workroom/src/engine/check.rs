@@ -536,7 +536,14 @@ impl Engine {
             },
             Ok(copy) => {
                 let carried = carry_in(repo, &copy, &carry);
-                let mut end = self.check_in_sandbox(cid, key, &agent, &copy, prepare, command);
+                let mut end = self.check_in_sandbox(
+                    cid,
+                    key,
+                    &agent,
+                    &copy,
+                    (repo, head),
+                    (prepare, command),
+                );
                 if !carried.is_empty() {
                     end.output = format!("{}\n{}", carried.join("\n"), end.output);
                 }
@@ -551,8 +558,8 @@ impl Engine {
         key: &str,
         agent: &AgentEntry,
         copy: &Path,
-        prepare: &str,
-        command: &str,
+        (repo, head): (&Path, &str),
+        (prepare, command): (&str, &str),
     ) -> CheckEnd {
         let failed = |why: String| CheckEnd {
             state: "error",
@@ -573,6 +580,18 @@ impl Engine {
         }
         start.ro_binds.extend(agent.tool_binds());
         start.ro_binds.extend(agent.extra_ro.iter().cloned());
+        // The repository, read-only (`worktree::view`), at the commit checked: its folder and the repository's objects
+        // at their own paths. The work copy gets a `.git` file that names it, below.
+        let view_dir = self.home.join("git-views").join(format!("c{cid}"));
+        let objects = worktree::objects_of(repo).ok();
+        if let Some(objects) = &objects {
+            if crate::fsutil::private_dir(&view_dir).is_ok() {
+                for p in [&view_dir, objects] {
+                    let p = p.to_string_lossy().into_owned();
+                    start.ro_binds.push((p.clone(), p));
+                }
+            }
+        }
         if let Some(path) = agent.fenced_path() {
             start.env.insert("PATH".into(), path);
         }
@@ -595,7 +614,12 @@ impl Engine {
             Err(e) => failed(format!(
                 "the commit could not be handed to the sandbox: {e}"
             )),
-            Ok(_) => self.prepare_and_run(&mut fence, prepare, command),
+            Ok(_) => {
+                if objects.is_some() && view_dir.is_dir() {
+                    self.check_git_view(&view_dir, repo, fence.work_copy(), head);
+                }
+                self.prepare_and_run(&mut fence, prepare, command)
+            }
         };
         fence.stop();
         // What the check built comes back to the task's check copy, for the next check. A copy that did not come
@@ -605,7 +629,21 @@ impl Engine {
         }
         let _ = fence.discard();
         let _ = std::fs::remove_dir(&dir);
+        let _ = std::fs::remove_dir_all(&view_dir);
         end
+    }
+
+    /// Lay out the view of `repo` at `head` for a check, and name it in a `.git` file at the top of the check's work
+    /// copy, which the sandbox was just handed and nothing has run in yet. The file never comes back (`fence`'s copy
+    /// leaves every `.git` out). A view that cannot be made leaves the check without git, as before.
+    fn check_git_view(&self, view_dir: &Path, repo: &Path, work: &Path, head: &str) {
+        let branch = worktree::branch_at(repo).unwrap_or_else(|| "workroom-check".into());
+        if worktree::view(view_dir, repo, work, &branch, head).is_ok() {
+            let _ = std::fs::write(
+                work.join(".git"),
+                format!("gitdir: {}\n", view_dir.display()),
+            );
+        }
     }
 
     /// The prepare step, when the project has one, then the check. A prepare step that does not end with 0 (an
