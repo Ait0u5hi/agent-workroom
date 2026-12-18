@@ -16,6 +16,10 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+pub mod wait;
+
+use wait::{wait_bounded, Drain, Waited};
+
 const GIT: &str = "/usr/bin/git";
 /// Who commits when it is this program and not the person.
 const NAME: &str = "Agent Workroom";
@@ -925,7 +929,6 @@ pub fn fetch_upstream(
     up: &Upstream,
     timeout: std::time::Duration,
 ) -> Result<(), String> {
-    use std::io::Read;
     if !up.tracking.starts_with("refs/remotes/") || !up.branch.starts_with("refs/heads/") {
         return Err(format!("{} is not a remote-tracking ref", up.tracking));
     }
@@ -987,37 +990,19 @@ pub fn fetch_upstream(
     let mut child = c
         .spawn()
         .map_err(|e| format!("git could not be started: {e}"))?;
-    let mut err = child.stderr.take();
-    // Read on a thread of its own: a program git started (ssh) may hold the output open after git is ended.
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(e) = err.as_mut() {
-            let _ = e.take(16 * 1024).read_to_string(&mut text);
-        }
-        let _ = tx.send(text);
-    });
-    let started = std::time::Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(s)) if s.success() => return Ok(()),
-            Ok(Some(_)) => {
-                let said = rx
-                    .recv_timeout(std::time::Duration::from_secs(1))
-                    .unwrap_or_default();
-                return Err(format!("git fetch failed: {}", said.trim()));
-            }
-            Ok(None) if started.elapsed() > timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!(
-                    "git fetch took longer than {} seconds and was stopped",
-                    timeout.as_secs()
-                ));
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
-            Err(e) => return Err(format!("git could not be waited for: {e}")),
-        }
+    // A program git started (ssh) may hold the output open after git is ended: it is not waited for (`wait`).
+    let err = Drain::start(child.stderr.take(), 16 * 1024);
+    match wait_bounded(&mut child, timeout, None, |_| {}) {
+        Ok(Waited::Ended(s)) if s.success() => Ok(()),
+        Ok(Waited::Ended(_)) => Err(format!(
+            "git fetch failed: {}",
+            err.text(std::time::Duration::from_secs(1)).trim()
+        )),
+        Ok(_) => Err(format!(
+            "git fetch took longer than {} seconds and was stopped",
+            timeout.as_secs()
+        )),
+        Err(e) => Err(format!("git could not be waited for: {e}")),
     }
 }
 
@@ -1593,7 +1578,6 @@ const PERSON_ENV: [&str; 14] = [
 /// question (a sign-in that needs one fails instead), takes no submodule, and speaks only HTTPS and SSH, whatever the
 /// settings rewrite the address to. Past `timeout` it is ended. When it does not go through, what it left is removed.
 pub fn clone(url: &str, into: &Path, timeout: std::time::Duration) -> Result<Repo, String> {
-    use std::io::Read;
     clone_url_ok(url)?;
     if into.exists() {
         return Err(format!("{} is there already", into.display()));
@@ -1637,28 +1621,14 @@ pub fn clone(url: &str, into: &Path, timeout: std::time::Duration) -> Result<Rep
     let mut child = c
         .spawn()
         .map_err(|e| format!("git could not be started: {e}"))?;
-    let mut err = child.stderr.take();
-    let reader = std::thread::spawn(move || {
-        let mut text = String::new();
-        if let Some(e) = err.as_mut() {
-            let _ = e.take(64 * 1024).read_to_string(&mut text);
-        }
-        text
-    });
-    let started = std::time::Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) if started.elapsed() > timeout => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break None;
-            }
-            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
-            Err(e) => return Err(format!("git could not be waited for: {e}")),
-        }
+    // As in a fetch: what ssh, or a connection it keeps for later, holds open after git has ended is not waited for.
+    let err = Drain::start(child.stderr.take(), 64 * 1024);
+    let status = match wait_bounded(&mut child, timeout, None, |_| {}) {
+        Ok(Waited::Ended(s)) => Some(s),
+        Ok(_) => None,
+        Err(e) => return Err(format!("git could not be waited for: {e}")),
     };
-    let said = reader.join().unwrap_or_default();
+    let said = err.text(std::time::Duration::from_secs(1));
     let failed = match status {
         Some(s) if s.success() => None,
         Some(_) => Some(format!(
@@ -2704,6 +2674,63 @@ mod tests {
         .unwrap_err();
         assert!(why.starts_with("git clone failed"), "{why}");
         assert!(!into.exists());
+    }
+
+    /// The clone of [`a_clone_does_not_wait_for_what_ssh_left_running`], run in a process of its own: the stand-in
+    /// `ssh` is found on PATH, which a test may not change for the other tests running beside it.
+    #[test]
+    fn clone_with_the_ssh_on_path() {
+        let Some(into) = std::env::var_os("WORKTREE_TEST_CLONE_INTO") else {
+            return;
+        };
+        let into = PathBuf::from(into);
+        let why = clone(
+            "ssh://git@example.invalid/someone/thing.git",
+            &into,
+            std::time::Duration::from_secs(60),
+        )
+        .unwrap_err();
+        assert!(why.contains("the stand-in ssh refused"), "{why}");
+        assert!(!into.exists());
+    }
+
+    #[test]
+    fn a_clone_does_not_wait_for_what_ssh_left_running() {
+        // An ssh that fails at once but leaves a process behind that holds its error output open, as a connection
+        // kept for later (ControlPersist) does. The clone's answer is not held up until that one ends.
+        let temp = temp("clone-ssh-left");
+        let bin = temp.join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let ssh = bin.join("ssh");
+        std::fs::write(
+            &ssh,
+            "#!/bin/sh\nfor a in \"$@\"; do [ \"$a\" = -G ] && exit 0; done\n\
+             echo 'the stand-in ssh refused' >&2\nsleep 40 </dev/null >/dev/null &\nexit 255\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let started = std::time::Instant::now();
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "tests::clone_with_the_ssh_on_path",
+                "--nocapture",
+            ])
+            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+            .env("HOME", temp.path())
+            .env("WORKTREE_TEST_CLONE_INTO", temp.join("there"))
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        let took = started.elapsed();
+        assert!(
+            out.status.success(),
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(took < std::time::Duration::from_secs(20), "took {took:?}");
     }
 
     #[test]

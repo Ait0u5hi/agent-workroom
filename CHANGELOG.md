@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Adding a project by its address, and the fetch of a base's remote branch, no longer wait for an SSH connection kept
+  open for later (`ControlPersist`) once git has ended; asking a program on this machine (its version, whether it is
+  signed in) likewise answers once the time is up even when it left something running on its output (#231).
 - An agent can propose a follow-up task with Workroom's `propose_task` tool: it waits in Needs you until you start
   it or dismiss it, and nothing starts by itself (#256).
 - An ACP agent (Antigravity CLI, Copilot CLI, Hermes Agent, any other) can ask you a question mid-turn with Workroom's
