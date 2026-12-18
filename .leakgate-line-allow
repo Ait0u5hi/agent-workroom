@@ -41,7 +41,7 @@ c902dfd086b893534b53087925a0e75a4a419e727c593315158efeb29a822710 crates/workroom
 fdfa943b74edd593fa6bfc258eaf1668039e46bf45c9354d8ba6d45054aac354 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
 e11f64f1e1c6f3ead5359b71c7ce34a93df2c653bdc016093c8f750f12e55eae crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
 39e444379c0673a006820f911b975a1c2c3fa68f51c1f527633188259303ca29 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
-85cc02e85c07f0f8dcf0954caedda63d3029bf57d93f527b526fc3444818487a crates/workroom/web/ui.js [user-at-host] minified third-party code built by make web, no secret
+62298b9d462464bda56d0eaf5181865492afd958239af6ba20c5b10d811ef4e1 crates/workroom/web/ui.js [user-at-host] minified third-party code built by make web, no secret
 874b339981ec1ffcebbf1d6fe6b4d694cf0bda87c71e7ec5b81f453f9ec5f94e crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
 677ecb3a4b1240ec6a4d26f204d0168150734c66300f418c466451607cc05ed5 crates/workroom/web/ui.js [credential] minified third-party code built by make web, no secret
 a22076690e056f56a429d627f0c31ad69b0094bd7f10893052f3b31b8f3c1799 docs/intake.md [credential] a documented placeholder, no secret
@@ -49,3 +49,12 @@ a22076690e056f56a429d627f0c31ad69b0094bd7f10893052f3b31b8f3c1799 docs/intake.md 
 384d17b1d79699b14c3b5573bf11ff5f4b2cf41ca7f0bd52bf8238e7edcc517d crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 18e8b54234c5962909f1d0894ee72c617c2c587837ea410fa97e4065ca4a69bd crates/workroom/src/api.rs [credential] a call that makes a random nonce, no key (rustfmt moves a trailing marker off this line)
 97c35acfad2f43a0d58778e48b6dba1fec38b6b945d2b59662fae9feb7190fbc crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
+dde7f18800e79ea8dd58b12d22b5264535d5963de6f1371e96dfb82cb97fd85c crates/proxy/src/keyed.rs [credential] a code name that looks like a key assignment, no secret
+00877934ad1c71ea2a0d45eb88ae93bee81523a6455e503e626cef7efb98a39e crates/proxy/src/tests/keyed.rs [credential] a test header with a made-up stand-in key, no secret
+f0eca32f1edd02ad4909554c5cd27d53bbf41663179cab25132c207119681805 crates/proxy/src/tests/keyed.rs [credential] a test header with a made-up stand-in key, no secret
+9944060ab5e487ef68848d9119a276f1f3a91d6730dda39215a6a8d146b6e9ff crates/proxy/src/tests/keyed.rs [credential] a test header with a made-up stand-in key, no secret
+f7a5d75d0def0caeba3ea3e6da333920305b4cb28db392f089a1628049655df1 crates/proxy/src/tests/keyed.rs [credential] a test header with a made-up stand-in key, no secret
+6841702011b1a7d7ec431dfcbc558b0181cce7c037c71d2487888f3dce638f4b crates/proxy/src/tests/keyed.rs [credential] a test header with a made-up stand-in key, no secret
+18e8b54234c5962909f1d0894ee72c617c2c587837ea410fa97e4065ca4a69bd crates/workroom/src/api/http.rs [credential] a call that makes a random nonce, no key (rustfmt moves a trailing marker off this line)
+9759e8b4be7098eb14a4aa71a587395494fc0575bc06f14dd36b6b7bfcdac988 crates/workroom/src/budgets/tests.rs [credential] a code name that looks like a key assignment, no secret
+ff55c612e18f5e777a66d2765a7f8a79ef3825bf5aacacc6ad7cb0e0c37f4441 crates/workroom/src/sandbox_tools.rs [home-dir] a made-up test path under /tmp, no real home
