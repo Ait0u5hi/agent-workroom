@@ -301,7 +301,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 4] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 23] = [
+pub const SETTINGS: [Setting; 27] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -341,6 +341,56 @@ pub const SETTINGS: [Setting; 23] = [
     .page("general", "Port", "The port of the page.")
     .empty_is_default()
     .at_start(),
+    Setting::new(
+        "https.serve",
+        "WORKROOM_HTTPS",
+        Shape::Word(&["auto", "on", "off"]),
+        "serve the page over HTTPS on its own port: auto (when it listens beyond this machine), on or off (default auto)",
+    )
+    .default("auto")
+    .page(
+        "general",
+        "HTTPS",
+        "Browsers give the microphone and the clipboard only to a secure page: an HTTPS one, or one at this computer's own address. Auto serves HTTPS when the page listens beyond this computer.",
+    )
+    .empty_is_default()
+    .at_start()
+    .terminal_only(),
+    Setting::new(
+        "https.cert",
+        "WORKROOM_HTTPS_CERT",
+        Shape::Text,
+        "a certificate of your own for HTTPS, a PEM file with its chain (with https.key); empty: one signed by Workroom's local authority",
+    )
+    .page(
+        "general",
+        "HTTPS certificate",
+        "A certificate of your own, such as one your company's authority signed, as a PEM file with its chain. Empty: Workroom signs one with a local authority of its own, which each device trusts once (open /https on it).",
+    )
+    .at_start()
+    .terminal_only(),
+    Setting::new(
+        "https.key",
+        "WORKROOM_HTTPS_KEY",
+        Shape::Text,
+        "the private key of https.cert, a PEM file",
+    )
+    .page("general", "HTTPS certificate's key", "The private key of the certificate above, as a PEM file.")
+    .at_start()
+    .terminal_only(),
+    Setting::new(
+        "https.names",
+        "WORKROOM_HTTPS_NAMES",
+        Shape::List(","),
+        "more names the local authority's certificate for this machine covers, split at commas, such as a name your router gives it (default: localhost, the host name and .local, its addresses)",
+    )
+    .page(
+        "general",
+        "More names for HTTPS",
+        "Names other devices reach this computer by, besides its addresses and host name: a name your router or DNS gives it. Split at commas.",
+    )
+    .at_start()
+    .terminal_only(),
     Setting::new(
         "agent.kind",
         "WORKROOM_AGENT_KIND",
@@ -668,7 +718,7 @@ pub const PROJECT_KEYS: [&str; 10] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 16] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 17] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

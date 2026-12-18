@@ -189,8 +189,26 @@ waits; 300 an hour from all addresses together, and every sign-in waits. Until a
 carry at most 16 KB, and the page serves at most 256 connections at once. Behind a proxy every browser comes from the
 proxy's address, so they share one count.
 
-The page itself is plain HTTP, so on a network you do not trust, put HTTPS in front of it with what you already use:
-a reverse proxy (Caddy, nginx, a load balancer) or a VPN. Workroom does not bring its own. Behind a proxy:
+**HTTPS, served by Workroom itself.** A page that listens beyond this machine is served over HTTPS on the same port
+(`https.serve`: `auto`, the default, `on` or `off`). Browsers give the microphone and the clipboard only to a secure
+page, and a password sent over plain HTTP can be read by anyone on the network. Plain HTTP still answers your own
+browser on the machine at `127.0.0.1`; from anywhere else it is sent on to the HTTPS address.
+
+The certificate is signed by a local authority Workroom makes the first time, kept in `https/` beside the settings file
+(its key readable by you alone). It covers `localhost`, the machine's host name and `NAME.local`, and its addresses;
+add the names your router or DNS gives it with `workroom config set https.names workroom.lan`. Each device trusts the
+authority once: open `http://ADDRESS:7480/https` on it, download the authority's certificate, and follow the steps for
+that device there (iPhone and iPad, Android, Windows, Mac, Linux and Firefox). Check that the SHA-256 the device shows
+is the one `workroom start` printed. The certificate for the machine is signed again by itself when a name changes or
+fewer than 30 days are left; the authority stays, so devices need not trust it again.
+
+To use a certificate of your own instead, such as one your company's authority signed or one from Let's Encrypt, give
+it as PEM files: `workroom config set https.cert /path/to/fullchain.pem` and `workroom config set https.key
+/path/to/key.pem`. These settings apply from the next start and are set only from the terminal.
+
+**Or behind what you already use**: a reverse proxy (Caddy, nginx, a load balancer) or a VPN such as Tailscale. A
+page that listens on `127.0.0.1` alone serves plain HTTP unless `https.serve` is `on`, which is what a proxy on the same
+machine wants. Behind a proxy:
 
 - Point it at `http://127.0.0.1:7480` and pass the browser's `Host` header on. Every request through it needs a
   sign-in, even from you: the proxy cannot vouch for who is asking.
@@ -212,6 +230,10 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `home` | `WORKROOM_HOME` | The data folder (default $XDG_DATA_HOME/workroom, else ~/.local/share/workroom) | |
 | `host` | `WORKROOM_HOST` | The address the page listens on (default 127.0.0.1); any other asks browsers for a page password | |
 | `port` | `WORKROOM_PORT` | The port of the page (default 7480) | |
+| `https.serve` | `WORKROOM_HTTPS` | Serve the page over HTTPS on its own port: auto (when it listens beyond this machine), on or off (default auto) | |
+| `https.cert` | `WORKROOM_HTTPS_CERT` | A certificate of your own for HTTPS, a PEM file with its chain (with https.key); empty: one signed by Workroom's local authority | |
+| `https.key` | `WORKROOM_HTTPS_KEY` | The private key of https.cert, a PEM file | |
+| `https.names` | `WORKROOM_HTTPS_NAMES` | More names the local authority's certificate for this machine covers, split at commas, such as a name your router gives it (default: localhost, the host name and .local, its addresses) | |
 | `agent.kind` | `WORKROOM_AGENT_KIND` | The agent program of the default login, which new work runs as unless agent.default names another: claude, antigravity, copilot or acp (default claude) | yes |
 | `agent.kinds` | `WORKROOM_AGENT_KINDS` | More agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none) | |
 | `agent.default` | `WORKROOM_AGENT_DEFAULT` | What new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's) | |

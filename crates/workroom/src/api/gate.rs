@@ -338,13 +338,14 @@ fn too_many_in(wrong: &mut HashMap<String, VecDeque<i64>>, from: &str, at: i64) 
     last_minute >= TRIES_PER_MINUTE || here.len() >= TRIES_PER_HOUR || all >= TRIES_PER_HOUR_ALL
 }
 
-/// The cookie line for a new session, or for ending one (`token` empty). Marked Secure when a proxy in front says the
-/// browser reached it over HTTPS.
+/// The cookie line for a new session, or for ending one (`token` empty). Marked Secure when the browser came over
+/// HTTPS: to Workroom itself, or to a proxy in front that says so.
 pub(super) fn session_cookie(req: &Request, token: &str) -> String {
-    let secure = req
-        .headers
-        .get("x-forwarded-proto")
-        .is_some_and(|p| p.eq_ignore_ascii_case("https"));
+    let secure = req.secure
+        || req
+            .headers
+            .get("x-forwarded-proto")
+            .is_some_and(|p| p.eq_ignore_ascii_case("https"));
     let age = if token.is_empty() { 0 } else { SESSION_SECS };
     format!(
         "Set-Cookie: {COOKIE}={token}; Path=/; HttpOnly; SameSite=Strict; Max-Age={age}{}\r\n",
@@ -358,7 +359,7 @@ pub(super) fn signed_out(
     engine: &Arc<Engine>,
     gate: &Gate,
     req: &Request,
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     hash: &str,
     from: &str,
 ) {
@@ -422,7 +423,7 @@ pub(super) fn setting_up(
     engine: &Arc<Engine>,
     gate: &Gate,
     req: &Request,
-    stream: &mut TcpStream,
+    stream: &mut Conn,
     from: &str,
 ) {
     match (req.method.as_str(), req.path.as_str()) {
