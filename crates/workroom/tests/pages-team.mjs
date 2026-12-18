@@ -119,14 +119,16 @@ try {
   const asks = await b.evaluate(`document.querySelector('#room-asks')?.innerText ?? ''`);
   ok(/Planner waits for you/.test(asks) && /wants to run a command/.test(asks) && /touch asked-and-allowed.txt/.test(asks),
     "the request is in the room, with what would run", asks);
-  // Where it runs and what it reaches are the asking agent's own: its chat's scratch folder (a team chat has no
-  // project), and its account's places (the local server), not those of Claude Code's own login.
+  // Where it runs and what it reaches are the asking agent's own: its scratch folder in the team chat (a team chat has
+  // no project), and, as Claude Code's command sandbox takes the network from its commands, no network for the
+  // command, beside its account's places (the local server), not those of Claude Code's own login.
   const planner = (await room(id)).agents.find((a) => a.id === "planner").task;
-  const reach = (await get(`/api/tasks/${planner}`)).network;
-  ok(JSON.stringify(reach) === JSON.stringify(["127.0.0.1:8019"]), "the planner's chat runs as the local server, and reaches it alone", JSON.stringify(reach));
-  ok(/in this chat's own scratch folder, not in a project/.test(asks) && /can reach only 127\.0\.0\.1:8019/.test(asks)
-    && !/copy of the project/.test(asks) && !/api\.anthropic\.com/.test(asks) && !/no network/.test(asks),
-    "the request says the agent runs in its chat's scratch folder and reaches only its own account's server", asks);
+  const pv = await get(`/api/tasks/${planner}`);
+  ok(JSON.stringify(pv.network) === JSON.stringify(["127.0.0.1:8019"]) && JSON.stringify(pv.commands_network) === "[]",
+    "the planner's chat runs as the local server and reaches it alone; its commands reach nothing", JSON.stringify([pv.network, pv.commands_network]));
+  ok(/in its own scratch folder in this team chat, not in a project/.test(asks) && /with no network \(only the agent itself reaches 127\.0\.0\.1:8019\)/.test(asks)
+    && !/copy of the project/.test(asks) && !/api\.anthropic\.com/.test(asks) && !/this chat's own/.test(asks),
+    "the request says the command runs in the agent's scratch folder in the team chat with no network, and what the agent itself reaches", asks);
   ok(await b.evaluate(`(() => { const a = document.querySelector('#room-asks [data-asks=planner] .perm-allow')?.getBoundingClientRect(), l = document.querySelector('#room-lines').getBoundingClientRect(); return !!a && a.top >= l.top && a.bottom <= l.bottom + 1; })()`),
     "the room scrolls the request into view");
   await w.shot?.("team-asks.png");
@@ -163,6 +165,27 @@ try {
   await b.wait("#room #room-title", 15000);
   ok((await b.text("#room-title")) === "Spring newsletter" && (await b.evaluate(`document.querySelectorAll('#room-lines [data-line=agent]').length`)) >= 3,
     "a reload opens the same room with what was said");
+
+  // ---------------------------------------------------------------------------------- a laptop's window, desktop
+  // On a laptop's window (1366 by 768) a room with more said than fits is the whole height left under the page's head,
+  // as on a phone: what was said scrolls on its own and the box and Send stay docked at the bottom, in view without
+  // scrolling the page.
+  await b.viewport(1366, 768, false);
+  await b.goto(`${w.url}#team/${id}`);
+  await b.reload();
+  await b.wait("#room #room-title", 15000);
+  await sleep(600);
+  const dock = await b.evaluate(`(() => {
+    const box = document.querySelector('#room-text').getBoundingClientRect(), send = document.querySelector('#room-send').getBoundingClientRect();
+    const lines = document.querySelector('#room-lines'), main = document.querySelector('#main'), last = [...lines.querySelectorAll('li')].at(-1).getBoundingClientRect();
+    return { list: !!document.querySelector('#rooms-list'), box: Math.round(box.bottom), send: Math.round(send.bottom), window: innerHeight,
+      page: main.scrollHeight - main.clientHeight, lines: [lines.clientHeight, lines.scrollHeight], last: Math.round(last.bottom), linesEnd: Math.round(lines.getBoundingClientRect().bottom) };
+  })()`);
+  ok(dock.list && dock.box <= dock.window && dock.send <= dock.window, "desktop 1366x768: the message box and Send are in view, with the list of team chats beside the room", JSON.stringify(dock));
+  ok(dock.page <= 1 && dock.lines[1] > dock.lines[0], "desktop 1366x768: the page does not scroll; what was said scrolls on its own", JSON.stringify(dock));
+  ok(dock.last <= dock.linesEnd + 1, "desktop 1366x768: the last thing said is in view", JSON.stringify(dock));
+  await w.shot?.("team-laptop.png");
+  await b.viewport();
 
   // ------------------------------------------------------------------------------ desktop and phone, light and dark
   // The phone is an iPhone 13's window in Safari (390 by 664): the room, its box and the tab bar must all fit in it.

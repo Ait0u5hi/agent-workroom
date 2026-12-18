@@ -44,8 +44,9 @@ A turn that ran before this version is not in the meter: the meter starts empty.
 `GET /api/usage?by=account|org|item|model|day&since=DAY&tz=ZONE` adds the meter up (`since` is a day as `2026-12-01`
 or seconds since 1970; without it, this month). `tz` is the time zone whose calendar the day of `since` and the days
 of `by=day` are in, by its name in the system's time zone database (`Europe/Berlin`); without it, the machine's own,
-and a name this machine does not know is refused. The page sends the browser's, so its days are the person's own; the
-answer says the zone it counted in (`tz`). By `model` is by the last model: the model of the turn's last answer, as
+and the machine's own too for a name this machine's database does not have (an older one, or none), which the answer
+names as `tz_unknown`. The page sends the browser's, so its days are the person's own; the answer says the zone it
+counted in (`tz`). By `model` is by the last model: the model of the turn's last answer, as
 the program said it, with the whole turn's cost and tokens under it. A turn whose answers used more than one model (a
 fallback, a subagent's) is not split between them: Claude Code's result does name each model's share (`modelUsage`),
 but as totals of the whole conversation and with its subagents in them, while the meter's tokens are of each answer of

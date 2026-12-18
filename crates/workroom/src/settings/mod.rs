@@ -202,13 +202,12 @@ fn fallback_words(v: &str) -> Vec<String> {
         .collect()
 }
 
-/// A list of [`FALLBACK`] is two or more names of accounts, none twice. Whether each is an account of the file is
-/// looked at when an item moves: one that is not, or that `agent.kinds` does not offer, is passed over.
+/// A list of [`FALLBACK`] is names of accounts, none twice. One name alone is kept, so a list can be written one
+/// name at a time (the page adds one with each Add), but moves nothing until a second is named: [`Settings::fallback`]
+/// reads it as none. Whether each is an account of the file is looked at when an item moves: one that is not, or that
+/// `agent.kinds` does not offer, is passed over.
 fn fallback_ok(v: &str) -> Result<(), String> {
     let words = fallback_words(v);
-    if words.len() < 2 {
-        return Err("name two accounts or more, in the order an item moves along them".into());
-    }
     for (i, w) in words.iter().enumerate() {
         let slug = w.len() <= 64
             && w.bytes()
@@ -631,12 +630,21 @@ impl Settings {
         self.word(INTAKE_SCHEDULES) == Some("on")
     }
 
-    /// The accounts of [`FALLBACK`], in order. A list the file check would refuse reads as none.
+    /// The accounts of [`FALLBACK`], in order. A list the file check would refuse reads as none, and so does one
+    /// name alone: there is no other account to go on with.
     pub fn fallback(&self) -> Vec<String> {
         match self.get(FALLBACK).map(|(v, _)| v) {
-            Some(v) if fallback_ok(&v).is_ok() => fallback_words(&v),
+            Some(v) if fallback_ok(&v).is_ok() && fallback_words(&v).len() >= 2 => {
+                fallback_words(&v)
+            }
             _ => Vec::new(),
         }
+    }
+
+    /// Whether [`FALLBACK`] names one account alone: kept, but it moves nothing until a second is named.
+    pub fn fallback_alone(&self) -> bool {
+        self.get(FALLBACK)
+            .is_some_and(|(v, _)| fallback_ok(&v).is_ok() && fallback_words(&v).len() == 1)
     }
 
     /// How many seconds a turn may go without a line from its agent program before it is ended, 0 for never
@@ -1134,6 +1142,45 @@ pub(crate) fn parse_host(text: &str) -> Result<IpAddr, String> {
     }
 }
 
+/// The words of the settings that are none of their setting's words, each with what it reads as (its narrowest:
+/// `off`, `wait`), in words for the person; none when every word is one. [`check_all`] refuses such a word only
+/// where it is being set.
+pub(crate) fn word_warnings(settings: &Settings) -> Option<String> {
+    let said: Vec<String> = SETTINGS
+        .iter()
+        .filter_map(|s| {
+            let Shape::Word(words) = s.shape else {
+                return None;
+            };
+            let (v, _) = settings.get(s.key)?;
+            if v.is_empty() || words.contains(&v.as_str()) {
+                return None;
+            }
+            Some(format!(
+                "{} is {}, not {v:?}, so it reads as {}",
+                s.key,
+                crate::words::or_list(words),
+                narrowest(s.key)
+            ))
+        })
+        .collect();
+    (!said.is_empty()).then(|| {
+        format!(
+            "A setting holds a word it does not take: {}.",
+            said.join("; ")
+        )
+    })
+}
+
+/// What a word setting holding none of its words reads as: the word that lets the least run by itself, as its
+/// reader ([`Settings::messages_reach`], [`Settings::schedules_on`], [`Settings::hooks_run`]) takes it.
+fn narrowest(key: &str) -> &'static str {
+    match key {
+        INTAKE_HOOKS_START => "wait",
+        _ => "off",
+    }
+}
+
 /// Would the program start with these settings? The same checks `start` makes, without starting anything. The
 /// value of `file_key`, when given, is taken from the file even where the environment has one: it is the value
 /// being saved.
@@ -1147,7 +1194,14 @@ pub(crate) fn check_all(settings: &Settings, file_key: Option<&str>) -> Result<(
     };
     // What can be told from each value alone, in the order of the table. The data folder, the agent's kind and
     // rules, and the lists of places are checked below, where they are used.
+    // A word (`messages.reach`, `intake.schedules`...) is checked strictly only where it is being set: elsewhere a
+    // word that is not one of the setting's reads as its narrowest ([`Setting::word_of`]), and [`word_warnings`]
+    // says so. Else an old word written by hand, or in the environment, would refuse every save of any other
+    // setting, and a reload would leave agents with the wider value from before.
     for s in &SETTINGS {
+        if matches!(s.shape, Shape::Word(_)) && Some(s.key) != file_key {
+            continue;
+        }
         if let Some(v) = pick(s.key).filter(|v| !v.is_empty()) {
             check_value(s, &v)?;
         }
@@ -2378,8 +2432,28 @@ mod tests {
             "",
             "the project's own is the empty word"
         );
+        // One that is not offered there is refused, and says why: the work is not run as the project's own login.
         agents.default = "spare".into();
-        assert_eq!(agents.default_word("/srv/x"), "", "spare is not offered");
+        let why = agents.default_for("/srv/x").unwrap_err();
+        assert!(
+            why.contains("spare (agent.default), which is not offered"),
+            "{why}"
+        );
+        assert_eq!(
+            agents.default_word("/srv/x"),
+            "",
+            "shown as the project's own"
+        );
+        // A project's own agent.kind wins over the default of every project, offered there or not.
+        agents.default = "work".into();
+        agents
+            .own
+            .insert("/srv/own".into(), vec![("agent.kind", "copilot".into())]);
+        assert_eq!(agents.default_for("/srv/own"), Ok(String::new()));
+        agents
+            .own
+            .insert("/srv/own".into(), vec![("rules.edits", "ask".into())]);
+        assert_eq!(agents.default_for("/srv/own"), Ok("work".into()));
         // The setting names what is offered, or the start is refused: a task must not quietly run as another.
         let with = |word: &'static str| {
             move |n: &str| {
@@ -3027,6 +3101,33 @@ mod tests {
         assert_eq!(s.messages_reach(), "family");
         s.put(MESSAGES_REACH, Some(""));
         assert_eq!(s.messages_reach(), "project");
+    }
+
+    #[test]
+    fn a_word_none_of_its_settings_refuses_only_its_own_save_and_reads_as_the_narrowest() {
+        if std::env::var_os("WORKROOM_MESSAGES_REACH").is_some() {
+            return;
+        }
+        let t = AccountCli::new();
+        let mut s = t.settings();
+        // An old or hand-written word (`none` for off, say) does not stop a save of another setting, nor a reload.
+        s.put(MESSAGES_REACH, Some("none"));
+        s.put("port", Some("7481"));
+        check_all(&s, Some("port")).unwrap();
+        check_all(&s, None).unwrap();
+        assert!(check_all(&s, Some(MESSAGES_REACH)).is_err());
+        // What agents run with after that reload: the narrowest, not the wider value from before, and it is said.
+        let agents = Agents::of(&s, None, &t.data).unwrap();
+        assert_eq!(agents.messages_reach, "off");
+        assert_eq!(
+            word_warnings(&s).as_deref(),
+            Some(
+                "A setting holds a word it does not take: messages.reach is project, family or off, not \"none\", \
+                 so it reads as off."
+            )
+        );
+        s.put(MESSAGES_REACH, Some("family"));
+        assert_eq!(word_warnings(&s), None);
     }
 
     #[test]

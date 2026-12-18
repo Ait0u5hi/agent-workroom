@@ -48,6 +48,22 @@ def org_edges(base, others):
               and h.call("POST", "/api/orgs", {"id": "lab", "name": "Third"})[0] == 409,
               "an organization removed with other files left in its folder can be added again by its id, and has those files again",
               json.dumps([gone, listed["lab"], status, again])[:700])
+
+        # Only a real folder in orgs/ is taken over: a link to a folder elsewhere (whose workflows would then run as
+        # this organization's) and a plain file of that name are refused, and nothing is written through them.
+        outside = base / "oe-outside"
+        (outside / "workflows").mkdir(parents=True)
+        (outside / "workflows" / "triage.yaml").write_text(triage)
+        (root / "orgs" / "linked").symlink_to(outside)
+        (root / "orgs" / "plain").write_text("not a folder\n")
+        linked = h.call("POST", "/api/orgs", {"id": "linked", "name": "Linked"})
+        plain = h.call("POST", "/api/orgs", {"id": "plain", "name": "Plain"})
+        ids = [o["id"] for o in h.ok("GET", "/api/orgs")["orgs"] if o.get("ok")]
+        check(linked[0] == 409 and "a link" in linked[1].get("error", "") and plain[0] == 409 and "a file" in plain[1].get("error", "")
+              and not (outside / "org.md").exists() and (root / "orgs" / "plain").read_text() == "not a folder\n"
+              and "linked" not in ids and "plain" not in ids,
+              "an organization is not made in a link to a folder elsewhere, nor where a file of its id is: both are refused with 409",
+              json.dumps([linked, plain, ids])[:600])
     except Exception as e:
         import traceback
         check(False, "the organization edge checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")

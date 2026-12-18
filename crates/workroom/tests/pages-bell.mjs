@@ -96,6 +96,32 @@ try {
   ok(JSON.stringify(await Promise.all([letter, asker, broken].map(async (id) => (await view(id)).task.state))) === states, "clearing changes no item", states);
   await b.key("Escape");
 
+  // A message held for the person, dropped elsewhere: its notification stops saying it waits, live. A drop (or a
+  // release) changes only the message's state.
+  const started = async (title) => {
+    const id = (await post("/api/tasks", { project_id: pid, title, prompt: "say ready" })).id;
+    await post(`/api/tasks/${id}/start`);
+    await waitFor(async () => (await view(id)).task.state === "idle", `${title} to start`);
+    return id;
+  };
+  const sec = await started("Security pass"), qa = await started("QA pass");
+  await post(`/api/tasks/${sec}/prompt`, { text: `wr send_message {"to": ${qa}, "text": "bounce", "needs_reply": true}` });
+  const heldMsg = await waitFor(async () => {
+    for (const id of [qa, sec]) { const m = (await get(`/api/tasks/${id}/messages`)).messages.find((x) => x.state === "held" && x.dir === "in"); if (m) return m; }
+    return null;
+  }, "a held message");
+  await waitFor(async () => (await notices()).notices.some((n) => n.kind === "held" && n.waiting === true), "the held notice");
+  await waitFor(async () => !(await view(qa)).workflow.busy && (await view(qa)).task.state !== "working" && (await view(sec)).task.state !== "working", "the chain to rest");
+  await b.click("#bell");
+  await b.until(`/waits for you/.test(document.querySelector('${PANEL} [data-kind=held]')?.innerText ?? '')`, "the held row", 10000).catch(() => {});
+  ok(/waits for you/.test(await b.text(`${PANEL} [data-kind=held]`)), "a held message's notification says it waits for you", await b.text(`${PANEL} [data-kind=held]`));
+  await post(`/api/messages/${heldMsg.id}/drop`);
+  await b.until(`/no longer held/.test(document.querySelector('${PANEL} [data-kind=held]')?.innerText ?? '')`, "the held row to follow the drop", 10000).catch(() => {});
+  const heldRow = await b.text(`${PANEL} [data-kind=held]`);
+  ok(/no longer held/.test(heldRow) && !/waits for you/.test(heldRow), "dropped elsewhere, the notification says it is no longer held, without a reload", heldRow);
+  await b.key("Escape");
+  await sleep(300);
+
   // An item its workflow brings to Done by the person's choice, its work not merged: the notification that said it
   // was ready says what is left, Needs you offers Finish (asked first), and once merged the notification says so.
   await post("/api/orgs/default/workflows", { text: [

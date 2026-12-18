@@ -43,6 +43,15 @@ export const STATE_WORDS: Record<TaskState, [string, string]> = { new: ["not sta
 export const isResting = (t: any) => t.state === "idle" && !!t.resumes_at;
 export const turnFailed = (t: any) => t.state === "idle" && t.last_turn?.state === "failed" && !t.resumes_at;
 export const restWords = (t: any) => `resting until ${restEnds(t.resumes_at)}`;
+// A turn cut before it ended, its work so far kept: by a restart of Workroom (`interrupted`, the server's recover.rs)
+// or by a Stop (`stopped`). The item waits for a follow-up to go on, not as one whose turn ended, and a Finish would
+// take half-done work.
+export const turnCut = (t: any): "interrupted" | "stopped" | null =>
+  t?.state === "idle" && !t.resumes_at && ["interrupted", "stopped"].includes(t.last_turn?.state) ? t.last_turn.state : null;
+export const INTERRUPTED: [string, string] = ["interrupted by a restart", "warn"];
+export const cutWords = (t: any) => (turnCut(t) === "interrupted" ? "Interrupted by a restart of Workroom: send a follow-up to go on."
+  : "Stopped by you: send a follow-up to go on.");
+export const CUT_FINISH = "The last turn did not finish: Finish would merge its work as it was cut.";
 // What a task's own workflow says of it now (the `flow` column, as the state sends it): empty on the built-in one.
 export function flowOf(t: any): { waiting?: string; why?: string } {
   if (t?.flow && typeof t.flow === "object") return t.flow;
@@ -62,8 +71,9 @@ export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
   if (isHeld(t)) return "held";
   // An item the workflow could not take on (its step's agent did not start) or that asks the person waits on them,
-  // even before its first turn.
-  if (t.state !== "working" && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return "yours";
+  // even before its first turn; not once it is merged or discarded, whose flow may still say it waited (the server's
+  // own status asks the same: open and waiting).
+  if (t.state !== "working" && !["merged", "discarded"].includes(t.state) && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return "yours";
   if (t.state === "new") return "new";
   if (t.state === "working") return "running";
   if (isResting(t)) return "resting";

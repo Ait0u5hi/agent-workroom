@@ -132,12 +132,13 @@ test-install:
 VERSION = $(shell sed -n 's/^version = "\(.*\)"$$/\1/p' Cargo.toml | head -n 1)
 ARCH = $(shell uname -m)
 DIST = workroom-$(VERSION)-$(ARCH)-linux
-# A release program has no test clock (WORKROOM_TEST_CLOCK_FILE moves the schedules' clock in a debug build only):
-# its name in the program would mean the code that reads it was built in.
+# A release program has no test hooks (WORKROOM_TEST_CLOCK_FILE moves the schedules' clock, WORKROOM_TEST_SLOW_REMOVE
+# slows the deleting of a removed worktree, in a debug build only): a name of theirs in the program would mean the
+# code that reads it was built in.
 dist:
 	cargo build --locked --release --workspace
-	@! grep -qa WORKROOM_TEST_CLOCK_FILE target/release/workroom \
-	  || { echo "dist: the release program holds WORKROOM_TEST_CLOCK_FILE, which is for debug builds only" >&2; exit 1; }
+	@! grep -qa WORKROOM_TEST_ target/release/workroom \
+	  || { echo "dist: the release program holds a WORKROOM_TEST_ name, which is for debug builds only" >&2; exit 1; }
 	mkdir -p dist
 	tar --sort=name --owner=0 --group=0 --numeric-owner --mtime=@$$(git log -1 --format=%ct) \
 	  --mode='u+rwX,go+rX,go-w' --transform 's,^,$(DIST)/,' -czf dist/$(DIST).tar.gz \
