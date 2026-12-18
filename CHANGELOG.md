@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- The What's new window reads its list again each time it opens, so a tab left open across an update shows the new
+  entries.
 - An install updated from before the What's new list is told what is new even when it has made no item yet: a
   project, team chat, account, setting or organization of your own shows it is not a new install.
 - The bell's notification of a message held for you says it is no longer held as soon as the message is let go or
