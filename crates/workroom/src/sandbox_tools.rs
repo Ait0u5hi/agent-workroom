@@ -314,17 +314,21 @@ pub fn checks(
     let wanted = |kind: &str| kinds.is_none_or(|k| k.contains(&kind));
     let mut out = Vec::new();
     let (mut already, mut offered): (Vec<&Found>, Vec<&Found>) = (vec![], vec![]);
+    let mut refused: Vec<(&Found, String)> = vec![];
     for f in look.found.iter().filter(|f| wanted(f.kind)) {
         if shown.shows(&f.place) {
             already.push(f);
             continue;
         }
-        // Judged alone, by the rules the setting is judged by: a place they refuse is not offered.
+        // Judged alone, by the rules the setting is judged by: a place they refuse is not offered, and why is said,
+        // so a tool found in a private folder is not left unexplained.
         let (tools, binds) = shown.with(&[&f.place]);
-        let fine = tools.is_none_or(|v| allowed(TOOLS.1, &v).is_ok())
-            && binds.is_none_or(|v| allowed(EXTRA_RO.1, &v).is_ok());
-        if fine {
-            offered.push(f);
+        let why = tools
+            .and_then(|v| allowed(TOOLS.1, &v).err())
+            .or_else(|| binds.and_then(|v| allowed(EXTRA_RO.1, &v).err()));
+        match why {
+            None => offered.push(f),
+            Some(why) => refused.push((f, why)),
         }
     }
     let words = |list: &[&Found]| {
@@ -361,6 +365,30 @@ pub fn checks(
             Status::Pass,
             format!("shown to agents and checks, read-only: {}", words(&already)),
             vec![],
+        ));
+    }
+    for (f, why) in refused {
+        let mut fix = vec![
+            "Install it in a folder of its own outside the place named above, then run `workroom doctor` again: it \
+             offers the setting that shows it"
+                .to_string(),
+        ];
+        if f.kind == "Node.js" && matches!(f.place, Place::Tool(_)) {
+            fix.push(
+                "For Node.js: unpack a release archive from nodejs.org (after checking its SHA256SUMS) in a folder such \
+                 as ~/.local/share/node, and put its bin folder on PATH"
+                    .to_string(),
+            );
+        }
+        out.push(check(
+            "sandbox tools",
+            Status::Warn,
+            format!(
+                "found {} on this machine, but agents and checks cannot be shown it, so a build that needs it cannot run \
+                 in the sandbox: {why}",
+                f.what
+            ),
+            fix,
         ));
     }
     for (name, note) in &look.notes {
@@ -583,6 +611,50 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert!(c[0].fix.is_empty());
         assert!(c[0].words.starts_with("shown to agents"), "{}", c[0].words);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_tool_the_rules_refuse_is_named_with_why_and_how_to_install_it_elsewhere() {
+        // A Node.js found in a private folder (the rules refuse a tool folder there) is not offered, and not left
+        // out in silence either: the person is told it was found, why it cannot be shown, and what to do instead.
+        let base = scratch("refused");
+        let (home, path) = machine(&base);
+        let l = look_at(&home, &path);
+        let shown = Shown {
+            tools: &[],
+            extra_ro: &[],
+        };
+        let refuse_tools = |var: &str, _: &str| {
+            if var == "WORKROOM_AGENT_TOOLS" {
+                Err("holds or lies in ~/.private".to_string())
+            } else {
+                Ok(())
+            }
+        };
+        let c = checks(
+            &l,
+            &shown,
+            Some(&["Node.js"]),
+            &refuse_tools,
+            "workroom config set",
+        );
+        let warned: Vec<&Check> = c.iter().filter(|x| x.status == Status::Warn).collect();
+        assert!(
+            warned.iter().any(|x| x.words.contains("found Node.js (")
+                && x.words.contains("holds or lies in ~/.private")
+                && x.fix.iter().any(|f| f.contains("nodejs.org"))),
+            "{c:?}"
+        );
+        // npm's cache is a bind, which the rules allow: it is still offered, and the refused Node.js is not in it.
+        let offer = c
+            .iter()
+            .find(|x| x.status == Status::Pass && x.words.starts_with("found on this machine"))
+            .expect("the cache is offered");
+        assert!(
+            offer.fix.iter().all(|f| !f.contains("agent.tools")),
+            "{offer:?}"
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
