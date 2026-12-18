@@ -371,6 +371,20 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         second = [x for x in says(v) if x.startswith("args: ")][len(first):]
         check(len(first) == 1 and "project-rule-one" in first[0] and "task-rule-two" not in first[0] and len(second) == 1 and "task-rule-two" in second[0] and "project-rule-one" not in second[0],
               "an agent is given the project's CLAUDE.md as the task's worktree has it: the base branch's at first, and the task's own once the task changed it", str(second)[-300:])
+        # Many projects keep their instructions in AGENTS.md instead (#261): it is passed on too, alone or after CLAUDE.md,
+        # each said with its file's name.
+        only_agents = new_repo(base / "repo7-agents")
+        (only_agents / "AGENTS.md").write_text("agents-rule-alone\n"); git(only_agents, "add", "-A"); git(only_agents, "commit", "-q", "-m", "rules")
+        pa = h7.ok("POST", "/api/projects", {"path": str(only_agents)})["id"]
+        ta = h7.new_task(pa, "argv", title="Agents only", start=True)
+        told = next((x for x in says(h7.wait(ta, idle)) if x.startswith("args: ")), "")
+        check("(its AGENTS.md), which you follow:" in told and "agents-rule-alone" in told and "CLAUDE.md), which" not in told,
+              "a project with only an AGENTS.md has it passed to the agent, named as such", told[-300:])
+        (repo7 / "AGENTS.md").write_text("agents-rule-three\n"); git(repo7, "add", "-A"); git(repo7, "commit", "-q", "-m", "more rules")
+        tb = h7.new_task(p7, "argv", title="Both", start=True)
+        told = next((x for x in says(h7.wait(tb, idle)) if x.startswith("args: ")), "")
+        check(0 <= told.find("(its CLAUDE.md)") < told.find("project-rule-one") < told.find("(its AGENTS.md)") < told.find("agents-rule-three"),
+              "a project with both has both passed, CLAUDE.md first, each named", told[-400:])
 
         # killed in the middle of a turn: what comes back goes through the same checks as at a turn's end
         t = h7.new_task(p7, "leak leak.txt\nwritenow good.txt good\nsleep 120", title="Killed with a token", start=True)

@@ -12,6 +12,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
   read PATH                ask to read, and say the first line if allowed
   plan A|B                 send a plan with two entries
   argv                     say the arguments it was started with and what Workroom offered at `initialize`
+  preamble                 say, on one line, what the prompt's text holds ahead of the person's request (Workroom's
+                           note and the project's instructions, on the first prompt of a conversation)
   env NAME                 say the value of a variable
   signin                   say whether the sign-in link in its home folder leads to a file it can read
   blocks                   say what kinds of parts the prompt had (an image with its type, a resource link with its
@@ -33,7 +35,9 @@ commands, and takes images; after each prompt it reports how full its conversati
 standard error. Started with `--sign-in PATH` (a path below its home folder), `session/new` refuses unless that file can be read, as a
 real agent that is not signed in does. Started with `--mcp-http`, it says at `initialize` that it takes MCP servers
 over HTTP (`mcpCapabilities.http`); every ACP agent takes one that is a program. Started with `--slow-init`, it waits
-three seconds before it answers `initialize`, so a test can change the settings while a turn starts.
+three seconds before it answers `initialize`, so a test can change the settings while a turn starts. Started with
+`--empty-mcp-config`, it writes an empty `.gemini/config/mcp_config.json` in its home folder as it starts, as
+Antigravity CLI does each time.
 """
 import json, os, subprocess, sys, time, uuid
 
@@ -42,6 +46,9 @@ home = os.environ.get("HOME", "/tmp")
 sign_in = args[args.index("--sign-in") + 1] if "--sign-in" in args else None
 store = os.path.join(home, ".fake-acp")
 os.makedirs(store, exist_ok=True)
+if "--empty-mcp-config" in args:
+    os.makedirs(os.path.join(home, ".gemini", "config"), exist_ok=True)
+    open(os.path.join(home, ".gemini", "config", "mcp_config.json"), "w").close()
 offered = {}
 old_lists = "--old-lists" in args
 config = {"model": "fast", "think": "low", "mode": "default"}
@@ -194,6 +201,8 @@ def run_prompt(msg):
         elif verb == "mcp":
             last = "mcp servers: " + (", ".join(f"{s.get('name')} ({s.get('type', 'stdio')} {s.get('command') or s.get('url')})" for s in mcp_given) or "none")
             say(sid, last)
+        elif verb == "preamble":
+            last = "preamble: " + prompt.split("[The person's request]")[0].replace("\n", " "); say(sid, last)
         elif verb == "argv":
             last = "args: " + " ".join(args) + " offered: " + json.dumps(offered, sort_keys=True); say(sid, last)
         elif verb == "env":
