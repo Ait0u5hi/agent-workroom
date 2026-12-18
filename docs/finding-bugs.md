@@ -41,6 +41,7 @@ The person actions covered so far, and their tests:
 | Make a task from a chat without saying what to do | `crates/workroom/tests/page.mjs` (carried chat) |
 | Pick a model from the reply box for a local account | `crates/workroom/tests/pages-local-models.mjs` |
 | Hand a past task on with @ | `crates/workroom/tests/pages-past-task.mjs` |
+| Switch tasks quickly from the side column | `crates/workroom/tests/pages-task.mjs` |
 
 Add a row when you add such a test.
 
