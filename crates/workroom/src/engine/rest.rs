@@ -75,6 +75,37 @@ pub fn rest_until(limit: &Limit, now: i64) -> i64 {
         .clamp(now + 5, now + MOST_REST_SECS)
 }
 
+/// Keep that an account rests until `until`, after a limit of the window `kind`: an account that rests until later
+/// already (a seven-day window, while a turn that gave no time asks for an hour) keeps the later rest and its window.
+/// Returns until when, and after which window, it rests now.
+pub fn keep_rest(
+    c: &Connection,
+    account: &str,
+    until: i64,
+    kind: &str,
+    now: i64,
+) -> Result<(i64, String), String> {
+    db::exec(
+        c,
+        "INSERT INTO account_rest (account, until, kind, since) VALUES (?1, ?2, ?3, ?4) \
+         ON CONFLICT (account) DO UPDATE SET \
+           kind = CASE WHEN excluded.until > account_rest.until THEN excluded.kind ELSE account_rest.kind END, \
+           since = CASE WHEN excluded.until > account_rest.until THEN excluded.since ELSE account_rest.since END, \
+           until = MAX(account_rest.until, excluded.until)",
+        params![account, until, kind, now],
+    )?;
+    let row = db::one(
+        c,
+        "SELECT until, kind FROM account_rest WHERE account = ?1",
+        params![account],
+    )?
+    .unwrap_or(Value::Null);
+    Ok((
+        row["until"].as_i64().unwrap_or(until),
+        row["kind"].as_str().unwrap_or(kind).to_string(),
+    ))
+}
+
 /// A time as the person reads it, in this machine's time zone.
 pub fn when(ts: i64) -> String {
     crate::budgets::zone(None)
@@ -220,16 +251,15 @@ impl Engine {
         prompt: &str,
     ) -> String {
         let now = now();
-        let until = rest_until(limit, now);
+        let said = rest_until(limit, now);
         let again = format!(
             "Your last turn was cut off because the account reached its usage limit. It has reset now. Nothing is lost: go on from where you were. The request was:\n\n{prompt}"
         );
+        // A rest that lasts longer already is kept: the turn starts again when the account is free.
+        let (until, kind) = self
+            .db(|c| keep_rest(c, account, said, &limit.kind, now))
+            .unwrap_or((said, limit.kind.clone()));
         let _ = self.db(|c| {
-            db::exec(
-                c,
-                "INSERT OR REPLACE INTO account_rest (account, until, kind, since) VALUES (?1, ?2, ?3, ?4)",
-                params![account, until, limit.kind, now],
-            )?;
             db::exec(
                 c,
                 "INSERT OR REPLACE INTO resume_after_limit (session_id, task_id, at, since, prompt) VALUES (?1, ?2, ?3, ?4, ?5)",
@@ -240,12 +270,12 @@ impl Engine {
             task_id,
             "workroom",
             "account.rest",
-            json!({"account": account, "kind": limit.kind, "until": until, "said_until": limit.until, "session": sid}),
+            json!({"account": account, "kind": kind, "until": until, "said_until": limit.until, "session": sid}),
         );
         format!(
             "The account {} reached its usage limit{}. It rests until {}, and Workroom starts this turn again by itself then. Send a message to take it over sooner.",
             self.account_name(account),
-            if limit.kind.is_empty() { String::new() } else { format!(" ({})", limit.kind) },
+            if kind.is_empty() { String::new() } else { format!(" ({kind})") },
             when(until)
         )
     }
@@ -352,6 +382,32 @@ mod tests {
         ] {
             assert_eq!(limit_of(&ev(s)), None, "{s}");
         }
+    }
+
+    #[test]
+    fn a_shorter_rest_does_not_shorten_a_longer_one() {
+        let c = Connection::open_in_memory().unwrap();
+        c.execute_batch(db::SCHEMA).unwrap();
+        let week = 1_000_000 + 5 * 24 * 3600;
+        assert_eq!(
+            keep_rest(&c, "claude", week, "seven_day", 1_000_000).unwrap(),
+            (week, "seven_day".to_string())
+        );
+        // A later turn's limit that gave no time asks for an hour: the five days stay, with their window.
+        assert_eq!(
+            keep_rest(&c, "claude", 1_000_100 + UNKNOWN_REST_SECS, "", 1_000_100).unwrap(),
+            (week, "seven_day".to_string())
+        );
+        // A rest that lasts longer still takes its place, with its own window.
+        assert_eq!(
+            keep_rest(&c, "claude", week + 60, "five_hour", 1_000_200).unwrap(),
+            (week + 60, "five_hour".to_string())
+        );
+        // Each account rests on its own.
+        assert_eq!(
+            keep_rest(&c, "b", 1_000_300, "", 1_000_200).unwrap(),
+            (1_000_300, String::new())
+        );
     }
 
     #[test]

@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An account resting for days (a seven-day limit) keeps that rest when a later turn on it is cut with no time given,
+  instead of being taken as free again after an hour.
 - A usage limit that Claude Code says was lifted again later in the turn (allowed again, or on paid overage) no longer
   rests the account when the turn then fails for another reason.
 - Another program's "Rate limit reached for requests" or "context length limit reached" no longer rests its account
