@@ -105,14 +105,17 @@ fn state_omits_task_agent_report_and_uses_grouped_queries() {
     assert_eq!(task["activity"]["ts"], 55);
     let view = eng.task_view(tid).unwrap();
     assert_eq!(view["task"]["agent_report"], "{\"models\":[]}");
+    // A task no workflow ever ran on keeps `flow` empty, which is not JSON: the query still answers.
+    eng.db(|c| {
+        db::insert(
+            c,
+            "INSERT INTO tasks (project_id, title, prompt, state, flow, created_ts) VALUES (?1, 'plain', 'p', 'idle', '', 11)",
+            params![pid],
+        )
+    })
+    .unwrap();
     let waiting_kids = eng
-        .db(|c| {
-            db::rows(
-                c,
-                "SELECT id FROM tasks WHERE json_extract(flow, '$.kids') = 'waiting' AND state NOT IN ('merged', 'discarded')",
-                [],
-            )
-        })
+        .db(|c| db::rows(c, super::actions::status::WAITING_FOR_ITEMS, []))
         .unwrap();
     assert_eq!(waiting_kids.len(), 1);
     assert_eq!(waiting_kids[0]["id"], tid);

@@ -48,7 +48,7 @@ mod agents;
 mod children;
 mod command;
 mod outcomes;
-mod status;
+pub(super) mod status;
 
 /// How much of the end of a command's output is kept, shown and given to an agent that is started after it.
 const MAX_COMMAND_OUTPUT: usize = 32 * 1024;
