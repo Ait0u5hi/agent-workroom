@@ -291,18 +291,45 @@ fn drop_stale_scratch() {
     }
 }
 
+/// The parts of a turn's report that say what the agent offers to every task of it, not only to the one that ran.
+const OFFER_KEYS: [&str; 5] = ["protocol", "models", "efforts", "images", "commands"];
+
+/// What an agent offers, after a turn's agent said `offer`: each part it said (present, and not null) replaces what was
+/// known before, and every part it did not say is kept, since an ACP agent says them in pieces (its commands in an
+/// update of their own). Once it says what only an open conversation says (its models, thinking levels or commands),
+/// the reason Workroom's ask at start could not open one (no sign-in then) is stale, and is dropped.
+fn merged_offer(old: Option<&Value>, offer: &Value) -> Value {
+    let mut next = old
+        .filter(|o| o.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}));
+    let said = |key: &str| offer.get(key).filter(|v| !v.is_null());
+    for key in OFFER_KEYS {
+        if let Some(v) = said(key) {
+            next[key] = v.clone();
+        }
+    }
+    if ["models", "efforts", "commands"]
+        .iter()
+        .any(|k| said(k).is_some())
+    {
+        if let Some(o) = next.as_object_mut() {
+            o.remove("why");
+        }
+    }
+    next
+}
+
 impl Engine {
-    /// What a turn's agent said it offers replaces what it said when Workroom started, for the tasks that have not run.
+    /// What a turn's agent said it offers replaces what it said when Workroom started, for the tasks that have not run:
+    /// the parts it said, over the parts known before ([`merged_offer`]).
     pub(super) fn refresh_offer(&self, task_id: i64, offer: &Value) {
         let entry = self.agent_of_task(task_id).ok();
         let agent = entry
             .as_ref()
             .map_or_else(|| self.agents().every.id.clone(), |a| a.id.clone());
         let mut offers = lock(&self.offers);
-        let mut next = offers.get(&agent).cloned().unwrap_or_else(|| json!({}));
-        for key in ["protocol", "models", "images", "commands"] {
-            next[key] = offer[key].clone();
-        }
+        let mut next = merged_offer(offers.get(&agent), offer);
         if let Some(entry) = &entry {
             composer::pin_models(&mut next, entry);
         }
@@ -367,5 +394,53 @@ impl Engine {
                     }
                 }
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_part_of_an_offer_keeps_the_rest() {
+        let had = json!({"protocol": "acp", "images": true, "agent": "a", "probed": true,
+            "models": [{"value": "fast"}], "efforts": [{"value": "low"}], "commands": [{"name": "old"}]});
+        // An update of the commands alone: the models and thinking levels stay.
+        let next = merged_offer(Some(&had), &json!({"commands": [{"name": "new"}]}));
+        assert_eq!(next["models"], json!([{"value": "fast"}]));
+        assert_eq!(next["efforts"], json!([{"value": "low"}]));
+        assert_eq!(next["commands"], json!([{"name": "new"}]));
+        assert_eq!(next["images"], true);
+        // A part said as null is not said.
+        let next = merged_offer(Some(&had), &json!({"models": null, "protocol": "acp"}));
+        assert_eq!(next["models"], json!([{"value": "fast"}]));
+    }
+
+    #[test]
+    fn an_offer_takes_new_models_and_thinking_levels() {
+        let had = json!({"protocol": "acp", "models": [{"value": "fast"}]});
+        let next = merged_offer(
+            Some(&had),
+            &json!({"models": [{"value": "smart"}], "efforts": [{"value": "high"}], "model_now": "smart"}),
+        );
+        assert_eq!(next["models"], json!([{"value": "smart"}]));
+        assert_eq!(next["efforts"], json!([{"value": "high"}]));
+        // What one conversation is set to is the task's, not the agent's.
+        assert!(next.get("model_now").is_none());
+        // Nothing known before: what was said.
+        let first = merged_offer(None, &json!({"protocol": "claude", "images": true}));
+        assert_eq!(first, json!({"protocol": "claude", "images": true}));
+    }
+
+    #[test]
+    fn why_the_ask_at_start_stopped_goes_once_a_conversation_opened() {
+        let had = json!({"protocol": "acp", "images": true, "why": "Authentication required"});
+        // What `initialize` says is said before a conversation opens: the reason stays.
+        let next = merged_offer(Some(&had), &json!({"protocol": "acp", "images": true}));
+        assert_eq!(next["why"], "Authentication required");
+        let next = merged_offer(Some(&had), &json!({"models": [{"value": "fast"}]}));
+        assert!(next.get("why").is_none(), "{next}");
+        let next = merged_offer(Some(&had), &json!({"commands": []}));
+        assert!(next.get("why").is_none(), "{next}");
     }
 }

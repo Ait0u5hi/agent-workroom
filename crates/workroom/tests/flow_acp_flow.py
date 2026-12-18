@@ -23,6 +23,16 @@ def acp_flow(base, others):
     h = Workroom(home, env).start(); others.append(h)
     project = h.ok("POST", "/api/projects", {"path": str(repo)})
 
+    def acp_reports():
+        return [r for r in h.ok("GET", "/api/state")["agent_reports"].values() if r.get("probed") and r.get("protocol") == "acp"]
+
+    def probed():
+        """what an ACP agent that wants its sign-in says when Workroom starts, before any turn"""
+        asked = until(acp_reports, "the ACP agent's report from Workroom's start", 30)
+        check(asked and asked[0].get("images") is True and asked[0].get("why") == "Authentication required" and "models" not in asked[0],
+              "an ACP agent that wants its sign-in to open a conversation was asked without it: what it said at initialize is kept",
+              str(asked)[:400])
+
     def one():
         """a task, a follow-up, a review step of a workflow"""
         prompt = "plan look|write\nthink pondering\nwrite hello.txt hi\nbash echo ran\nsignin\nexists /run/workroom-login/credentials.json\nargv\nenv HOME\nexists /etc/ssl/certs\nexists /etc/ssl/private"
@@ -220,16 +230,19 @@ def acp_flow(base, others):
         """the reply box with an ACP agent: its config options and commands are kept, the task's choices are set before the
         prompt, and an image and a file it points at go as parts of the prompt"""
         t = h.new_task(project["id"], "blocks", title="Box")
-        asked = [r for r in h.ok("GET", "/api/state")["agent_reports"].values() if r.get("probed") and r.get("protocol") == "acp"]
-        check(asked and asked[0].get("images") is True and asked[0].get("why") == "Authentication required" and "models" not in asked[0],
-              "an ACP agent that wants its sign-in to open a conversation was asked without it: what it said at initialize is kept",
-              str(asked)[:400])
         h.ok("POST", f"/api/tasks/{t}/start"); v = h.wait(t, idle)
         report = json.loads(v["task"]["agent_report"])
         check([m["value"] for m in report["models"]] == ["fast", "smart"] and [e["value"] for e in report["efforts"]] == ["low", "high"]
               and [c["name"] for c in report["commands"]] == ["explain", "tidy"] and report["images"] is True,
               "an ACP agent's models, thinking levels and commands are kept with the task", str(report)[:400])
         check(report.get("context") == {"used": 12000, "size": 128000}, "an ACP agent's usage_update is kept as how full its conversation is", str(report.get("context")))
+        # What the agent offers, as its turns said it, is what the New task form and a task with no report of its own
+        # show from now on: its models and commands, and no longer the sign-in it lacked when Workroom started.
+        shared = acp_reports()
+        check(shared and [m["value"] for m in shared[0].get("models", [])] == ["fast", "smart"]
+              and [e["value"] for e in shared[0].get("efforts", [])] == ["low", "high"]
+              and [c["name"] for c in shared[0].get("commands", [])] == ["explain", "tidy"] and "why" not in shared[0],
+              "an ACP agent's turn refreshes what the agent offers to every task: its models, thinking levels and commands, without the stale reason", str(shared)[:400])
         h.ok("POST", f"/api/tasks/{t}/config", {"model": "smart", "effort": "high", "mode": "plan"})
         png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
         h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "blocks @README.md", "attachments": [{"name": "s.png", "type": "image/png", "data": png}]})
@@ -268,6 +281,6 @@ def acp_flow(base, others):
               "an ACP agent that needs no sign-in to open a conversation is asked what it offers when Workroom starts", str(r)[:400])
         w.kill(signal.SIGTERM)
 
-    for fn in (one, four, two, quota, script, three, asked):
+    for fn in (probed, one, four, two, quota, script, three, asked):
         part(fn)
     h.kill(signal.SIGTERM)

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- An ACP agent's turn (Antigravity, Copilot) now refreshes what the agent offers to tasks that have not run: the New
+  task form and their reply boxes get its models, thinking levels and commands, and lose the "Authentication required"
+  left from the ask at start. An update of one part (only its commands) no longer empties the others.
 - Installing is one line: `scripts/install.sh` puts `workroom` and `workroom-fence` side by side in `~/.local/bin`,
   from the newest release checked against its `SHA256SUMS`, or, while there is no release, built from the source,
   saying first what is missing (Rust, a C compiler). It never runs `sudo` and edits no shell file; `--dry-run`,
