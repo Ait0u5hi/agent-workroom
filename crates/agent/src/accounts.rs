@@ -9,7 +9,7 @@
 //! - Nothing here opens, copies or passes on a sign-in. An account names a folder; the program signs in there
 //!   itself, in the person's own terminal ([`Account::sign_in_command`]), and a task that runs as the account is
 //!   shown that folder's sign-in file read-only, exactly as a task of the default login is shown the default one
-//!   (`entry.rs`).
+//!   (`entry/`).
 //! - An account can instead name a model server of the person's own (`server.rs`): a local-model account. It has no
 //!   sign-in at all, so no sign-in file is shown to its tasks, the default login's neither, and a login folder for
 //!   it is refused.
