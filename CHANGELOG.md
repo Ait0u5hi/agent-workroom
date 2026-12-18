@@ -4,6 +4,30 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- README: a project's packages may come from a package cache shown read-only, and files a build makes that the project
+  commits are built by the agent in its sandbox, with the build's tools shown there (#239).
+- A project's check can run only when you ask (Run the check on a task) instead of after each turn that commits:
+  the "only when asked" switch beside the check command (`project.check_when` in the record). A task's first check
+  no longer builds from nothing: it starts from the build output of the project's last merged task's check, kept at
+  that merge, linked and never copied or written through (#236).
+- `workroom doctor`, the Setup page and adding a project name the toolchains and package caches this machine has that
+  agents and checks are not shown (rustup's toolchain, cargo's packages, Node.js, npm's cache, Playwright's browsers;
+  a browser that is a snap is said not to start in the sandbox), with the exact `workroom config set` line that shows
+  them read-only; nothing the sandbox rules refuse is offered. For an agent other than Claude Code it says which binds
+  in `/tmp/home` its tools find (`HOME` is its own folder), and Workroom now also sets `npm_config_cache` and
+  `PLAYWRIGHT_BROWSERS_PATH` for binds there. A check whose output says it wanted the network, or that ended with 127,
+  says what that means in the sandbox (#215, #240, #262).
+- Starting a turn on a large project is quicker on Btrfs, XFS and other file systems that can clone a file's blocks:
+  the work copy's files are cloned copy-on-write instead of read and written. Each is still a file of its own; other
+  file systems copy the bytes as before (#259).
+- Contributors: `make ci` runs its quick checks (public text, design copy, the checks' tests, licences) first and
+  four at a time (`CI_JOBS`), so a refused word is said in seconds, before the long builds (#259).
+- Contributors: `make web` runs `npm ci` only when `package-lock.json` or Node's version changed since the last one
+  in that clone, and `make test-web` builds the page again only when its source, the design's theme or the built
+  files changed; CI still installs and builds every time (#227, #259).
+- Contributors: `make hooks` says what to run (`make setup`, once per clone; its worktrees share it), and in a copy
+  in no git repository, such as a sandbox's, it says NOT RUN instead of failing; the public-text check's tests make
+  their own repositories there too, with `GIT_DIR` pointing nowhere (#264).
 - A turn ends as soon as its agent program does: it no longer waits up to two seconds for the threads that watch its
   quiet time and its sign-in to take their next look (#234).
 - Adding a project by its address, and the fetch of a base's remote branch, no longer wait for an SSH connection kept

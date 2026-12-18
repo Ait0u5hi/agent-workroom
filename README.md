@@ -295,8 +295,9 @@ typo) leaves agents with the settings from before, and the panel says why.
 3. **Answer it.** When the agent wants to use a tool or asks something, a card appears under its output. Your rules
    (below) can let a kind of request through or refuse it without asking you.
 4. **Read the diff** in the Changes tab. You can send a follow-up. If you gave the project a check command (in its
-   settings, under Check after each turn), such as `make test`, the task also shows whether it passed on that commit: the program runs it after each turn on the
-   commit's files alone, in a sandbox with no network. Workroom has no review of its own: a second agent that
+   settings, under Check after each turn), such as `make test`, the task also shows whether it passed on that commit: the
+   program runs it after each turn on the commit's files alone, in a sandbox with no network (or, when its settings say
+   so, only when you ask with Run the check). Workroom has no review of its own: a second agent that
    reviews the work is a step of a workflow you write
    ([an example](docs/examples/workflows/build-and-review.yaml)).
 5. **Merge it or discard it.** The merge is a local `git merge` into the branch that is checked out in your project
@@ -315,12 +316,18 @@ they had written is brought back, and a follow-up resumes the conversation.
 
 An agent has the programs in `/usr/bin` and nothing from your home folder. To give it more, such as a Node.js or Rust
 installation, name the tool's own folder: `workroom config set agent.tools /path/to/node`, with a colon between two
-folders. Agents can read everything in such a folder.
+folders. Agents can read everything in such a folder. Their commands and the project's check have no network, so a
+build needs its packages there too: `workroom doctor`, and adding a project, name the toolchains and package caches
+this machine has that agents are not shown (rustup's toolchain, cargo's packages, Node.js, npm's cache, Playwright's
+browsers), with the exact `workroom config set` line that shows them read-only.
 
 ## What to know first
 
 - The agent's only way to the network is `api.anthropic.com:443`. Its commands have no network at all, so a project's
-  packages must already be in the repository.
+  packages must already be in the repository, or in a package cache shown read-only (`workroom doctor` names the ones
+  this machine has). Files a build makes that the project commits (a built page, generated code) are made by the
+  agent in its sandbox like any other change, so the build's tools must be shown there too; a check that builds them
+  and compares (`git diff --exit-code` does not work there: the check's copy has no git) is where a stale one shows.
 - The agent's own sign-in file is inside its sandbox, read-only, because the `claude` program needs it. Settings are
   switched on to keep it from the agent's tools, and **they are not proven**: nothing has tried to get past them.
 - Any program that runs as you on this machine can use the page without the password. The password guards the other

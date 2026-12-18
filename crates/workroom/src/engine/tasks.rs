@@ -28,6 +28,22 @@ impl Engine {
         let real = project_folder(body)?;
         let track = self.may_track(&real);
         let mut checks = crate::first_project::checks(&real, &track);
+        // The usual tools of its kinds that this machine has and agents are not shown yet: a check has no network.
+        let kinds = crate::first_project::kind_names(&real);
+        if let (false, Some(home), Ok(settings)) = (
+            kinds.is_empty(),
+            crate::paths::user_home(),
+            crate::settings::Settings::load(),
+        ) {
+            let agent = self.agent_for(&real.to_string_lossy());
+            checks.extend(crate::doctor::sandbox_tools_checks(
+                &settings,
+                &agent,
+                &home,
+                &self.home,
+                Some(&kinds),
+            ));
+        }
         if let Err(why) = self.login_in(&real) {
             checks.insert(
                 0,
@@ -707,7 +723,8 @@ impl Engine {
             )
         })?;
         self.drop_task_lives(task_id);
-        self.drop_task_copies(task_id);
+        // Its check copy's build output seeds the first check of the project's next tasks.
+        self.keep_as_seed(task_id);
         let tidied = self.tidy_merged(
             &task,
             Path::new(project["path"].as_str().unwrap_or("")),

@@ -1,6 +1,6 @@
 //! A project's check: one command the person sets for a project (its tests, a linter, a spell check, a build:
 //! anything that ends with 0 when the work is fine). Workroom runs it itself after each turn of the author that
-//! committed work, and when the person asks. It runs in a sandbox of its own, on the files of the task's commit (not
+//! committed work, and when the person asks; a project can have it run only when asked (`check_when`). It runs in a sandbox of its own, on the files of the task's commit (not
 //! its worktree: see `check_copy`), with no network and no sign-in, and with the agent's tool folders, so its result is
 //! Workroom's evidence and not the agent's word. Each result is tied to the commit it ran on.
 //!
@@ -19,6 +19,77 @@ const MAX_COMMAND: usize = 2000;
 /// The most folders a check carries in, and the longest path of one.
 const MAX_CARRY: usize = 20;
 const MAX_CARRY_PATH: usize = 200;
+/// The most entries a new check copy is seeded with ([`Engine::seed_check_copy`]).
+const MAX_SEED_ENTRIES: u64 = 1_000_000;
+
+/// The name of a project's seed among the check copies.
+fn seed_key(project: i64) -> String {
+    format!("s{project}")
+}
+
+/// Give `rel` below `to` (a folder this program made, empty there) the entries of `rel` below `from` as second names:
+/// folders made anew, files as hard links, links as links with the same text, nothing else. No link is followed on
+/// the way to `rel` or inside it. Ends after `left` entries.
+fn link_tree(from: &Path, to: &Path, rel: &str, left: &mut u64) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    let mut on_the_way = PathBuf::new();
+    for part in Path::new(rel)
+        .parent()
+        .into_iter()
+        .flat_map(Path::components)
+    {
+        on_the_way.push(part);
+        if !std::fs::symlink_metadata(from.join(&on_the_way))?.is_dir() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "not a folder on the way",
+            ));
+        }
+        let made = to.join(&on_the_way);
+        match std::fs::symlink_metadata(&made) {
+            Ok(m) if m.is_dir() => {}
+            Ok(_) => {
+                return Err(Error::new(
+                    ErrorKind::InvalidInput,
+                    "not a folder on the way",
+                ))
+            }
+            Err(_) => std::fs::create_dir(&made)?,
+        }
+    }
+    fn walk(src: &Path, dst: &Path, left: &mut u64) -> std::io::Result<()> {
+        *left = left
+            .checked_sub(1)
+            .ok_or_else(|| Error::other("too many entries"))?;
+        let meta = std::fs::symlink_metadata(src)?;
+        if meta.is_dir() {
+            std::fs::create_dir(dst)?;
+            for entry in std::fs::read_dir(src)? {
+                let name = entry?.file_name();
+                walk(&src.join(&name), &dst.join(&name), left)?;
+            }
+        } else if meta.is_file() {
+            std::fs::hard_link(src, dst)?;
+        } else if meta.is_symlink() {
+            std::os::unix::fs::symlink(std::fs::read_link(src)?, dst)?;
+        }
+        Ok(())
+    }
+    walk(&from.join(rel), &to.join(rel), left)
+}
+
+/// When a project's check runs by itself: `turn`, after each turn of the author that moved the task's commit (the
+/// default), or `asked`, only when the person asks for it (the task's Run the check). A check that takes long, or that
+/// is only wanted before the work is handed on, is then run when it is wanted.
+pub(super) const CHECK_WHEN: [&str; 2] = ["turn", "asked"];
+
+/// A project's [`CHECK_WHEN`]: what its row says, `turn` when it says nothing.
+pub(super) fn check_when(project: &Value) -> &str {
+    match project["check_when"].as_str() {
+        Some("asked") => "asked",
+        _ => "turn",
+    }
+}
 
 /// The folders a project's check carries in from the worktree, as the person wrote them (by commas or lines), each a
 /// path below the project's top: no `..`, no `.git`, not absolute. Doubles go. Empty is none.
@@ -50,6 +121,37 @@ pub(super) fn carry_paths(text: &str) -> Result<Vec<String>, String> {
         return Err(format!("a check carries in at most {MAX_CARRY} folders"));
     }
     Ok(out)
+}
+
+/// Said after a check that ended with 127: where the sandbox finds programs, and where to look for one it does not.
+const NOT_THERE: &str =
+    " in the check's sandbox, which shows the system's /usr and the folders of agent.tools; \
+     `workroom doctor` names tools of this machine that agents are not shown";
+
+/// Words that programs print when they wanted the network and found none, in small letters.
+const NO_NETWORK: [&str; 10] = [
+    "could not resolve host",
+    "temporary failure in name resolution",
+    "name or service not known",
+    "network is unreachable",
+    "enotfound",
+    "eai_again",
+    "getaddrinfo",
+    "failed to connect to",
+    "no matching package named",
+    "attempting to make an http request, but --offline",
+];
+
+/// When a failed check's output says that it wanted the network: what that means here. A check has no network, so
+/// what it downloads must be in its sandbox already.
+pub(super) fn offline_hint(output: &str) -> Option<String> {
+    let low = output.to_lowercase();
+    NO_NETWORK.iter().any(|w| low.contains(w)).then(|| {
+        "; its output says it wanted the network, which a check does not have: what it downloads must be in the \
+         sandbox already (folders the check carries in, or a read-only package cache in agent.extra_ro; \
+         `workroom doctor` names the caches of this machine that agents are not shown)"
+            .to_string()
+    })
 }
 
 /// The end of a text, cut on a character, with what was cut said in front.
@@ -141,6 +243,34 @@ impl Engine {
                 ))
             }
         };
+        // When it runs by itself, when it is sent: after each turn that moved the commit, or only when asked.
+        let when = match &body["when"] {
+            Value::Null => None,
+            Value::String(w) if CHECK_WHEN.contains(&w.as_str()) => Some(w.clone()),
+            _ => return Err(no(400, format!("when is one of {}", CHECK_WHEN.join(", ")))),
+        };
+        if let Some(when) = when.filter(|w| check_when(&project) != w.as_str()) {
+            self.db(|c| {
+                db::exec(
+                    c,
+                    "UPDATE projects SET check_when = ?1 WHERE id = ?2",
+                    params![when, project_id],
+                )
+            })?;
+            self.rec(
+                "person",
+                "project.check_when",
+                &format!("project/{project_id}"),
+                json!({"project": project_id, "when": when}),
+            )
+            .map_err(|e| {
+                no(
+                    500,
+                    format!("the change could not be written to the record: {e}"),
+                )
+            })?;
+            self.emit(0, 0, "state", json!({"project": project_id}));
+        }
         if let Some(carry) = carry.filter(|c| project["check_carry"].as_str() != Some(c.as_str())) {
             self.db(|c| {
                 db::exec(
@@ -241,6 +371,13 @@ impl Engine {
         };
         // A question to a finished task that changed nothing leaves it finished, with nothing new to check.
         if TaskState::is_closed(&task) {
+            return;
+        }
+        // A project whose check runs only when the person asks for it.
+        let asked_only = self
+            .row("projects", task["project_id"].as_i64().unwrap_or(0))
+            .is_ok_and(|p| check_when(&p) == "asked");
+        if asked_only {
             return;
         }
         let head =
@@ -549,19 +686,23 @@ impl Engine {
                 exit_code: Some(code),
                 output,
                 why: format!(
-                    "it ended with {code}: a program it names {}, so nothing was checked",
+                    "it ended with {code}: a program it names {}, so nothing was checked{}",
                     if code == 127 {
                         "is not there"
                     } else {
                         "could not be started"
-                    }
+                    },
+                    if code == 127 { NOT_THERE } else { "" }
                 ),
             },
             Outcome::Program(code) => CheckEnd {
                 state: "failed",
+                why: format!(
+                    "it ended with {code}{}",
+                    offline_hint(&output).unwrap_or_default()
+                ),
                 exit_code: Some(code),
                 output,
-                why: format!("it ended with {code}"),
             },
             Outcome::Fence(why) => CheckEnd {
                 state: "error",
@@ -691,7 +832,11 @@ impl Engine {
             return Err("the worktree has no commit".into());
         }
         let (copy, index) = self.check_copy_paths(key);
+        let fresh = std::fs::symlink_metadata(&copy).is_err();
         crate::fsutil::private_dir(&copy)?;
+        if fresh {
+            self.seed_check_copy(key, worktree, &copy);
+        }
         if worktree::check_copy(worktree, head, &copy, &index).is_ok() {
             return Ok(copy);
         }
@@ -699,6 +844,87 @@ impl Engine {
         crate::fsutil::private_dir(&copy)?;
         worktree::check_copy(worktree, head, &copy, &index)?;
         Ok(copy)
+    }
+
+    /// Give a task's new check copy (`tN`, made empty just now) the build output of its project's seed: the check copy
+    /// of the project's task that was merged last, kept at its merge (`sP`). Only what the seed's ignore rules leave
+    /// out is taken (its build output), not what the project carries in from a worktree (installed packages are the
+    /// task's own), each file as a second name of the seed's (a hard link: no byte is copied, and no disk is used).
+    /// Nothing writes into a check copy's files where they are: a check's results come back as new files moved into
+    /// place, and git and the carrying in remove a file before they write it, so a file changed in one copy is a new
+    /// file there and the other copy keeps its own. Anything that goes wrong leaves the copy empty, as it was: the
+    /// check then builds from nothing, as before.
+    fn seed_check_copy(&self, key: &str, worktree: &Path, copy: &Path) {
+        let Some(task_id) = key.strip_prefix('t').and_then(|n| n.parse::<i64>().ok()) else {
+            return;
+        };
+        let Some(project) = self.row("tasks", task_id).ok().and_then(|t| {
+            self.row("projects", t["project_id"].as_i64().unwrap_or(0))
+                .ok()
+        }) else {
+            return;
+        };
+        let carry = carry_paths(project["check_carry"].as_str().unwrap_or("")).unwrap_or_default();
+        let _held = lock(&self.seeding);
+        let (seed, seed_index) =
+            self.check_copy_paths(&seed_key(project["id"].as_i64().unwrap_or(0)));
+        if !seed.is_dir() || !seed_index.is_file() {
+            return;
+        }
+        let Ok(ignored) = worktree::ignored_in_copy(worktree, &seed, &seed_index) else {
+            return;
+        };
+        let mut left = MAX_SEED_ENTRIES;
+        for rel in ignored {
+            let rel = rel.trim_end_matches('/');
+            let carried = carry.iter().any(|c| {
+                rel == c || rel.starts_with(&format!("{c}/")) || c.starts_with(&format!("{rel}/"))
+            });
+            if carried || rel.is_empty() {
+                continue;
+            }
+            if link_tree(&seed, copy, rel, &mut left).is_err() {
+                if let Ok(top) = fence::sys::open_dir_readable(copy) {
+                    let _ = fence::remove::empty_dir(&top);
+                }
+                return;
+            }
+        }
+    }
+
+    /// At a task's merge: its check copy becomes its project's seed ([`Engine::seed_check_copy`]), in place of the
+    /// one before, and its other copies go. A copy whose check runs now is not kept.
+    pub(super) fn keep_as_seed(&self, task_id: i64) {
+        let project = self
+            .row("tasks", task_id)
+            .ok()
+            .and_then(|t| t["project_id"].as_i64())
+            .unwrap_or(0);
+        let (copy, index) = self.check_copy_paths(&format!("t{task_id}"));
+        if project != 0
+            && !lock(&self.checking).contains_key(&task_id)
+            && copy.is_dir()
+            && index.is_file()
+        {
+            let key = seed_key(project);
+            let old = format!("{key}-old");
+            let (seed, seed_index) = self.check_copy_paths(&key);
+            let (old_seed, old_index) = self.check_copy_paths(&old);
+            self.drop_check_copy(&old);
+            {
+                let _held = lock(&self.seeding);
+                let _ = std::fs::rename(&seed, &old_seed);
+                let _ = std::fs::rename(&seed_index, &old_index);
+                if std::fs::rename(&copy, &seed).is_ok()
+                    && std::fs::rename(&index, &seed_index).is_err()
+                {
+                    // A seed without its index cannot say what is build output: it is not used.
+                    let _ = std::fs::rename(&seed, &copy);
+                }
+            }
+            self.drop_check_copy(&old);
+        }
+        self.drop_task_copies(task_id);
     }
 
     fn check_copy_paths(&self, key: &str) -> (PathBuf, PathBuf) {
@@ -759,6 +985,10 @@ impl Engine {
             let name = entry.file_name().to_string_lossy().into_owned();
             let number = name.strip_prefix('p').unwrap_or("");
             if !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()) {
+                self.drop_check_copy(&name);
+            }
+            // A seed a merge was putting in its place when this program ended.
+            if name.starts_with('s') && name.ends_with("-old") {
                 self.drop_check_copy(&name);
             }
         }
@@ -878,5 +1108,57 @@ mod tests {
             t.ends_with(" end") && t.contains("bytes before this not shown"),
             "{t}"
         );
+    }
+
+    #[test]
+    fn a_check_that_wanted_the_network_is_told_it_has_none() {
+        for said in [
+            "error: no matching package named `serde` found\nlocation searched: registry `crates-io`",
+            "npm ERR! request to https://registry.npmjs.org/x failed, reason: getaddrinfo EAI_AGAIN",
+            "fatal: unable to access 'https://example.invalid/': Could not resolve host: example.invalid",
+        ] {
+            let hint = offline_hint(said).expect(said);
+            assert!(hint.contains("a check does not have"), "{hint}");
+        }
+        assert!(offline_hint("test result: FAILED. 1 passed; 2 failed").is_none());
+    }
+
+    #[test]
+    fn a_seeded_tree_is_second_names_of_files_and_follows_no_link() {
+        use std::os::unix::fs::MetadataExt;
+        let base = std::env::temp_dir().join(format!("workroom-seed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (from, to) = (base.join("seed"), base.join("copy"));
+        std::fs::create_dir_all(from.join("a/target/deps")).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        std::fs::write(from.join("a/target/deps/lib.rlib"), "built").unwrap();
+        std::os::unix::fs::symlink("deps/lib.rlib", from.join("a/target/latest")).unwrap();
+        let mut left = 100;
+        link_tree(&from, &to, "a/target", &mut left).unwrap();
+        let (s, d) = (
+            std::fs::metadata(from.join("a/target/deps/lib.rlib")).unwrap(),
+            std::fs::metadata(to.join("a/target/deps/lib.rlib")).unwrap(),
+        );
+        assert_eq!((s.ino(), s.nlink()), (d.ino(), 2), "one file, two names");
+        assert_eq!(
+            std::fs::read_link(to.join("a/target/latest")).unwrap(),
+            Path::new("deps/lib.rlib")
+        );
+        assert_eq!(left, 100 - 4);
+        // A file replaced in the copy, as a check's results come back, leaves the seed's as it was.
+        std::fs::write(base.join("new"), "rebuilt").unwrap();
+        std::fs::rename(base.join("new"), to.join("a/target/deps/lib.rlib")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(from.join("a/target/deps/lib.rlib")).unwrap(),
+            "built"
+        );
+        // A link on the way in the seed is not followed, and a limit ends the seeding.
+        std::os::unix::fs::symlink(&from, from.join("b")).unwrap();
+        assert!(link_tree(&from, &to, "b/a/target", &mut 100).is_err());
+        assert!(!to.join("b").exists());
+        std::fs::create_dir_all(base.join("other")).unwrap();
+        assert!(link_tree(&from, &base.join("other"), "a", &mut 2).is_err());
+        assert!(link_tree(&from, &base.join("other"), "a/target/deps", &mut 2).is_ok());
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

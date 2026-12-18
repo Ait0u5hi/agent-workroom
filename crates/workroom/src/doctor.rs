@@ -494,6 +494,7 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
     let no_sign_in_needed = settings::Agents::of(settings, user_home.as_deref(), &data)
         .ok()
         .and_then(|agents| new_work_needs_no_sign_in(&agents, &settings.project_dirs()));
+    let mut entry = None;
     match agent::entry::agent_from_lookup(
         user_home.as_deref(),
         &data,
@@ -536,10 +537,14 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
                 set.as_deref(),
                 no_sign_in_needed.as_deref(),
             ));
+            entry = Some(agent);
         }
     }
     out.extend(key_accounts(settings, user_home.as_deref(), &data));
     // The agents a task may choose (agent.kinds): one whose program is not found is left out, not a failure.
+    let mut other_kinds = entry
+        .as_ref()
+        .is_some_and(|a| a.kind != agent::kinds::AgentKind::Claude);
     match settings::task_agents(settings, user_home.as_deref(), &data) {
         Err(why) => out.push(check("more agents", Status::Fail, why, vec![])),
         Ok((_, left_out)) if !left_out.is_empty() => out.push(check(
@@ -550,6 +555,9 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
         )),
         Ok((choices, _)) if !choices.is_empty() => {
             let mut kinds: Vec<&str> = choices.keys().map(|(_, k)| k.as_str()).collect();
+            other_kinds |= kinds
+                .iter()
+                .any(|k| *k != agent::kinds::AgentKind::Claude.word());
             kinds.sort_unstable();
             kinds.dedup();
             out.push(check(
@@ -560,6 +568,12 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
             ))
         }
         Ok(_) => {}
+    }
+    if let (Some(agent), Some(home)) = (&entry, user_home.as_deref()) {
+        out.extend(sandbox_tools_checks(settings, agent, home, &data, None));
+        if other_kinds {
+            out.extend(crate::sandbox_tools::home_note(&agent.extra_ro));
+        }
     }
     out.extend(budget_checks(settings, user_home.as_deref(), &data));
     match settings::port(port, settings) {
@@ -582,6 +596,43 @@ pub fn configured(settings: &Settings, home: Option<&Path>, port: Option<u16>) -
         }),
     }
     out
+}
+
+/// The tools and package caches found on this machine that agents are not shown yet, with the settings that show
+/// them (`sandbox_tools`). An offer the agent's own rules would refuse is not made.
+/// `kinds` keeps what is for those kinds of project only (the first-project checks).
+pub fn sandbox_tools_checks(
+    settings: &Settings,
+    agent: &agent::entry::AgentEntry,
+    home: &Path,
+    data: &Path,
+    kinds: Option<&[&str]>,
+) -> Vec<Check> {
+    use crate::sandbox_tools::{checks, look, Machine, Shown};
+    let accounts = settings::accounts_of(settings, Some(home), data, &[]).unwrap_or_default();
+    let kept = settings::kept_places(&accounts, &|name| settings.var(name));
+    let var = |name: &str| std::env::var(name).ok();
+    let found = look(&Machine { home, var: &var });
+    let allowed = |var: &str, value: &str| {
+        agent::entry::agent_from_lookup(
+            Some(home),
+            data,
+            &|name| {
+                if name == var {
+                    Some(value.to_string())
+                } else {
+                    settings.var(name)
+                }
+            },
+            &kept,
+        )
+        .map(|_| ())
+    };
+    let shown = Shown {
+        tools: &agent.tools,
+        extra_ro: &agent.extra_ro,
+    };
+    checks(&found, &shown, kinds, &allowed, "workroom config set")
 }
 
 /// The budgets of the settings file, one line each: what it limits, and, for one in `usd` or `tokens` on an

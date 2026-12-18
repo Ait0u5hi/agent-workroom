@@ -1,5 +1,21 @@
 [
   {
+    "id": "2026-12-18-check-when-asked",
+    "date": "2026-12-18",
+    "title": "Run a project's check only when you ask",
+    "body": "In a project's settings, under Check after each turn, Only when asked leaves the check to Run the check on a task, for a check that takes long. A task's first check now starts from the build output of the project's last merged task, not from nothing.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-18-sandbox-tools",
+    "date": "2026-12-18",
+    "title": "Tools for the sandbox, found for you",
+    "body": "Setup and Add project now name the toolchains and package caches this machine has that agents and checks are not shown (Rust, cargo's packages, Node.js, npm's cache, Playwright's browsers), with the exact setting that shows them read-only.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-new-task-attachments",
     "date": "2026-12-18",
     "title": "Attach files to a new task, PDFs too",

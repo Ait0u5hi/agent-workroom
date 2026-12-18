@@ -1,6 +1,7 @@
 # Contributing
 
-1. Clone the repository and run `make setup` once. It turns on the git hooks for that clone. You need `git`, `make`,
+1. Clone the repository and run `make setup` once. It turns on the git hooks for that clone, and for every worktree
+   of it (they share the clone's settings); `make ci` refuses a clone without them and says so. You need `git`, `make`,
    a C compiler, Python 3.10 or newer, and Rust through `rustup` (the version is in `rust-toolchain.toml`).
    The sandbox and its tests need Linux with `bubblewrap`, `socat` and a systemd user session. On Ubuntu 24.04, programs
    may not make user namespaces by default, which bubblewrap needs; `scripts/ci_install_sandbox.sh` shows the setting.

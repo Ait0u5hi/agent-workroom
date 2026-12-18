@@ -7,7 +7,9 @@
 //! is).
 //!
 //! What they do not do: say which programs or packages the project's work needs, or whether an agent can reach them.
-//! That is the person's to know and to set (`agent.tools`, `agent.egress`).
+//! That is the person's to know and to set (`agent.tools`, `agent.egress`). For the kinds of project it knows, the
+//! page adds what this machine has of their usual tools and package caches that agents are not shown yet
+//! (`sandbox_tools`), with the setting that shows them.
 
 use std::path::Path;
 
@@ -71,6 +73,11 @@ pub fn checks(dir: &Path, track: &Result<(), String>) -> Vec<Check> {
     };
     out.extend(check_packages(&kinds));
     out
+}
+
+/// The kinds of project the folder looks like, by name ("Rust", "Node.js").
+pub fn kind_names(dir: &Path) -> Vec<&'static str> {
+    kinds(dir).iter().map(|k| k.name).collect()
 }
 
 fn kinds(dir: &Path) -> Vec<&'static Kind> {

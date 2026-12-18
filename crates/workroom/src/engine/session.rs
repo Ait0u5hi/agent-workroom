@@ -612,7 +612,7 @@ impl Engine {
         if !claude {
             // This program's home folder is its own (above), not the sandbox's, where a read-only bind of a tool's
             // packages is put (`/tmp/home/.cargo/registry`): such a tool is told the place with its own variable.
-            for (name, value) in tool_homes(&agent.extra_ro) {
+            for (name, value) in crate::sandbox_tools::tool_homes(&agent.extra_ro) {
                 env.insert(name.to_string(), value);
             }
         }
@@ -977,28 +977,6 @@ fn holds_nothing(
     held.len() as u64 <= BLANK_READ && held.iter().all(u8::is_ascii_whitespace)
 }
 
-/// Tools that look for their folder in `HOME` unless a variable of their own names it, and that folder's name there.
-/// Java's tools (Gradle, Maven) go by the sandbox's user entry, whose home folder is the sandbox's, so they need none.
-const TOOL_HOMES: [(&str, &str); 2] = [("CARGO_HOME", ".cargo"), ("RUSTUP_HOME", ".rustup")];
-
-/// The variables that send a tool to its folder in the sandbox's home folder ([`fence::bwrap::SANDBOX_HOME`]), for an
-/// agent whose `HOME` is its own folder: one for each tool a read-only bind (`agent.extra_ro`) is put in, and none
-/// for the others, so a tool is not sent to an empty place. Claude Code's `HOME` is that folder already. The bind
-/// cannot go in the agent's own folder instead: the sandbox lets that one be written, and the fence refuses a bind
-/// inside it.
-pub(super) fn tool_homes(binds: &[(String, String)]) -> Vec<(&'static str, String)> {
-    TOOL_HOMES
-        .iter()
-        .filter_map(|(name, dir)| {
-            let home = Path::new(fence::bwrap::SANDBOX_HOME).join(dir);
-            binds
-                .iter()
-                .any(|(_, to)| Path::new(to).starts_with(&home))
-                .then(|| (*name, home.to_string_lossy().into_owned()))
-        })
-        .collect()
-}
-
 /// What the Sandbox tab and the record say about the wall of an agent other than Claude Code.
 fn acp_wall_lines(
     name: &str,
@@ -1125,7 +1103,6 @@ pub(crate) fn login_place(
 mod tests {
     use super::{
         acp_wall_lines, fence_of, holds_nothing, login_folder, login_place, no_proxy_with_messages,
-        tool_homes,
     };
     use agent::kinds::AgentKind;
     use agent::rules::{Answer, Rules};
@@ -1316,29 +1293,5 @@ mod tests {
             .unwrap();
         assert!(!holds_nothing(&fd, name, &seen));
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A bind of a tool's packages in the sandbox's home folder names that tool's folder; other binds name nothing.
-    #[test]
-    fn a_bind_in_the_sandbox_home_names_its_tools_folder() {
-        let bind = |to: &str| ("/srv/x".to_string(), to.to_string());
-        assert_eq!(
-            tool_homes(&[bind("/tmp/home/.cargo/registry"), bind("/opt/tool")]),
-            vec![("CARGO_HOME", "/tmp/home/.cargo".to_string())]
-        );
-        assert_eq!(
-            tool_homes(&[bind("/tmp/home/.rustup"), bind("/tmp/home/.cargo/git")]),
-            vec![
-                ("CARGO_HOME", "/tmp/home/.cargo".to_string()),
-                ("RUSTUP_HOME", "/tmp/home/.rustup".to_string())
-            ]
-        );
-        // By whole names: a folder that only starts like one is not it.
-        assert!(tool_homes(&[
-            bind("/tmp/home/.cargo-old/registry"),
-            bind("/tmp/home/x/.cargo")
-        ])
-        .is_empty());
-        assert!(tool_homes(&[]).is_empty());
     }
 }

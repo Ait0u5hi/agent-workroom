@@ -639,6 +639,9 @@ pub struct Engine {
     consent_word: Mutex<Option<(Seen, Option<crate::consent::Last>)>>,
     /// Tasks whose check runs now, each with who asked for another meanwhile (the person, or Workroom), if anyone.
     checking: Mutex<HashMap<i64, Option<String>>>,
+    /// Held while a new check copy is seeded from its project's seed, and while a merge puts a new seed in its place
+    /// (`check.rs`): a copy is never seeded from two seeds at once.
+    seeding: Mutex<()>,
     /// What each agent said it offers, at Workroom's start or in a turn, by the agent's name, program and words, as
     /// the `agent_offers` table keeps it (see `probe`).
     offers: Mutex<probe::Offers>,
@@ -774,6 +777,7 @@ impl Engine {
             record_checked: Mutex::new(None),
             consent_word: Mutex::new(None),
             checking: Mutex::new(HashMap::new()),
+            seeding: Mutex::new(()),
             offers: Mutex::new(probe::Offers::default()),
             agents: Mutex::new(agents),
             flowing: Mutex::new(HashSet::new()),

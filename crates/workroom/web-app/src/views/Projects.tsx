@@ -8,7 +8,8 @@ import { openProjectSettings } from "./Settings";
 
 // A project's check, in short: the command, or that there is none, and the way to its settings, where it is changed.
 function CheckSummary({ p }: { p: any }) {
-  const more = [p.check_prepare ? `prepares with ${p.check_prepare}` : "", p.check_carry ? `carries ${p.check_carry}` : ""].filter(Boolean).join("; ");
+  const more = [p.check_when === "asked" ? "runs only when asked" : "", p.check_prepare ? `prepares with ${p.check_prepare}` : "",
+    p.check_carry ? `carries ${p.check_carry}` : ""].filter(Boolean).join("; ");
   return (
     <div className="check-box">
       <div className="row check-row">

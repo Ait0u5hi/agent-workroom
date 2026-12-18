@@ -100,6 +100,7 @@ pub const ACTIONS: &[Action] = &[
         "project.check_carry",
         "set what the check carries in to {carry}",
     ),
+    a("project.check_when", "set when the check runs to {when}"),
     a(
         "project.rule_removed",
         "took back an \"always allow\" of {tool} in a project",

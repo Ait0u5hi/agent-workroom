@@ -149,6 +149,15 @@ try {
   await b.type("#ps-check-carry", "node_modules, web/vendor/"); await b.click("#ps-check-save");
   await b.until("document.querySelector('#ps-check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
   ok(true, "beside it, the folders the check carries in from the work are kept, tidied");
+  // When the check runs by itself: after each turn, or only when asked (Run the check on a task).
+  await b.click("#ps-check-asked"); await b.click("#ps-check-save");
+  await b.until("/runs it when you ask/.test(document.querySelector('#toast').textContent)", "the check to be set to run when asked");
+  ok(await b.evaluate("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_when)") === "asked"
+    && /project\.check_when/.test(await b.evaluate("fetch('/api/record?limit=50').then((r) => r.text())")),
+    "the check can be set to run only when asked, beside the command, and the record says so");
+  await b.click("#ps-check-asked"); await b.click("#ps-check-save");
+  await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.projects[0].check_when === 'turn')", "the check to run after each turn again");
+  ok(true, "and back to after each turn");
   await b.click("#ps-close");
   await b.until("/test -f a.txt/.test(document.querySelector('#project-table .p-check')?.innerText ?? '')", "the row to show the check");
   ok(/test -f a\.txt\s*Change/.test(await b.text("#project-table .p-check")) && /carries node_modules,web\/vendor/.test(await b.text("#project-table .p-check")), "the project's row then shows the check in short, with Change", await b.text("#project-table .p-check"));
@@ -171,7 +180,7 @@ try {
   await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
   // The settings of the table a project may set, and beside them its check's three boxes (`check.*`).
   ok(await b.evaluate("document.querySelectorAll('#project-settings .setting:not([data-key^=\"check.\"])').length") === 10
-    && await b.evaluate("document.querySelectorAll('#project-settings #ps-check .setting[data-key^=\"check.\"]').length") === 3 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
+    && await b.evaluate("document.querySelectorAll('#project-settings #ps-check .setting[data-key^=\"check.\"]').length") === 4 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
     "a project's settings list what it may set and, where it sets nothing, what every project has", await b.text("#ps-body"));
   await b.click('#ps-body [data-key="rules.commands"] button[data-value="allow"]');
   await b.until("/this project's own/.test(document.querySelector('#ps-body [data-key=\"rules.commands\"]').textContent)", "the project's rule to be saved");

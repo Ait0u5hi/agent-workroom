@@ -175,8 +175,14 @@ Such a folder is shown where tools look in the sandbox's home folder, `/tmp/home
 Claude Code's home folder there. Another agent's home folder is its own folder of the session, where no bind may go
 because the agent writes it, so a tool that finds its folder by `HOME` is told the place with its own variable instead:
 `CARGO_HOME=/tmp/home/.cargo` when a bind is in `/tmp/home/.cargo`, `RUSTUP_HOME=/tmp/home/.rustup` when one is in
-`/tmp/home/.rustup`, and neither otherwise. Java's tools (Gradle, Maven) go by the sandbox's user entry, whose home is
-`/tmp/home`, and need none. An account whose sign-in file is not there runs
+`/tmp/home/.rustup`, `npm_config_cache=/tmp/home/.npm` when one is in `/tmp/home/.npm`,
+`PLAYWRIGHT_BROWSERS_PATH=/tmp/home/.cache/ms-playwright` when one is in `/tmp/home/.cache/ms-playwright`, and none
+otherwise. Java's tools (Gradle, Maven) go by the sandbox's user entry, whose home is
+`/tmp/home`, and need none. `workroom doctor` (and the Setup page) says this when such an agent may run and a bind in
+`/tmp/home` has no variable pointing at it. It also names the usual tools and package caches this machine has that
+agents are not shown (a Rust toolchain of rustup, cargo's packages, a Node.js on Workroom's `PATH`, npm's cache,
+Playwright's browsers, a browser that is a snap and cannot start in the sandbox), each judged by these rules first,
+with the exact `workroom config set` line that shows them read-only; adding a project names the ones for its kind. An account whose sign-in file is not there runs
 with no sign-in, and the program says so; it is never given the default login in its stead. Workroom moves a task
 from one account to another in one case only, the one you set up: an account of `agent.fallback` that reached its
 usage limit (below). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in

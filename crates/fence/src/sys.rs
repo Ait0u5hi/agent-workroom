@@ -374,6 +374,28 @@ pub fn create_at(dir: impl AsFd, name: &OsStr, mode: u32) -> io::Result<std::fs:
     Ok(std::fs::File::from(fd))
 }
 
+/// Make the file `to` share the blocks of `from`, copy-on-write (`FICLONE`): its content becomes `from`'s whole, in
+/// one step, without the bytes being read or written, and a later write to either is not seen in the other. Only
+/// some file systems can (Btrfs, XFS, bcachefs, OCFS2), and only within one file system; the others say so with an
+/// error and leave `to` as it was.
+pub fn clone_file(to: &std::fs::File, from: &std::fs::File) -> io::Result<()> {
+    Ok(rustix::fs::ioctl_ficlone(to, from)?)
+}
+
+/// Does this error from [`clone_file`] say that the file system (or the pair of them) cannot clone at all, rather
+/// than that this one file could not be?
+pub fn is_clone_unsupported(e: &io::Error) -> bool {
+    [
+        Errno::OPNOTSUPP,
+        Errno::XDEV,
+        Errno::INVAL,
+        Errno::NOTTY,
+        Errno::NOSYS,
+    ]
+    .iter()
+    .any(|n| e.raw_os_error() == Some(n.raw_os_error()))
+}
+
 /// A new folder `name` in `dir` (the mode is cut by the umask).
 pub fn mkdir_at(dir: impl AsFd, name: &OsStr, mode: u32) -> io::Result<()> {
     one_name(name)?;
@@ -621,5 +643,21 @@ mod tests {
     fn a_data_pipe_refuses_more_than_it_can_take_without_blocking() {
         let err = data_pipe(&vec![b'x'; DATA_PIPE_MAX + 1]).expect_err("too much");
         assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+    }
+
+    /// This machine's file system either clones a file or says that it cannot, as [`is_clone_unsupported`] reads
+    /// it, so a hand-in here falls back to copying for the whole copy rather than asking for each file.
+    #[test]
+    fn a_file_system_clones_or_says_it_cannot() {
+        let base = std::env::temp_dir().join(format!("fence-sys-clone-{}", std::process::id()));
+        std::fs::create_dir_all(&base).expect("a folder");
+        std::fs::write(base.join("from"), b"bytes").expect("a file");
+        let from = std::fs::File::open(base.join("from")).expect("opens");
+        let to = std::fs::File::create(base.join("to")).expect("made");
+        match clone_file(&to, &from) {
+            Ok(()) => assert_eq!(std::fs::read(base.join("to")).expect("reads"), b"bytes"),
+            Err(e) => assert!(is_clone_unsupported(&e), "{e:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

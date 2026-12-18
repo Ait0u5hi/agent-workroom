@@ -37,6 +37,10 @@
 //!   copy is as it was handed in. Without a list nothing is ever overwritten or removed: files are only added.
 //!   Each host file is looked at once more in the moment before it is replaced or removed, so a change made on
 //!   the host while the copy ran is not lost either (what stays is the instant between that look and the step).
+//! - **A handed-in file is a file of its own.** [`copy_in`] asks the file system to clone a file's blocks
+//!   (copy-on-write, `FICLONE`, on Btrfs, XFS and the like) and copies its bytes where it cannot. Either way the
+//!   work copy gets a new file of this user's, with the mode and time set as for a copied one; a write on either
+//!   side is not seen on the other. The bytes count against the limit the same way.
 //! - **The two folders are apart.** A work copy inside the host folder, or the reverse, is refused: one would
 //!   be read into the other.
 //!
@@ -55,7 +59,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs::File;
-use std::io::{self, Read, Write};
+use std::io::{self, Read, Seek, Write};
 use std::os::fd::OwnedFd;
 use std::path::Path;
 
@@ -329,6 +333,47 @@ fn pour(from: &mut File, to: &mut File, budget: &mut u64) -> io::Result<u64> {
     }
 }
 
+/// How a file's bytes are cloned (`sys::clone_file`); a test names a stand-in.
+type CloneFn = fn(&File, &File) -> io::Result<()>;
+
+/// Copy `from`, just opened, whole into `to`, new and empty, taking the bytes off `budget` as [`pour`] does. Where
+/// `*clone` is set, the file system is first asked to clone the blocks (copy-on-write, `FICLONE`): no byte is read
+/// or written, and `to` is still a file of its own, which a later write on either side does not reach. Where it
+/// cannot, `to` is emptied again and the bytes are poured. An answer that the file system cannot clone at all turns
+/// `*clone` off for the rest of the copy. Neither way changes what is made: the same bytes, in a new file of this
+/// user's, whose mode and time are set after.
+fn copy_whole(
+    from: &mut File,
+    to: &mut File,
+    budget: &mut u64,
+    clone: &mut bool,
+    clone_fn: CloneFn,
+) -> io::Result<u64> {
+    if *clone && from.metadata()?.len() <= *budget {
+        match clone_fn(to, from) {
+            Ok(()) => {
+                // The size cloned, which may have grown since it was looked at.
+                let n = to.metadata()?.len();
+                if n > *budget {
+                    return Err(io::Error::other("more bytes than this copy may carry"));
+                }
+                *budget -= n;
+                return Ok(n);
+            }
+            Err(e) => {
+                if sys::is_clone_unsupported(&e) {
+                    *clone = false;
+                }
+                // A clone that failed may still have changed `to`: it is emptied before the bytes are poured.
+                to.set_len(0)?;
+                to.seek(io::SeekFrom::Start(0))?;
+                from.seek(io::SeekFrom::Start(0))?;
+            }
+        }
+    }
+    pour(from, to, budget)
+}
+
 fn same_content(a: &mut File, b: &mut File) -> io::Result<bool> {
     let (mut x, mut y) = (vec![0u8; CHUNK], vec![0u8; CHUNK]);
     loop {
@@ -364,6 +409,8 @@ struct InState {
     name_bytes: u64,
     max_name_bytes: u64,
     me: u32,
+    /// Files are cloned (copy-on-write) until the file system says it cannot ([`copy_whole`]).
+    clone: bool,
 }
 
 /// Fill the empty folder `work` from the folder `host` and return the hand-in list.
@@ -404,6 +451,7 @@ pub fn copy_in_as(
         name_bytes: 0,
         max_name_bytes: limits.max_name_bytes,
         me,
+        clone: true,
     };
     let mut stack = vec![Frame {
         src: host_fd,
@@ -505,8 +553,14 @@ fn in_step(
                 Err(e) => return Err(cannot("open", &rel, e)),
             };
             let mut to = sys::create_at(work, name, 0o600).map_err(|e| cannot("make", &rel, e))?;
-            let bytes =
-                pour(&mut from, &mut to, &mut st.budget).map_err(|e| cannot("copy", &rel, e))?;
+            let bytes = copy_whole(
+                &mut from,
+                &mut to,
+                &mut st.budget,
+                &mut st.clone,
+                sys::clone_file,
+            )
+            .map_err(|e| cannot("copy", &rel, e))?;
             sys::set_mode(&to, meta.mode & 0o777)
                 .map_err(|e| cannot("set the mode of", &rel, e))?;
             sys::set_mtime(&to, meta.mtime).map_err(|e| cannot("set the time of", &rel, e))?;
@@ -1809,6 +1863,137 @@ mod tests {
         );
         let leftovers = std::fs::read_dir(&base).expect("lists").count();
         assert_eq!(leftovers, 2, "no staging folder is left");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Two files in a scratch folder: `from`, holding `text` and opened to read, and `to`, new and empty.
+    fn pair(base: &Path, text: &[u8]) -> (File, File, PathBuf) {
+        std::fs::write(base.join("from"), text).expect("a file");
+        let from = File::open(base.join("from")).expect("opens");
+        let to = File::create(base.join("to")).expect("made");
+        (from, to, base.join("to"))
+    }
+
+    /// A clone that writes something else into the new file and then fails as a file system that cannot clone does.
+    fn unsupported(to: &File, _from: &File) -> io::Result<()> {
+        (&*to).write_all(b"half a clone")?;
+        Err(io::Error::from_raw_os_error(
+            Errno::OPNOTSUPP.raw_os_error(),
+        ))
+    }
+
+    /// The same, failing for this one file only.
+    fn failed_once(to: &File, _from: &File) -> io::Result<()> {
+        (&*to).write_all(b"half a clone")?;
+        Err(io::Error::from_raw_os_error(Errno::IO.raw_os_error()))
+    }
+
+    /// A clone that works: the new file gets the other's bytes, read through a handle of its own.
+    fn cloned(to: &File, from: &File) -> io::Result<()> {
+        let mut text = Vec::new();
+        from.try_clone()?.read_to_end(&mut text)?;
+        (&*to).write_all(&text)?;
+        // As a clone does, the source is read from no place of its own: the caller's offset is left at the start.
+        from.try_clone()?.seek(io::SeekFrom::Start(0))?;
+        Ok(())
+    }
+
+    fn never(_to: &File, _from: &File) -> io::Result<()> {
+        panic!("no clone was to be tried")
+    }
+
+    use rustix::io::Errno;
+
+    #[test]
+    fn a_clone_the_file_system_cannot_make_is_poured_instead_and_not_tried_again() {
+        let base = scratch("clone-no");
+        let (mut from, mut to, at) = pair(&base, b"the host's bytes\n");
+        let (mut budget, mut clone) = (1000, true);
+        let n =
+            copy_whole(&mut from, &mut to, &mut budget, &mut clone, unsupported).expect("copied");
+        assert_eq!(n, 17);
+        assert_eq!(budget, 1000 - 17);
+        assert!(!clone, "a file system that cannot clone is not asked again");
+        assert_eq!(std::fs::read(&at).expect("reads"), b"the host's bytes\n");
+        // Asked no more for the rest of the copy.
+        let (mut from, mut to, at) = pair(&base, b"two\n");
+        copy_whole(&mut from, &mut to, &mut budget, &mut clone, never).expect("copied");
+        assert_eq!(std::fs::read(&at).expect("reads"), b"two\n");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_clone_that_fails_for_one_file_leaves_nothing_of_it_and_is_tried_for_the_next() {
+        let base = scratch("clone-once");
+        let (mut from, mut to, at) = pair(&base, b"abc");
+        let (mut budget, mut clone) = (1000, true);
+        copy_whole(&mut from, &mut to, &mut budget, &mut clone, failed_once).expect("copied");
+        assert!(clone);
+        assert_eq!(std::fs::read(&at).expect("reads"), b"abc");
+        assert_eq!(budget, 997);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn a_cloned_file_counts_against_the_byte_limit_as_a_poured_one() {
+        let base = scratch("clone-limit");
+        let (mut from, mut to, at) = pair(&base, b"0123456789");
+        let (mut budget, mut clone) = (100, true);
+        assert_eq!(
+            copy_whole(&mut from, &mut to, &mut budget, &mut clone, cloned).expect("cloned"),
+            10
+        );
+        assert_eq!(budget, 90);
+        assert_eq!(std::fs::read(&at).expect("reads"), b"0123456789");
+        // A file larger than what is left is not cloned, and the copy is refused as a poured one is.
+        let (mut from, mut to, _) = pair(&base, b"0123456789");
+        let mut small = 5;
+        let err = copy_whole(&mut from, &mut to, &mut small, &mut clone, never).expect_err("over");
+        assert!(err.to_string().contains("more bytes"), "{err}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// What is handed in is a file of its own, this user's, with the host file's bytes, permission bits and time,
+    /// whether this machine's file system clones (copy-on-write) or not; an edit in the work copy does not reach the
+    /// host. (This machine's file system decides which way is taken: the stand-ins above test each.)
+    #[test]
+    fn a_handed_in_file_is_its_own_whether_cloned_or_poured() {
+        use std::os::unix::fs::MetadataExt;
+        let base = scratch("clone-real");
+        let (host, work) = (base.join("host"), base.join("work"));
+        std::fs::create_dir_all(host.join("d")).expect("folders");
+        std::fs::create_dir_all(&work).expect("folders");
+        let big: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+        std::fs::write(host.join("d/big.bin"), &big).expect("a file");
+        std::fs::set_permissions(
+            host.join("d/big.bin"),
+            std::fs::Permissions::from_mode(0o751),
+        )
+        .expect("mode");
+        std::fs::write(host.join("small.txt"), "x\n").expect("a file");
+        std::os::unix::fs::symlink("d/big.bin", host.join("link")).expect("a link");
+        let (_, report) = copy_in(&host, &work, &Limits::default()).expect("handed in");
+        assert_eq!((report.files, report.links, report.bytes), (2, 1, 300_002));
+        let (h, w) = (
+            std::fs::metadata(host.join("d/big.bin")).expect("host"),
+            std::fs::metadata(work.join("d/big.bin")).expect("work"),
+        );
+        assert_ne!(h.ino(), w.ino());
+        assert_eq!(w.uid(), sys::uid());
+        assert_eq!(w.mode() & 0o7777, 0o751);
+        assert_eq!((w.mtime(), w.mtime_nsec()), (h.mtime(), h.mtime_nsec()));
+        assert_eq!(std::fs::read(work.join("d/big.bin")).expect("reads"), big);
+        assert_eq!(
+            std::fs::read_link(work.join("link")).expect("a link"),
+            Path::new("d/big.bin")
+        );
+        let mut edit = std::fs::OpenOptions::new()
+            .write(true)
+            .open(work.join("d/big.bin"))
+            .expect("opens");
+        edit.write_all(b"agent").expect("writes");
+        drop(edit);
+        assert_eq!(std::fs::read(host.join("d/big.bin")).expect("reads"), big);
         let _ = std::fs::remove_dir_all(&base);
     }
 }

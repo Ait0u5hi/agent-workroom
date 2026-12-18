@@ -456,7 +456,7 @@ export function ProjectSettingsDialog() {
             })}
           </section>
         ))}
-        {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}`} p={project} /> : null}
+        {project ? <ProjectCheck key={`${project.id}\n${project.check_command}\n${project.check_prepare}\n${project.check_carry}\n${project.check_when}`} p={project} /> : null}
         <ProjectIntake key={`${v.project}:${v.intake ?? ""}`} id={v.project} name="This project" word={v.intake ?? ""} onSaved={(nv) => { setV(nv); afterSave(); }} />
         <ProjectAllowed id={v.project} list={v.allowed ?? []} reload={async () => setV(await api("GET", `/api/projects/${v.project}/settings`))} />
       </div>
@@ -478,13 +478,16 @@ function ProjectCheck({ p }: { p: any }) {
   const [command, setCommand] = useState(p.check_command ?? "");
   const [prepare, setPrepare] = useState(p.check_prepare ?? "");
   const [carry, setCarry] = useState(p.check_carry ?? "");
+  const [asked, setAsked] = useState(p.check_when === "asked");
   const [why, setWhy] = useState("");
-  const same = command.trim() === (p.check_command ?? "") && prepare.trim() === (p.check_prepare ?? "") && carry.trim() === (p.check_carry ?? "");
+  const same = command.trim() === (p.check_command ?? "") && prepare.trim() === (p.check_prepare ?? "") && carry.trim() === (p.check_carry ?? "")
+    && asked === (p.check_when === "asked");
   const save = async () => {
     setWhy("");
     try {
-      await api("POST", `/api/projects/${p.id}/check-command`, { command, prepare, carry });
-      toast(command.trim() ? "Saved: Workroom runs it after each turn of the agent." : "Saved: no check.");
+      await api("POST", `/api/projects/${p.id}/check-command`, { command, prepare, carry, when: asked ? "asked" : "turn" });
+      toast(!command.trim() ? "Saved: no check." : asked ? "Saved: Workroom runs it when you ask, with Run the check on a task."
+        : "Saved: Workroom runs it after each turn of the agent.");
       await loadState().catch(() => {});
       void queryClient.invalidateQueries({ queryKey: ["task"] });
     } catch (e) { setWhy((e as Error).message); }
@@ -502,6 +505,10 @@ function ProjectCheck({ p }: { p: any }) {
       {field("command", "Check command", "Any command that ends with 0 when the work is fine: tests, a linter, a build. Empty: no check.", command, setCommand, "e.g. make test (none)")}
       {field("prepare", "Prepare first", "Run before the check, such as an install or a build. When it fails, the check could not run: not the same as failing.", prepare, setPrepare, "e.g. npm ci (none)")}
       {field("carry", "Folders it needs from the work", "The check gets the commit's files only. Ignored folders it needs from the task's work copy, such as installed packages, separated by commas.", carry, setCarry, "e.g. node_modules (none)")}
+      <div className="setting" data-key="check.when">
+        <div className="setting-text"><label className="setting-label" htmlFor="ps-check-asked">Only when asked</label><div className="setting-help">Off: Workroom runs the check after each turn of the agent that committed work. On: only when you ask, with Run the check on a task, for a check that takes long.</div></div>
+        <div className="setting-control"><Switch id="ps-check-asked" checked={asked} onCheckedChange={(on) => { setAsked(on); setWhy(""); }} aria-label="Run the check only when asked" /></div>
+      </div>
       <div className="row"><span className="grow" /><button id="ps-check-save" type="button" disabled={same} onClick={() => void save()}>Save the check</button></div>
       {why && <p className="del small" role="alert">{why}</p>}
     </section>
