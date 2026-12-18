@@ -17,7 +17,7 @@ pub fn default_ok(
     let offered: Vec<String> = std::iter::once(own.word().to_string())
         .chain(chosen(every, accounts)?.into_iter().map(|c| match c {
             Chosen::Kind(k) => k.word().to_string(),
-            Chosen::Account(a) => a.id,
+            Chosen::Account(a) => a.id.clone(),
         }))
         .collect();
     if offered.iter().any(|w| w == word) {
@@ -79,6 +79,7 @@ pub fn accounts_of(
                 "an account of an open ACP agent needs its program".into()
             ));
         }
+        let acp = acp_own(kind, &text, user_home, data, &all).map_err(at)?;
         let server = account_server(kind, &text).map_err(at)?;
         if kind.needs_model_server() && server.is_none() {
             return Err(at(format!(
@@ -100,6 +101,7 @@ pub fn accounts_of(
             a.kind == kind
                 && a.login_dir == login_dir
                 && a.program == program
+                && a.acp == acp
                 && place(&a.server) == place(&server)
         }) {
             return Err(at(format!(
@@ -114,9 +116,49 @@ pub fn accounts_of(
             login_dir,
             program,
             server,
+            acp,
         });
     }
     Ok(out)
+}
+
+/// What an account of an open ACP agent (`acp`) names of its own (`args`, `egress`, `login_file`), each checked as
+/// `agent.args`, `agent.egress` and an account's sign-in are: a named profile of a program Workroom does not know.
+/// Another kind's program, words and places are Workroom's own, so for it these keys are refused, not ignored.
+fn acp_own(
+    kind: AgentKind,
+    text: &AccountText,
+    user_home: Option<&Path>,
+    data: &Path,
+    projects: &[PathBuf],
+) -> Result<agent::accounts::AcpOwn, String> {
+    let given = [
+        ("args", &text.args),
+        ("egress", &text.egress),
+        ("login_file", &text.login_file),
+    ];
+    if kind != AgentKind::Acp {
+        if let Some((key, _)) = given.iter().find(|(_, v)| !v.is_empty()) {
+            return Err(format!(
+                "{key} is for an account of an open ACP agent (kind = \"acp\"), whose program Workroom does not \
+                 know; {} is started with its own",
+                kind.name()
+            ));
+        }
+        return Ok(agent::accounts::AcpOwn::default());
+    }
+    let egress = proxy::parse_places(&text.egress).map_err(|why| format!("egress: {why}"))?;
+    let sign_in_file = match text.login_file.as_str() {
+        "" => None,
+        file => Some(agent::accounts::sign_in_file(
+            file, user_home, data, projects,
+        )?),
+    };
+    Ok(agent::accounts::AcpOwn {
+        args: text.args.split_whitespace().map(str::to_string).collect(),
+        egress,
+        sign_in_file,
+    })
 }
 
 /// Refuses an account whose login folder meets one of `projects`, the project folders a running Workroom knows
@@ -590,7 +632,7 @@ pub fn project_agents(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Chosen {
     Kind(AgentKind),
-    Account(Account),
+    Account(Box<Account>),
 }
 
 /// What a person may choose for a task besides the agent its project runs (`agent.kinds`), each once: kinds by their
@@ -608,7 +650,7 @@ pub fn chosen(
         .filter(|w| !w.is_empty())
     {
         let one = match accounts.iter().find(|a| a.id == word) {
-            Some(account) => Chosen::Account(account.clone()),
+            Some(account) => Chosen::Account(Box::new(account.clone())),
             None => {
                 let kind = AgentKind::parse(Some(word)).map_err(|why| {
                     format!(
@@ -670,13 +712,26 @@ pub fn value_for_account(
                 .collect::<Vec<_>>()
                 .join(","),
         ),
-        // An open ACP agent's account is a program of its own. The words, sign-in file and network list set for
-        // `agent.kind = "acp"` are another program's, so it is given none of them: no sign-in, no words after its
-        // program and no network, until an account can name its own.
-        "WORKROOM_AGENT_LOGIN_FILE" if account.kind == AgentKind::Acp => Some("none".into()),
-        "WORKROOM_AGENT_ARGS" | "WORKROOM_AGENT_EGRESS" if account.kind == AgentKind::Acp => {
-            Some(String::new())
-        }
+        // An open ACP agent's account is a program of its own, a named profile. The words, sign-in file and network
+        // list set for `agent.kind = "acp"` are another program's, so it is given none of them: only what the account
+        // names itself (`args`, `egress`, `login_file`), and nothing where it names nothing.
+        "WORKROOM_AGENT_LOGIN_FILE" if account.kind == AgentKind::Acp => Some(
+            account
+                .acp
+                .sign_in_file
+                .as_ref()
+                .map_or("none".into(), |f| f.to_string_lossy().into_owned()),
+        ),
+        "WORKROOM_AGENT_ARGS" if account.kind == AgentKind::Acp => Some(account.acp.args.join(" ")),
+        "WORKROOM_AGENT_EGRESS" if account.kind == AgentKind::Acp => Some(
+            account
+                .acp
+                .egress
+                .iter()
+                .map(|(h, p)| format!("{h}:{p}"))
+                .collect::<Vec<_>>()
+                .join(","),
+        ),
         "WORKROOM_AGENT_PROGRAM" if account.program.is_some() => account.program.clone(),
         "WORKROOM_AGENT_LOGIN_FILE" if account.login_dir.is_some() => account
             .login_file()
@@ -799,12 +854,10 @@ pub(super) fn agents_to_choose(
             })?;
             // An account's agent is named by the account: its sessions, its record entries and its task.
             agent.id = id.clone();
-            if let Chosen::Account(Account {
-                server: Some(server),
-                ..
-            }) = one
-            {
-                agent = agent.with_server(server.clone());
+            if let Chosen::Account(a) = one {
+                if let Some(server) = &a.server {
+                    agent = agent.with_server(server.clone());
+                }
             }
             out.insert((dir.clone(), id), agent);
         }

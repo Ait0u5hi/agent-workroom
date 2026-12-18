@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-acp-profiles",
+    "date": "2026-12-18",
+    "title": "Several ACP agents side by side",
+    "body": "On Accounts, Add, Another ACP agent now takes the words that start the program, its network list and its sign-in file. Each such account is its own agent in New task's Agent menu, so you can keep several ACP programs, or one on different models.",
+    "open": "accounts",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-bug-review-example",
     "date": "2026-12-18",
     "title": "A Bug review example to start a workflow from",

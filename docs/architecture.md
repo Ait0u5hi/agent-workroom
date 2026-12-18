@@ -192,7 +192,9 @@ is signed in, how, and until when are kept; its account is dropped. Workroom doe
 with no such question it only looks whether the file is there.
 
 An account (`agent/src/accounts.rs`, `engine/accounts.rs`) is an agent program with the folder it keeps one login in,
-written in the settings file; each kind's default login is one without being written. Workroom keeps to four things
+written in the settings file; each kind's default login is one without being written. An account of an open ACP agent
+(`acp`) is a named profile of a program Workroom does not know: its program, words, network list and sign-in file are
+its own, and it is given nothing that the settings set for `agent.kind = "acp"`. Workroom keeps to four things
 about them. It never opens, copies, collects or passes on a sign-in: a person signs an account in with the program's
 own command in their own terminal, and to ask "am I signed in?" Workroom sets the account's folder
 (`CLAUDE_CONFIG_DIR`, `COPILOT_HOME`) for that one run of the program. A task runs as the account it was made for or

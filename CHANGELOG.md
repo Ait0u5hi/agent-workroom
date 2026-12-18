@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Named ACP profiles: an account of an open ACP agent (`kind = "acp"`) can now name its own start words (`args`),
+  network list (`egress`) and sign-in file (`login_file`), so several ACP programs, or one program on different models,
+  run side by side, each under its own id in `agent.kinds` and New task's Agent menu, asked at start under that id, and
+  named with its words in "Before you start". The Accounts page's Add dialog takes them for "Another ACP agent" (#212).
 - `docs/finding-bugs.md` sets how bugs are looked for and handed on: reviews read the newest `main`, agents write one
   sorted list and never open issues, page tests do what a person does, stand-in agents learn real agents' habits, and a
   real agent drives the page before a deploy. `AGENTS.md` points at it.

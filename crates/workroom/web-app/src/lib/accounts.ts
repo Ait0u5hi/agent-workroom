@@ -25,7 +25,9 @@ export type Account = {
   id: string; label: string; kind: string; kind_name: string; default: boolean; program: string | null; found: boolean;
   version: string | null; version_error: string | null; version_output?: string | null; login_dir: string | null; sign_in_file: string | null;
   signed_in: "yes" | "no" | "unknown" | "none"; base_url: string | null; model: string | null; api: string | null;
-  key_header: string | null; context_tokens: number | null; key: Key | null; usage: AccountUsage; sign_in_method: string | null;
+  key_header: string | null; context_tokens: number | null;
+  /** An open ACP agent's account (a named profile): the words that start its program and its network list. */
+  args?: string; egress?: string; key: Key | null; usage: AccountUsage; sign_in_method: string | null;
   expires: string | null; sign_in_unknown_why: string | null; sign_in_command: string | null; offered: boolean;
   always_offered: boolean;
   /** agent.kinds names it: the Offered switch shows and changes this. `offered` is also true where a project's own

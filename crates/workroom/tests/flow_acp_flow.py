@@ -323,6 +323,44 @@ def acp_flow(base, others):
               "an ACP agent that needs no sign-in to open a conversation is asked what it offers when Workroom starts", str(r)[:400])
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, four, notes, caches, two, quota, script, three, asked):
+    def profiles():
+        """two named ACP profiles (accounts of kind acp) side by side, each with its own words, network and sign-in (#212)"""
+        me = base / "acp-prof-home"; (me / ".fast").mkdir(parents=True)
+        (me / ".fast" / "token.json").write_text("not a real sign-in\n")
+        cfg = base / "acp-prof-settings" / "config.toml"; cfg.parent.mkdir()
+        cfg.write_text(f'[agent]\nkinds = "fast,slow"\n\n'
+                       f'[accounts.fast]\nkind = "acp"\nprogram = "{FAKE_ACP}"\nargs = "acp --profile fast --sign-in /run/workroom-login/credentials.json"\n'
+                       f'egress = "fast.example.com:443"\nlogin_file = "~/.fast/token.json"\n\n'
+                       f'[accounts.slow]\nkind = "acp"\nprogram = "{FAKE_ACP}"\nargs = "acp --profile slow"\n')
+        w = Workroom(base / "h-acp-prof", {"WORKROOM_CONFIG": str(cfg), "HOME": str(me)}); w.env.pop("WORKROOM_AGENT_LOGIN_FILE", None)
+        w.start(); others.append(w)
+        pid = w.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-acp-prof"))})["id"]
+        offered = next(p for p in w.ok("GET", "/api/state")["projects"] if p["id"] == pid)["kinds"]
+        check([k["word"] for k in offered][1:] == ["fast", "slow"], "each named ACP profile is offered by its own id", str(offered))
+        reports = until(lambda: (lambda r: r if all(r.get(i, {}).get("probed") for i in ("fast", "slow")) else None)(w.ok("GET", "/api/state")["agent_reports"]),
+                        "both profiles' reports", 30)
+        # Asked with no sign-in, the profile that wants one says only what initialize says; the other opens a conversation.
+        check(reports and reports["fast"].get("why") and [m["value"] for m in reports["slow"].get("models", [])] == ["fast", "smart"],
+              "each profile is asked what it offers at start, under its own id", str(reports)[:400])
+        text = json.dumps(w.ok("GET", "/api/consent"))
+        check("started as `acp --profile fast --sign-in" in text and "sign-in " + str(me / ".fast" / "token.json") in text and "started as `acp --profile slow`" in text and "fast.example.com:443" in text,
+              "\"Before you start\" names each profile with its own words and network", text[:800])
+        said = {}
+        for i in ("fast", "slow"):
+            t = w.ok("POST", "/api/tasks", {"project_id": pid, "title": i, "prompt": "argv\nexists /run/workroom-login/credentials.json", "kind": i})["id"]
+            w.ok("POST", f"/api/tasks/{t}/start")
+            v = w.wait(t, idle)
+            ready = next((e["data"]["text"] for e in v["events"] if e["kind"] == "note" and "Sandbox ready" in e["data"]["text"]), "")
+            said[i] = ("\n".join(says(v)), ready)
+        check("--profile fast" in said["fast"][0] and "--profile slow" not in said["fast"][0] and "--profile slow" in said["slow"][0],
+              "a task of each profile runs its program with that profile's own words", str(said)[:600])
+        # The stand-in opens its conversation only when it can read the sign-in it was told of: the profile's own file.
+        check("args: " in said["fast"][0] and "credentials.json no" in said["slow"][0],
+              "the profile that names a sign-in file is shown it as its conversation opens, and the other none", str(said)[:600])
+        check("fast.example.com:443" in said["fast"][1] and "Network: none" in said["slow"][1],
+              "each profile's sandbox reaches its own network list and nothing of the other's", str(said)[:600])
+        w.kill(signal.SIGTERM)
+
+    for fn in (probed, one, four, notes, caches, two, quota, script, three, asked, profiles):
         part(fn)
     h.kill(signal.SIGTERM)

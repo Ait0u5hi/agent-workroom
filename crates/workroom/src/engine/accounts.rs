@@ -87,6 +87,8 @@ struct Row {
     server: Option<agent::server::ModelServer>,
     /// How its program is asked about its sign-in.
     sign_in: SignIn,
+    /// What an open ACP agent's account names of its own: its words and network list.
+    acp: agent::accounts::AcpOwn,
 }
 
 use crate::paths::user_home;
@@ -148,6 +150,9 @@ fn static_json(a: &Account, text: &AccountText) -> Value {
         "api": text.api,
         "key_header": text.key_header,
         "context_tokens": a.server.as_ref().and_then(|s| s.context_tokens).map(|n| n.get()),
+        "args": text.args,
+        "egress": text.egress,
+        "login_file": text.login_file,
         "sign_in_command": a.sign_in_command(),
     })
 }
@@ -215,6 +220,7 @@ impl Engine {
                 always: now.every.id == kind.word(),
                 server: None,
                 sign_in: login.sign_in,
+                acp: Default::default(),
             });
         }
         for a in &now.accounts {
@@ -258,6 +264,7 @@ impl Engine {
                 } else {
                     SignIn::Ask
                 },
+                acp: a.acp.clone(),
             });
         }
         // What new work runs as when nobody chooses: `agent.default`, else what every project runs.
@@ -334,6 +341,9 @@ impl Engine {
                             "key_header": row.server.as_ref().and_then(|s| s.key.as_ref()).map(|k| k.header.clone()),
                             // How many tokens the model takes, when a local-model account says so.
                             "context_tokens": row.server.as_ref().and_then(|s| s.context_tokens).map(|n| n.get()),
+                            // An open ACP agent's account: the words that start its program and its network list.
+                            "args": row.acp.args.join(" "),
+                            "egress": row.acp.egress.iter().map(|(h, p)| format!("{h}:{p}")).collect::<Vec<_>>().join(","),
                             "key": key,
                             "usage": usage,
                             "sign_in_method": status["method"],
@@ -553,7 +563,10 @@ impl Engine {
         after.put_account(id, Some(&text));
         let (account, text) = self.account_in(&after, id)?;
         let shown = static_json(&account, &text);
-        let other_program = (was.kind != text.kind || was.program != text.program).then_some(id);
+        // Its words too: what an open ACP agent offers is the program's as started with them.
+        let other_program =
+            (was.kind != text.kind || was.program != text.program || was.args != text.args)
+                .then_some(id);
         let file = self.save_accounts(
             &before,
             &after,
@@ -883,6 +896,9 @@ fn text_of(body: &Value, was: Option<&AccountText>) -> AccountText {
             Some(n) => n.to_string(),
             None => pick("context_tokens", was.map(|w| &w.context_tokens)),
         },
+        args: pick("args", was.map(|w| &w.args)),
+        egress: pick("egress", was.map(|w| &w.egress)),
+        login_file: pick("login_file", was.map(|w| &w.login_file)),
     }
 }
 

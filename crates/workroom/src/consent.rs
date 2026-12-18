@@ -2066,6 +2066,7 @@ mod tests {
             login_dir: None,
             program: None,
             server: None,
+            acp: Default::default(),
         }]);
         let text = one_line(&named);
         assert!(
@@ -2094,6 +2095,7 @@ mod tests {
             login_dir: None,
             program: None,
             server: None,
+            acp: Default::default(),
         };
         let mut same =
             all.clone()
