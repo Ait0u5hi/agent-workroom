@@ -4,6 +4,27 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Review & finish previews a changed file as what it is: Markdown drawn (HTML in it stays text, as in the
+  conversation), a CSV or TSV file as a table with its new rows marked, a picture as it was and as it is. Changes shows
+  its diff, as before. `GET /api/tasks/N/file?path=P&side=old|new` reads a file from the commits the diff compares.
+- Adding a folder of everyday files: tracking it leaves out what the system and office programs leave beside the
+  files (`.DS_Store`, `Thumbs.db`, `~$` lock files, iCloud stand-ins), the check names files of 50 MB or more, and a
+  folder in Dropbox, iCloud Drive, OneDrive or Google Drive gets a note before git starts tracking it there.
+- Settings' network list says a site can be typed without a port (it is kept at 443), and offers common places (npm,
+  Python packages, Rust crates, GitHub, Wikipedia) to add with one press. More read-only folders has Add a folder…, a
+  picker that adds the folder seen at the same path; SOURCE=WHERE can still be typed.
+- Plainer words where Finish, Update and Discard are offered: Finish says "add to main" and asks "Add this task's work
+  to main?", Discard says the work copy is removed and the work stays; the git words (merge, branch, worktree) are in
+  each one's help and in the confirm's second sentence.
+- Finishing a task of the project Workroom itself was built from (the running program lies in its folder) says that
+  the running program and page are not changed by the merge, and what to do: build it again, then Restart Workroom.
+- A project's check command, prepare step and carried folders are changed in the project's settings, under Check
+  after each turn, beside the rest it sets of its own; the Projects table under Tasks shows the check in short, with
+  Change.
+- A task's details show its work copy's folder with a Copy button. Review & finish says in one line what Update from
+  the base and Finish each do, and Finish says when files edited by hand in the work copy are not part of it. For a
+  project with a remote, Push branch and Open draft PR show their exact `git push` / `gh pr create --draft` command,
+  run it only when pressed (in the project folder, with your own sign-in and hooks), and write it to the record.
 - `docs/finding-bugs.md` sets how bugs are looked for and handed on: reviews read the newest `main`, agents write one
   sorted list and never open issues, page tests do what a person does, stand-in agents learn real agents' habits, and a
   real agent drives the page before a deploy. `AGENTS.md` points at it.

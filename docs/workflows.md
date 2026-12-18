@@ -195,6 +195,16 @@ each finding checked against the work as it is before it is listed; findings gro
 marked; and a short ranked top 5 at the end. The agent files no issue and contacts nobody: what to file, fix or
 drop is yours. It works for any work the agent can read, code or not.
 
+### A check against a rubric, for work that is not code
+
+A project's check command is a program that ends with 0 when the work is fine; prose, research or a design has no
+such program. Workroom has no second kind of check for it, because a step already is one: give the review step above
+an agent that only reads (`access: read`) and a prompt that is the rubric (the style guide, the brief's must-haves,
+"every figure has a source"), and have it end with `approve` or `changes`. `changes` sends the item back to the
+agent that writes, with the rubric's findings as its reply; `approve` moves it on. Like the review, it decides
+nothing about Finish: with no such step, or with no workflow of your own, Finish is the plain next thing to do, with
+no warning and no review asked for (`engine/tasks.rs`, `merge`).
+
 ## The format
 
 The file's keys, all of them. A key that is not here refuses the file.

@@ -43,3 +43,28 @@ export function ListControl({ items, save, label, hint, empty, fid, normalize, i
     </div>
   );
 }
+
+/** Places agents often need, offered beside the network list so a person adds one without knowing its host names.
+ *  Each adds its sites at port 443; the list stays the person's to read and change. */
+export const NETWORK_PRESETS: { name: string; hosts: string[] }[] = [
+  { name: "npm packages", hosts: ["registry.npmjs.org"] },
+  { name: "Python packages", hosts: ["pypi.org", "files.pythonhosted.org"] },
+  { name: "Rust crates", hosts: ["index.crates.io", "static.crates.io"] },
+  { name: "GitHub", hosts: ["github.com", "api.github.com", "codeload.github.com", "objects.githubusercontent.com"] },
+  { name: "Wikipedia", hosts: ["en.wikipedia.org"] },
+];
+
+/** The presets as buttons: one adds its sites that the list does not have yet. */
+export function NetworkPresets({ items, save, fid }: { items: string[]; save: (items: string[]) => void; fid?: (part: string) => string }) {
+  return (
+    <div className="row small presets" aria-label="Common places to add">
+      <span className="dim">Add a common one:</span>
+      {NETWORK_PRESETS.map((p) => {
+        const hosts = p.hosts.map(withPort);
+        const has = hosts.every((h) => items.includes(h));
+        return <button key={p.name} type="button" className="quiet" data-preset={p.name} data-fid={fid?.(`preset:${p.name}`)} disabled={has} title={hosts.join(", ")}
+          onClick={() => save([...items, ...hosts.filter((h) => !items.includes(h))])}>{has ? `${p.name} ✓` : p.name}</button>;
+      })}
+    </div>
+  );
+}

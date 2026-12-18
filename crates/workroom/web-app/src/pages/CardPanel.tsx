@@ -16,7 +16,7 @@ import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
 import { go } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName, doneNothingLeft, finishLeft, finishWords, turnFailed } from "../lib/words";
+import { agentName, doneNothingLeft, finishLabel, finishLeft, finishTitle, finishWords, turnFailed } from "../lib/words";
 import { cost } from "../lib/figures";
 import { CATEGORY_DOT } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
@@ -156,9 +156,9 @@ export function CardPanel({ card: boardCard, state: boardState, agent, steps, bu
               )}
               <div className="flex flex-wrap gap-2">
                 {state === "finish" && v && (
-                  <Button id="cp-finish" className="wb-press wb-glow h-9 rounded-full" title="Merge the item's branch into the base branch: you are asked first"
+                  <Button id="cp-finish" className="wb-press wb-glow h-9 rounded-full" title={finishTitle(base)}
                     onClick={() => void finish(card.id, base).then((done) => { if (done) reread(); })}>
-                    <GitMerge />Finish: merge into {base}
+                    <GitMerge />{finishLabel(base)}
                   </Button>
                 )}
                 <Button id="cp-open" variant="outline" className="wb-press h-9 rounded-full" onClick={() => { onClose(); go(`task-${card.id}`); }}>

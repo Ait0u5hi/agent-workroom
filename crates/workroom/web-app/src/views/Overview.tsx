@@ -10,7 +10,7 @@ import { later, reread } from "../lib/soon";
 import { go } from "../lib/route";
 // A row or card that opens its task: a link to the pointer and to the keyboard (Enter), as the task's own link would be.
 const opens = (id: number) => ({ role: "link", tabIndex: 0, onClick: () => go(`task-${id}`), onKeyDown: (e: { key: string }) => { if (e.key === "Enter") go(`task-${id}`); } });
-import { cutWords, failWords, finishWords, flowOf, local, stageOf, turnCut } from "../lib/words";
+import { cutWords, failWords, finishLabel, finishWords, flowOf, local, stageOf, turnCut } from "../lib/words";
 import { ago, clockTime } from "../lib/time";
 import { actionWords, useRecordActions, whoWords } from "../lib/recordWords";
 import { useSettingWords } from "../lib/settingWords";
@@ -136,7 +136,7 @@ function FinishCard({ t, st, head, open }: { t: Task; st: any; head: (tag: strin
     <div className="need" data-task={t.id} data-finish-left>{dialog}{head("finish it", "ok")}<h3 className="text-balance">{t.title}</h3>
       <div className="what">{finishWords(t, base)}</div>
       <div className="row">
-        <button className="primary need-finish" type="button" onClick={() => void finish(t.id, base)}>{`Finish: merge into ${base}`}</button>
+        <button className="primary need-finish" type="button" onClick={() => void finish(t.id, base)}>{finishLabel(base)}</button>
         {open("Review", "changes")}
       </div>
     </div>
@@ -321,7 +321,7 @@ export function TasksView() {
           ))}</tbody>
         </table>}</div>
       <h3 className="sec text-balance">Projects</h3>
-      <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, and on the base branch, in a sandbox with no network. A prepare step runs first (an install, a build): when it fails, the check could not run, which is not a failure. Any command that ends with 0 when the work is fine: tests, a linter, a build.</p>
+      <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, in a sandbox with no network: any command that ends with 0 when the work is fine, such as tests, a linter or a build. Set or change it in the project's settings.</p>
       <div id="project-table"><ProjectTable st={st} /></div>
     </>
   );
