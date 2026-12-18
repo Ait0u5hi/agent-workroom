@@ -4,6 +4,18 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A read-only bind of cargo's packages at `/tmp/home/.cargo/...` (`agent.extra_ro`) now reaches Antigravity's,
+  Copilot's and any other ACP agent's commands: their `HOME` is their own folder, so Workroom sets
+  `CARGO_HOME=/tmp/home/.cargo` (and `RUSTUP_HOME` for a bind in `/tmp/home/.rustup`) when such a bind is there (#260).
+- A project's `AGENTS.md` is passed to the agent as its `CLAUDE.md` is: alone, or after `CLAUDE.md` when it has both,
+  each named, within the same size limit, and as it was at the base commit for a turn that only reads (#261). Adding a
+  project says whether each is committed.
+- The empty `.gemini/config/mcp_config.json` Antigravity writes each time it starts is still removed before every
+  turn and written to the record (`session.settings_removed`, now with `empty`), but no longer shows a red note in the
+  conversation each turn (#235). A settings file with anything in it still does.
+- An ACP agent's turn (Antigravity, Copilot) now refreshes what the agent offers to tasks that have not run: the New
+  task form and their reply boxes get its models, thinking levels and commands, and lose the "Authentication required"
+  left from the ask at start. An update of one part (only its commands) no longer empties the others.
 - Make it a task (from a quick chat) no longer makes a task that only retells the chat: with nothing written after
   "What to do now, in this project:", Create task says what is missing and puts the cursor there.
 - A picture pasted into the reply box (Ctrl+V of a screenshot) is attached to the message, as the + menu says it can be.

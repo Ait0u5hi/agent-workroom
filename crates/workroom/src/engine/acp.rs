@@ -137,12 +137,7 @@ impl Engine {
         if let Some(text) = self.named_agent_note(ctx) {
             preamble.push_str(&text);
         }
-        if let Some(text) = self.project_notes(ctx).filter(|t| !t.trim().is_empty()) {
-            preamble.push_str(
-                "\n\nThe project's own instructions (its CLAUDE.md), which you follow:\n\n",
-            );
-            preamble.push_str(text.trim());
-        }
+        preamble.push_str(&self.project_notes(ctx));
         end.acp.preamble = preamble;
         argv
     }
@@ -244,10 +239,11 @@ impl Engine {
                 end.acp.images = r["agentCapabilities"]["promptCapabilities"]["image"]
                     .as_bool()
                     .unwrap_or(false);
-                self.report(
-                    task_id,
-                    json!({"protocol": "acp", "images": end.acp.images}),
-                );
+                // What the agent offers is kept with the task, and for the tasks of the same agent that have not run
+                // (their menus, and the New task form): its answer here and those below, each a part of it.
+                let said = json!({"protocol": "acp", "images": end.acp.images});
+                self.refresh_offer(task_id, &said);
+                self.report(task_id, said);
                 let can_load = r["agentCapabilities"]["loadSession"]
                     .as_bool()
                     .unwrap_or(false);
@@ -466,6 +462,7 @@ impl Engine {
                         clip(&said(e), 300))}));
                 } else if v["result"]["configOptions"].is_array() {
                     let offer = composer::acp_offer(&v["result"]);
+                    self.refresh_offer(task_id, &offer);
                     self.report(task_id, offer);
                 }
                 self.acp_next(live, ctx, end);
@@ -505,6 +502,7 @@ impl Engine {
         end.acp.mode_start = offer["mode_now"].as_str().map(str::to_string);
         end.acp.choices = composer::acp_choices(&offer, &ctx.model, &ctx.effort, &ctx.mode);
         end.acp.sent_choices = 0;
+        self.refresh_offer(ctx.task_id, &offer);
         self.report(ctx.task_id, offer);
     }
 
@@ -609,10 +607,11 @@ impl Engine {
                 end.acp.message.push_str(&text_of(&u["content"]));
             }
             "agent_thought_chunk" => end.acp.thought.push_str(&text_of(&u["content"])),
-            "available_commands_update" => self.report(
-                task_id,
-                json!({"commands": composer::commands_of(&u["availableCommands"], |c| c["input"]["hint"].clone())}),
-            ),
+            "available_commands_update" => {
+                let said = json!({"commands": composer::commands_of(&u["availableCommands"], |c| c["input"]["hint"].clone())});
+                self.refresh_offer(task_id, &said);
+                self.report(task_id, said);
+            }
             "current_mode_update" => {
                 self.report(task_id, json!({"mode_now": u["currentModeId"]}));
                 // The agent changed its own mode, to one Workroom did not choose: one that may act without asking,
@@ -620,12 +619,21 @@ impl Engine {
                 let mode = u["currentModeId"].as_str().unwrap_or("");
                 if !mode_is_chosen(mode, end.acp.mode_start.as_deref()) && end.error.is_none() {
                     let why = format!("the agent changed its own mode to {}, which Workroom does not choose: only plan and its default are, so that the person's rules see what it does", clip(mode, 80));
-                    self.note(task_id, "workroom", "agent.mode_refused", json!({"session": sid, "mode": clip(mode, 80)}));
+                    self.note(
+                        task_id,
+                        "workroom",
+                        "agent.mode_refused",
+                        json!({"session": sid, "mode": clip(mode, 80)}),
+                    );
                     end.error = Some(why);
                     super::turn::end_at_once(live);
                 }
             }
-            "config_option_update" => self.report(task_id, composer::acp_offer(u)),
+            "config_option_update" => {
+                let offer = composer::acp_offer(u);
+                self.refresh_offer(task_id, &offer);
+                self.report(task_id, offer);
+            }
             // How full the conversation is: tokens in it and the most it holds.
             "usage_update" => {
                 if let (Some(used), Some(size)) = (u["used"].as_i64(), u["size"].as_i64()) {
@@ -633,7 +641,10 @@ impl Engine {
                 }
                 // An agent may say what its conversation has cost so far (`cost`, optional): an amount and its
                 // unit. The last one of the turn is kept; only one in US dollars is a cost Workroom meters.
-                if let Some(amount) = u["cost"]["amount"].as_f64().filter(|a| a.is_finite() && *a >= 0.0) {
+                if let Some(amount) = u["cost"]["amount"]
+                    .as_f64()
+                    .filter(|a| a.is_finite() && *a >= 0.0)
+                {
                     let unit = u["cost"]["currency"].as_str().unwrap_or("").to_string();
                     end.acp_cost = Some((amount, unit));
                 }

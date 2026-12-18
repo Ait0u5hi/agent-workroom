@@ -145,7 +145,8 @@ impl Engine {
             add(&["--resume", &ctx.resume]);
         }
         // The program is started with its user settings only (below), so it does not load the project's CLAUDE.md
-        // itself. Workroom hands the file's text over: the project's instructions are followed, its settings are not.
+        // itself. Workroom hands the text over, with the project's AGENTS.md: the project's instructions are
+        // followed, its settings are not.
         let mut system = format!("{AUTHOR_NOTE}{}", self.chat_note(ctx.task_id));
         if ctx.read_only {
             system.push_str(READER_NOTE);
@@ -156,12 +157,7 @@ impl Engine {
         if let Some(text) = self.named_agent_note(ctx) {
             system.push_str(&text);
         }
-        if let Some(text) = self.project_notes(ctx).filter(|t| !t.trim().is_empty()) {
-            system.push_str(
-                "\n\nThe project's own instructions (its CLAUDE.md), which you follow:\n\n",
-            );
-            system.push_str(text.trim());
-        }
+        system.push_str(&self.project_notes(ctx));
         add(&["--append-system-prompt", &system]);
         // Settings files in the work copy (the project's, or ones an agent wrote there) are not loaded: what a
         // tool may do is decided in Workroom's page and nowhere else.
@@ -207,21 +203,47 @@ impl Engine {
         })
     }
 
-    /// The project's CLAUDE.md, as the task's worktree has it. A turn that only reads the work gets the file as
-    /// it was at the task's base commit, before the task's own changes: an agent that changed the work could
-    /// otherwise write the instructions of the agent that reads it.
-    pub(in crate::engine) fn project_notes(&self, ctx: &TurnCtx) -> Option<String> {
-        if ctx.read_only {
-            let task = self.row("tasks", ctx.task_id).ok()?;
-            let base = task["base_sha"].as_str().filter(|b| !b.is_empty())?;
-            return worktree::file_at(&ctx.worktree, base, "CLAUDE.md", MAX_PROJECT_NOTES);
+    /// The project's own instructions for its agent, each of [`PROJECT_NOTE_FILES`] the project has, in that order, each
+    /// said with its file's name, together no longer than [`MAX_PROJECT_NOTES`]; empty when it has none. Claude Code
+    /// is given them in its system prompt, an ACP agent ahead of its conversation's first prompt.
+    ///
+    /// Each file is read as the task's worktree has it, a plain file and not a link. A turn that only reads the work
+    /// gets them as they were at the task's base commit, before the task's own changes: an agent that changed the
+    /// work could otherwise write the instructions of the agent that reads it.
+    pub(in crate::engine) fn project_notes(&self, ctx: &TurnCtx) -> String {
+        let base = if ctx.read_only {
+            let Some(base) = self
+                .row("tasks", ctx.task_id)
+                .ok()
+                .and_then(|t| t["base_sha"].as_str().map(str::to_string))
+                .filter(|b| !b.is_empty())
+            else {
+                return String::new();
+            };
+            Some(base)
+        } else {
+            None
+        };
+        let mut left = MAX_PROJECT_NOTES;
+        let mut out = String::new();
+        for name in PROJECT_NOTE_FILES {
+            if left == 0 {
+                break;
+            }
+            let text = match &base {
+                Some(base) => worktree::file_at(&ctx.worktree, base, name, left),
+                None => plain_file_text(&ctx.worktree.join(name), left),
+            };
+            let Some(text) = text.filter(|t| !t.trim().is_empty()) else {
+                continue;
+            };
+            left = left.saturating_sub(text.len());
+            out.push_str(&format!(
+                "\n\nThe project's own instructions (its {name}), which you follow:\n\n{}",
+                text.trim()
+            ));
         }
-        let file = ctx.worktree.join("CLAUDE.md");
-        std::fs::symlink_metadata(&file)
-            .is_ok_and(|m| m.is_file())
-            .then(|| std::fs::read(&file).ok())
-            .flatten()
-            .map(|b| String::from_utf8_lossy(&b[..b.len().min(MAX_PROJECT_NOTES)]).into_owned())
+        out
     }
 
     /// Start the program behind the fence and read what it sends until it ends.
@@ -490,5 +512,61 @@ impl Engine {
             end.outcome = Some(lock(&live.fence).outcome(&run, status));
         }
         end
+    }
+}
+
+/// The text of the plain file at `path`, at most `max` bytes of it. A link there is not followed, and anything else
+/// than a plain file (a pipe the agent left, that would hold the read) is not read.
+fn plain_file_text(path: &Path, max: usize) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags.bits() as i32)
+        .open(path)
+        .ok()?;
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(max as u64).read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain_file_text;
+
+    /// A project's instruction file is read as a plain file, up to the bytes left for it; a link or a pipe in its
+    /// place is not read.
+    #[test]
+    fn an_instruction_file_is_read_plain_and_capped() {
+        let dir = std::env::temp_dir().join(format!("wr-notes-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AGENTS.md"), "abcdef").unwrap();
+        std::os::unix::fs::symlink(dir.join("AGENTS.md"), dir.join("CLAUDE.md")).unwrap();
+        let fifo = dir.join("pipe.md");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &fifo,
+            rustix::fs::FileType::Fifo,
+            rustix::fs::Mode::from_raw_mode(0o600),
+            0,
+        )
+        .unwrap();
+        assert_eq!(
+            plain_file_text(&dir.join("AGENTS.md"), 100).as_deref(),
+            Some("abcdef")
+        );
+        assert_eq!(
+            plain_file_text(&dir.join("AGENTS.md"), 3).as_deref(),
+            Some("abc")
+        );
+        assert_eq!(plain_file_text(&dir.join("CLAUDE.md"), 100), None);
+        assert_eq!(plain_file_text(&fifo, 100), None);
+        assert_eq!(plain_file_text(&dir.join("none.md"), 100), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

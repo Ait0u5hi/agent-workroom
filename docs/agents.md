@@ -138,7 +138,13 @@ read-only bind (`agent.extra_ro`) may hold or lie in any account's login folder 
 agent runs as. A read-only bind may not hold or lie in any kind's default sign-in either (a Copilot agent is shown
 nothing of `~/.claude`), nor in the home folder's places that hold keys (`~/.ssh`, `~/.config` and the like) or
 Workroom's data folder, except a folder of downloaded packages in one (`~/.cargo/registry`, `~/.cargo/git`,
-`~/.gradle/caches`, `~/.m2/repository`) by its real place; each bind is looked at again before every turn, so a link pointed elsewhere later is refused. An account whose sign-in file is not there runs
+`~/.gradle/caches`, `~/.m2/repository`) by its real place; each bind is looked at again before every turn, so a link pointed elsewhere later is refused.
+Such a folder is shown where tools look in the sandbox's home folder, `/tmp/home` (`~/.cargo/registry=/tmp/home/.cargo/registry`):
+Claude Code's home folder there. Another agent's home folder is its own folder of the session, where no bind may go
+because the agent writes it, so a tool that finds its folder by `HOME` is told the place with its own variable instead:
+`CARGO_HOME=/tmp/home/.cargo` when a bind is in `/tmp/home/.cargo`, `RUSTUP_HOME=/tmp/home/.rustup` when one is in
+`/tmp/home/.rustup`, and neither otherwise. Java's tools (Gradle, Maven) go by the sandbox's user entry, whose home is
+`/tmp/home`, and need none. An account whose sign-in file is not there runs
 with no sign-in, and the program says so; it is never given the default login in its stead. Workroom moves a task
 from one account to another in one case only, the one you set up: an account of `agent.fallback` that reached its
 usage limit (below). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
@@ -505,8 +511,8 @@ starts it names one (`"org": "newsroom"`). A task keeps the organization it was 
 another one later changes the next task, not this one.
 
 **The notes reach the author.** The author agent of each task made in an organization is told that organization's
-standing notes: with Workroom's own note, before its named agent's instructions and the project's `CLAUDE.md`, the
-same way a named agent's instructions are given. A task with no named agent is told them too. The task keeps the
+standing notes: with Workroom's own note, before its named agent's instructions and the project's `CLAUDE.md` and
+`AGENTS.md`, the same way a named agent's instructions are given. A task with no named agent is told them too. The task keeps the
 organization's name and notes as they were when it was made, in its own row, so a later change to `org.md` does not
 reach a task that is already made; the record's `task.create` entry holds them in full.
 
@@ -575,7 +581,7 @@ A task can be started as a named agent: choose it in the New task form's "As" me
 picks the first project of the agent's organization). The
 form takes its program, model and mode, which can still be changed (choosing another program drops the named agent);
 a thinking level the form leaves unset comes from the file. The task keeps the named agent's name and instructions as
-they were when it was made, and its agent is told them with Workroom's own note, before the project's `CLAUDE.md`
+they were when it was made, and its agent is told them with Workroom's own note, before the project's `CLAUDE.md` and `AGENTS.md`
 (Claude Code in its system prompt, an ACP agent ahead of the conversation's first prompt). A later change to the file
 does not reach a task that is already made. The record's `task.create` entry holds them in full.
 
@@ -842,10 +848,10 @@ Each turn is one run of the program behind the session's fence, as with Claude C
    The agent's own request to change its mode (`acp:switch_mode`) is the person's to answer each time, as a plan is:
    no rule or "always allow" lets it through, and a rule that refuses other tools refuses it. An agent that changes its
    mode by itself during a turn, to one Workroom does not choose, is stopped at once (`agent.mode_refused`).
-4. One `session/prompt`. The first prompt of a conversation is led by Workroom's note and the project's `CLAUDE.md`,
-   which Claude Code gets as its system prompt. Files attached as text follow the person's words; images go as image
-   parts when the agent says it takes them (`promptCapabilities.image`), and a file pointed at with `@` as a
-   `resource_link` to its place in the work copy.
+4. One `session/prompt`. The first prompt of a conversation is led by Workroom's note and the project's `CLAUDE.md` and
+   `AGENTS.md` (each named, `CLAUDE.md` first), which Claude Code gets as its system prompt. Files attached as text
+   follow the person's words; images go as image parts when the agent says it takes them
+   (`promptCapabilities.image`), and a file pointed at with `@` as a `resource_link` to its place in the work copy.
 5. What the agent sends becomes the same events as a Claude Code turn: its words (`say`), its thinking (`think`), its
    tool calls and their results, its plan, and the result.
 6. A tool call it asks about (`session/request_permission`) goes to the person's rules by the kind the agent gives it:
