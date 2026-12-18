@@ -140,7 +140,7 @@ try {
   await w.open("needs");
   const card = `#needs-list [data-task="${fix}"]`;
   await b.wait(`${card}[data-finish-left]`, 15000);
-  ok(/finish it/.test(await b.text(card)) && /Done in its workflow \(Done\): finish it to merge its work into main\./.test(await b.text(card)) && /Finish: merge into main/.test(await b.text(`${card} .need-finish`)),
+  ok(/finish it/.test(await b.text(card)) && /Done in its workflow \(Done\): finish it to merge its work into main\./.test(await b.text(card)) && /Finish: add to main/.test(await b.text(`${card} .need-finish`)),
     "Needs you says the item is done in its workflow, what is left, and offers Finish", await b.text(card));
   await w.shot?.("needs-finish.png");
   await b.click("#bell");
@@ -154,9 +154,9 @@ try {
   await sleep(300);
   await b.click(`${card} .need-finish`);
   await b.wait("[data-slot=alert-dialog-content]", 10000);
-  ok(/Merge .* into main\?/.test(await b.text("[data-slot=alert-dialog-content]")) && /1 commit, 1 file changed/.test(await b.text("[data-slot=alert-dialog-content]")),
+  ok(/Add this task's work to main\?/.test(await b.text("[data-slot=alert-dialog-content]")) && /1 file changed\. In git words: 1 commit,/.test(await b.text("[data-slot=alert-dialog-content]")),
     "Finish from Needs you asks first, as everywhere", await b.text("[data-slot=alert-dialog-content]"));
-  await answer("Merge into main");
+  await answer("Add to main");
   await waitFor(async () => (await view(fix)).task.state === "merged", "the merge");
   await b.until(`!document.querySelector('${card}')`, "the card to go", 10000).catch(() => {});
   ok(!(await b.evaluate(`!!document.querySelector('${card}')`)), "once merged, it no longer needs you");

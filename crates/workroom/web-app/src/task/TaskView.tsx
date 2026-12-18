@@ -10,7 +10,7 @@ import { live, type LiveEvent } from "../live";
 import { queryClient } from "../lib/query";
 import { later, reread } from "../lib/soon";
 import { hm, spentWords, timeSpent, useNow } from "../lib/time";
-import { agentName, CUT_FINISH, cutWords, failWords, finishLeft, finishWords, isResting, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
+import { agentName, CUT_FINISH, cutWords, failWords, finishLabel, finishLeft, finishTitle, finishWords, isResting, short, seconds, stageOf, turnCut, turnFailed } from "../lib/words";
 import { CheckPill } from "./pills";
 import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
@@ -163,7 +163,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     carry: chat && task.state !== "new",
   };
   const words = {
-    merge: `Finish: merge into ${project.base_branch}`,
+    merge: finishLabel(project.base_branch),
     update: `Update from ${project.base_branch}`,
     carry: "Make it a task",
   };
@@ -187,7 +187,7 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
     discard: async () => {
       const yes = await confirm({ name: chat ? "chat-discard" : "task-discard", danger: true, yes: chat ? "Discard chat" : "Discard task", no: "Keep it",
         title: chat ? "Discard this chat?" : "Discard this task?",
-        body: chat ? "Its scratch folder is removed." : "Its worktree is removed. Its branch stays in the project, so the work can still be found there." });
+        body: chat ? "Its scratch folder is removed." : "Its work copy is removed. Its work stays in the project, on the task's branch (in git words), so it can still be found there." });
       if (!yes) return;
       if (await taskAct("discard", {}, chat ? "Chat discarded." : "Task discarded.")) { carry("overview"); go("overview"); }
     },
@@ -288,13 +288,13 @@ export function TaskView({ id, frame, want }: { id: number; frame: HTMLElement; 
       <Details v={v} st={st} now={now} files={files} diffPending={diff.isPending} fileCount={diff.data?.files?.length ?? 0} onClose={() => setInfo(false)}>
         {button("start", "primary", "Start the agent")}
         {button("here", "", "Run the agent here", "Run the agent of the step the item is in on the item's own text, where it is: the step's prompt is not given. To start the workflow's work, move the item to a step that starts its agent.")}
-        {button("merge", cut ? "" : "primary", words.merge, cut ? CUT_FINISH : undefined)}
+        {button("merge", cut ? "" : "primary", words.merge, cut ? CUT_FINISH : finishTitle(project.base_branch))}
         {button("retry", "primary", "Retry the turn", "Send the failed turn's prompt again: the agent resumes its conversation")}
         {button("stop", "", "Stop")}
         {button("check", "", "Run the check", "Run the project's check command on this task's work now, in a sandbox of its own")}
-        {button("update", "", words.update, "Merge the base branch into this task's branch. Where both changed the same lines, the agent is asked to resolve it.")}
+        {button("update", "", words.update, `Brings what changed in ${project.base_branch} since the task started into its work copy (in git words: merges ${project.base_branch} into the task's branch). Where both changed the same lines, the agent is asked to resolve it.`)}
         {button("carry", "", words.carry, "Start a task on one of your projects with what was said in this chat")}
-        {button("discard", "danger", "Discard", "Give this task up: its worktree is removed, its branch stays in the project.")}
+        {button("discard", "danger", "Discard", "Give this task up: its work copy is removed; its work stays in the project, on its branch.")}
       </Details>
     </>
   );

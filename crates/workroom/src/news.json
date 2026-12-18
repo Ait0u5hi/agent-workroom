@@ -32,6 +32,51 @@
     "moved": []
   },
   {
+    "id": "2026-12-18-change-previews",
+    "date": "2026-12-18",
+    "title": "See a changed document as it is",
+    "body": "In Review & finish, pick a changed Markdown file and it is drawn; a CSV file shows as a table with its new rows marked; a picture shows as it was and as it is. Changes, beside Preview, shows the lines added and taken out.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-18-everyday-folders",
+    "date": "2026-12-18",
+    "title": "Adding a folder of documents",
+    "body": "A folder Workroom starts tracking leaves out .DS_Store, Thumbs.db and the lock files of open documents. Its check names files of 50 MB or more, and says when the folder is in Dropbox, iCloud Drive, OneDrive or Google Drive, before git starts tracking it there.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-18-network-presets-folder-pick",
+    "date": "2026-12-18",
+    "title": "Common network places, and folders picked by looking",
+    "body": "In Settings, the network list offers common places (npm, Python packages, Rust crates, GitHub, Wikipedia) to add with one press, and a site typed without a port is kept at 443. More read-only folders has Add a folder…, which picks a folder by looking.",
+    "open": "",
+    "moved": []
+  },
+  {
+    "id": "2026-12-18-check-in-project-settings",
+    "date": "2026-12-18",
+    "title": "A project's check is in its settings",
+    "body": "The check command, its prepare step and the folders it carries in are now changed in the project's settings, under Check after each turn. The Projects table under Tasks shows the check in short, with Change.",
+    "open": "tasks",
+    "moved": [
+      {
+        "was": "Tasks, Projects, the check command's boxes",
+        "now": "the project's settings, Check after each turn"
+      }
+    ]
+  },
+  {
+    "id": "2026-12-18-push-and-draft-pr",
+    "date": "2026-12-18",
+    "title": "Push a task's branch or open a draft PR",
+    "body": "Review & finish offers Push branch and Open draft PR for a project with a remote: each shows its exact command first and runs it with your own sign-in when you press it. A task's details show its work copy's folder, with a Copy button.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-bug-review-example",
     "date": "2026-12-18",
     "title": "A Bug review example to start a workflow from",
@@ -48,7 +93,7 @@
     "moved": []
   },
   {
-"id": "2026-12-18-at-a-past-task",
+    "id": "2026-12-18-at-a-past-task",
     "date": "2026-12-18",
     "title": "Hand on what another task found",
     "body": "Type @ in a task's reply box: above the files, your newest other tasks are listed, of every project; words after @ find more. Pick one and its summary (what was asked, the agent's last reply, the files it changed) goes with your message, so this task's agent can use what the other one found.",
@@ -56,7 +101,7 @@
     "moved": []
   },
   {
-"id": "2026-12-18-sign-out",
+    "id": "2026-12-18-sign-out",
     "date": "2026-12-18",
     "title": "Sign out of the page",
     "body": "A browser signed in with the page password now has Sign out in the page's menu, so you can leave a borrowed device signed out.",

@@ -167,7 +167,7 @@ try {
   ok(chose.actor === "person" && chose.detail.word === "approve" && chose.detail.message === "Looks good.", "a choice from the panel is the person's outcome, with its reason", JSON.stringify(chose.detail));
   await b.until(`!!document.querySelector('${PANEL} [data-finish-left]') && !!document.querySelector('#cp-finish')`, "the panel to offer Finish", 15000).catch(() => {});
   const left = await b.text(`${PANEL} header`);
-  ok(/Finish to merge/.test(left) && !/Needs you/.test(left) && /Done in its workflow \(Done\): finish it to merge its work into main/.test(left) && /Finish: merge into main/.test(await b.text("#cp-finish")),
+  ok(/Finish to merge/.test(left) && !/Needs you/.test(left) && /Done in its workflow \(Done\): finish it to merge its work into main/.test(left) && /Finish: add to main/.test(await b.text("#cp-finish")),
     "done in its workflow, the panel says Finish is left, not that it needs you, and offers Finish", left);
   ok(/Done in its workflow \(Done\): finish it to merge its work into main\.$/.test(await b.text("#cp-finish-why")) && await b.evaluate(`document.querySelectorAll('#cp-why, #cp-finish-why').length === 1`),
     "the panel's Finish line is the one the item's page and the Overview say, once", await b.text("#cp-finish-why"));
@@ -179,7 +179,7 @@ try {
   fs.writeFileSync(`${w.repo}/gate.txt`, "a file of the person's own\n");
   await b.click("#cp-finish");
   await b.wait("[data-slot=alert-dialog-content]", 10000);
-  await answer("Merge into main");
+  await answer("Add to main");
   await b.until("!document.querySelector('#toast').hidden && document.querySelector('#toast').classList.contains('bad')", "the refusal", 15000);
   await sleep(500);
   const refused = await b.text("#toast-text");
@@ -196,9 +196,9 @@ try {
   ok(await b.evaluate("document.querySelector('#toast').hidden") && (await panelOpen()), "the note's × puts the note away and leaves the panel open");
   await b.click("#cp-finish");
   await b.wait("[data-slot=alert-dialog-content]", 10000);
-  ok(/Merge \S+ into main\?/.test(await b.text("[data-slot=alert-dialog-content]")) && /1 commit, 1 file changed/.test(await b.text("[data-slot=alert-dialog-content]")),
+  ok(/Add this task's work to main\?/.test(await b.text("[data-slot=alert-dialog-content]")) && /1 file changed\. In git words: 1 commit,/.test(await b.text("[data-slot=alert-dialog-content]")),
     "Finish from the panel asks first, naming what it merges", await b.text("[data-slot=alert-dialog-content]"));
-  await answer("Merge into main");
+  await answer("Add to main");
   await waitFor(async () => (await view(gate)).task.state === "merged", "the merge from the panel");
   await b.until(`/Merged into main/.test(document.querySelector('${PANEL} header')?.innerText ?? '')`, "the panel to say merged", 15000).catch(() => {});
   const merged = await b.text(`${PANEL} header`);

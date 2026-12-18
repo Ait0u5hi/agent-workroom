@@ -67,6 +67,15 @@ copy of your files. What it wrote comes back through one checked path, and you r
    merged earlier are looked at the same way after a start and once a day (`workroom.tidy`). The diff of a task
    whose worktree is gone is read in the project folder; a message to it makes worktree and branch again from the
    base branch. A discarded task's worktree is removed and its branch kept, since its work is nowhere else.
+   For a project whose remote takes work by pull request, Review & finish also offers Push branch and Open draft PR
+   (`engine/publish.rs`): `git push REMOTE BRANCH`, and for the second `gh pr create --draft` after it, run on this
+   machine outside the sandbox, in the project folder, as the person would type them there, with their own git and gh
+   sign-in and their own git hooks (a pre-push check is theirs and is not gone around; the worktree is never the
+   folder they run in, so no hook is read from the agent's files). Only the person's press starts them: the page shows
+   the exact lines first, and the server runs them only when the lines sent back are the ones it would run now. No
+   workflow action or agent tool starts them, and an agent cannot reach the page. Each run is written to the record
+   (`task.push`, `task.draft_pr`) with the commands, how they ended and the end of what they printed. Nothing asks a
+   question (a sign-in that needs one fails), and a run is ended after 10 minutes.
    The same daily look forgets the raw lines to and from agents' programs (`frames`) older than 30 days; the
    events a task's conversation is read from stay.
 

@@ -444,7 +444,7 @@ pub const SETTINGS: [Setting; 23] = [
     .page(
         "agent",
         "More read-only folders",
-        "Other folders an agent sees, read-only, each as SOURCE=WHERE IT SEES IT.",
+        "Other folders an agent sees, read-only. Add a folder by looking, and the agent sees it at the same path; or type SOURCE=WHERE IT SEES IT.",
     )
     .widening()
     .project(),

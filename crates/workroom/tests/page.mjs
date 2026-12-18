@@ -133,17 +133,25 @@ try {
   ok(await b.evaluate("!document.querySelector('#pc-add').disabled") && (await b.evaluate("document.querySelectorAll('#projects .project').length")) === 0, "the check adds nothing; its Add button does", await b.text("#pc-body"));
   await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("first-project.png");
   await b.click("#pc-add"); await b.until("document.querySelector('#project-check').hidden && document.querySelectorAll('#projects .project').length === 1", "the project to be added");
-  // The project's check: the person writes the command beside the project, in the Tasks view.
+  // The project's check: the Tasks view's row says there is none and leads to the project's settings, where the person
+  // writes it beside the rest of what the project sets of its own.
   await b.evaluate("location.hash = 'overview'"); await b.wait("#no-tasks:not([hidden])", 5000);
   ok(/No tasks yet/.test(await b.text("#no-tasks")) && /Nothing here/.test(await b.text("#board")), "with a project and no task, the Overview says so with a New task button, and the board's columns say they are empty", await b.text("#view-overview"));
-  await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .check-command", 5000);
+  await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .check-edit", 5000);
   ok(/No tasks yet/.test(await b.text("#task-table")) && await b.text("#task-table button") === "New task", "the Tasks view with no task says so, with one button", await b.text("#task-table"));
-  await b.type("#project-table .check-command", "test -f a.txt"); await b.click("#project-table .check-save");
+  ok(await b.text("#project-table .p-check") === "none\nSet one" && !(await b.evaluate("!!document.querySelector('#project-table input')")), "the project's row says it has no check, with no box to edit there", await b.text("#project-table .p-check"));
+  await b.click("#project-table .check-edit");
+  await b.wait("#project-settings:not([hidden]) #ps-check", 10000);
+  ok(await b.evaluate("document.activeElement?.id") === "ps-check-command", "Set one opens the project's settings at its check, the command's box ready to type in", await b.evaluate("document.activeElement?.id"));
+  await b.type("#ps-check-command", "test -f a.txt"); await b.click("#ps-check-save");
   await b.until("/runs it after each turn/.test(document.querySelector('#toast').textContent)", "the check command to be saved");
-  ok(await b.evaluate("document.querySelector('#project-table .check-command').value") === "test -f a.txt", "a check command is set beside the project");
-  await b.type("#project-table .check-carry", "node_modules, web/vendor/"); await b.click("#project-table .check-save");
-  await b.until("document.querySelector('#project-table .check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
+  ok(await b.evaluate("document.querySelector('#ps-check-command').value") === "test -f a.txt", "a check command is set in the project's settings");
+  await b.type("#ps-check-carry", "node_modules, web/vendor/"); await b.click("#ps-check-save");
+  await b.until("document.querySelector('#ps-check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
   ok(true, "beside it, the folders the check carries in from the work are kept, tidied");
+  await b.click("#ps-close");
+  await b.until("/test -f a.txt/.test(document.querySelector('#project-table .p-check')?.innerText ?? '')", "the row to show the check");
+  ok(/test -f a\.txt\s*Change/.test(await b.text("#project-table .p-check")) && /carries node_modules,web\/vendor/.test(await b.text("#project-table .p-check")), "the project's row then shows the check in short, with Change", await b.text("#project-table .p-check"));
   ok(!/Check main|not checked yet/.test(await b.text("#project-table")), "the project's base branch is not checked: there is no result and no button beside the project", await b.text("#project-table"));
   await shot("project-check.png");
   await b.click("#record-pill"); await b.until("document.querySelector('#record-pop').matches(':popover-open') && /entries, each chained/.test(document.querySelector('#record-pop').textContent)", "the record popover");
@@ -161,7 +169,9 @@ try {
   // A project's own settings: beside the project, saved under it in the same file, used from the next start.
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
   await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 10 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
+  // The settings of the table a project may set, and beside them its check's three boxes (`check.*`).
+  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting:not([data-key^=\"check.\"])').length") === 10
+    && await b.evaluate("document.querySelectorAll('#project-settings #ps-check .setting[data-key^=\"check.\"]').length") === 3 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
     "a project's settings list what it may set and, where it sets nothing, what every project has", await b.text("#ps-body"));
   await b.click('#ps-body [data-key="rules.commands"] button[data-value="allow"]');
   await b.until("/this project's own/.test(document.querySelector('#ps-body [data-key=\"rules.commands\"]').textContent)", "the project's rule to be saved");
@@ -326,7 +336,7 @@ try {
   ok(await b.evaluate("!document.querySelector('#fin-merge').hidden && !document.querySelector('#act-merge').hidden && ['act-review', 'act-anyway', 'fin-anyway', 'fin-sendback', 'act-sendback', 'sendback-note', 'rv-verdict', 'review-body'].every((id) => !document.getElementById(id))")
     && !/review|second agent|send back/i.test(await b.text(".rv-review")) && !/Ask for review|Send back/.test(await b.text("#task")),
     "work that rests can be finished at once: there is one Finish, and no button, field or word of a review by a second agent", await b.text(".rv-review"));
-  await b.click("#act-merge"); await confirmWith("Merge into main"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
+  await b.click("#act-merge"); await confirmWith("Add to main"); await b.until("/not the one you were looking at/.test(document.querySelector('#toast').textContent)", "the refusal");
   ok(!fs.existsSync(`${repo}/a.txt`), "a merge is refused when the change moved on after the person looked at it");
 
   // The base branch moves on in the project folder too: Review & finish says where a finish puts the work now.
@@ -349,13 +359,13 @@ try {
   // Finish asks first, in the page's own confirm, naming what it merges; Not yet merges nothing.
   await b.click("#fin-merge"); await b.wait("[data-slot=alert-dialog-content]", 10000);
   const asked = await b.text("[data-slot=alert-dialog-content]");
-  ok(/^Merge \S+ into main\?/.test(asked) && /at [0-9a-f]{7} goes into main in the project folder: \d+ commits?, 2 files changed, with a merge commit on main/.test(asked)
+  ok(/^Add this task's work to main\?/.test(asked) && /\(\S+ at [0-9a-f]{7}\) goes into main in the project folder: 2 files changed\. In git words: \d+ commits?, a merge of the branch with a merge commit on main/.test(asked)
     && await b.evaluate("document.querySelector('#fin-merge').textContent.endsWith(document.querySelector('[data-slot=alert-dialog-content]').innerText.match(/at ([0-9a-f]{7})/)[1])"),
     "Finish asks first, naming the branch, the commit read, the base branch, and how many commits and files", asked);
   await shot("finish-confirm.png");
   await confirmWith("Not yet");
   ok(!fs.existsSync(`${repo}/later.txt`), "Not yet merges nothing");
-  await b.click("#fin-merge"); await confirmWith("Merge into main"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
+  await b.click("#fin-merge"); await confirmWith("Add to main"); await b.until("document.querySelector('#t-state').textContent === 'finished'", "the finish");
   ok(fs.existsSync(`${repo}/a.txt`) && fs.existsSync(`${repo}/later.txt`) && fs.existsSync(`${repo}/other.txt`), "looked at again, it is merged, onto the base branch as it is now");
   await b.evaluate("document.querySelector('[data-tab=record]').click()"); await b.wait("#verify-banner.ok", 10000);
   await shot("record.png");
@@ -807,7 +817,7 @@ try {
   };
   await b.until("!document.querySelector('#act-discard').hidden", "Discard to be offered", 10000);
   await b.click("#act-discard"); await b.wait(DLG, 5000);
-  ok(/Discard this task\?/.test(await b.text(DLG)) && /branch stays in the project/.test(await b.text(DLG)) && /Keep it/.test(await b.text(DLG)),
+  ok(/Discard this task\?/.test(await b.text(DLG)) && /work copy is removed\. Its work stays in the project, on the task's branch/.test(await b.text(DLG)) && /Keep it/.test(await b.text(DLG)),
     "Discard asks first in the page's own dialog, says what is removed and what stays, and offers to keep it", await b.text(DLG));
   await shot("discard-confirm.png");
   await answer("Keep it");

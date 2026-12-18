@@ -203,6 +203,9 @@ Adding a project checks that it is a git repository with a commit, and says what
 | Uncommitted changes | "Tasks start from your last commit. Your uncommitted changes are not in the copy" |
 | Size | "Each task copies the project's files, about 1.2 GB here, once per task" |
 | A `CLAUDE.md`, an `AGENTS.md` | For each: "committed: it is in the copy, and the agent is given it" when committed; a warning when it is there but not committed; nothing when absent |
+| A folder git does not track yet | That adding it starts tracking it, and how many files the first commit takes. Build output and what the system and office programs leave beside the files (`.DS_Store`, `._` files, `Thumbs.db`, `desktop.ini`, `~$` and `.~lock.` lock files of open documents, iCloud's `.icloud` stand-ins, Dropbox's own files) are left out of it and of every later commit, through the repository's own exclude file, which is never committed |
+| Files of 50 MB or more (a folder not tracked yet) | Names them with their sizes: each task's copy holds them, and git keeps every version for good. Nothing is left out by size: move them out or list them in a `.gitignore` first |
+| A folder in Dropbox, iCloud Drive, OneDrive, Google Drive or under `Library/CloudStorage` (by its path) | A warning, before git starts tracking it: git's own `.git` folder would be synced too, and a sync while git writes can damage it. Tasks work in copies in Workroom's data folder; only the first commit and each Finish write there. Adding it still works |
 
 It does not say which programs or packages the project's work needs, or whether an agent can reach them: what an
 agent is shown and may reach is yours to set (`agent.tools`, `agent.egress`).

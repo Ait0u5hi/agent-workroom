@@ -6,8 +6,8 @@ import type { PastTask, View } from "../chat/Composer";
 import { placeName } from "../lib/chats";
 import { agentName, capital, kTokens, ordinal, plural, turnFailed } from "../lib/words";
 
-const WORKROOM_COMMANDS: [string, string][] = [["finish", "Merge into the base branch"],
-  ["update", "Bring the task's branch up to date with the base branch"], ["stop", "Stop the agent's turn"], ["start", "Start the agent"]];
+const WORKROOM_COMMANDS: [string, string][] = [["finish", "Add the task's work to the base (a git merge)"],
+  ["update", "Bring what changed in the base into the task's work copy"], ["stop", "Stop the agent's turn"], ["start", "Start the agent"]];
 const MODE_WORDS: Record<string, [string, string]> = { ask: ["Asks before edits", "Every change to a file waits for you"], "accept-edits": ["Edits go ahead", "Changes its copy freely; commands still follow your rules"],
   plan: ["Plan first", "Reads and proposes; changes no file until you switch"] };
 const MODE_ICON: Record<string, string> = { ask: "◐", "accept-edits": "●", plan: "◇" };
