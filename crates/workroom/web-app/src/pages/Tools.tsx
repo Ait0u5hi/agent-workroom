@@ -170,7 +170,7 @@ function ToolDialog({ tool, onClose }: { tool: Tool | null; onClose: () => void 
   };
   if (consent) {
     return (
-      <FormDialog id="tool-form" open onOpenChange={(o) => !o && onClose()} title="Saved. Read “Before you start” again" submit="Read it now"
+      <FormDialog id="tool-form" open onOpenChange={(o) => !o && onClose()} title="Saved. Read “Before you start” again" submit="Read it now" cancel="Later"
         onSubmit={() => { onClose(); void loadConsent(); }}
         description="“Before you start” names every tool an agent may use, so it asks you again before the next agent starts. Nothing runs until you accept it.">
         <p className="text-sm text-muted-foreground">You can also read it later: the page says so at the top until you do.</p>

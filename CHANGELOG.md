@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- "Account added" offers Done alone, and a tool saved that asks "Before you start" again offers Read it now or Later:
+  neither offers Cancel for what is already saved.
 - A note in the strip at the bottom no longer follows you: one whose answer comes after you went to another view is
   not shown there, a note slides in once (not again when Discard takes you to the Overview), and a note put away does
   not come back.
