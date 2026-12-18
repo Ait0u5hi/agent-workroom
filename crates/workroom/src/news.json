@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-everyday-folders",
+    "date": "2026-12-18",
+    "title": "Adding a folder of documents",
+    "body": "A folder Workroom starts tracking leaves out .DS_Store, Thumbs.db and the lock files of open documents. Its check names files of 50 MB or more, and says when the folder is in Dropbox, iCloud Drive, OneDrive or Google Drive, before git starts tracking it there.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-network-presets-folder-pick",
     "date": "2026-12-18",
     "title": "Common network places, and folders picked by looking",

@@ -624,6 +624,44 @@ pub const BUILD_OUTPUT: [&str; 5] = [
     "target",
 ];
 
+/// What the system, sync programs and office programs leave beside a person's own files, as ignore-file lines: macOS
+/// (`.DS_Store`, `._` files, its volume folders), Windows (`Thumbs.db`, `desktop.ini`, the recycle bin), Office's and
+/// LibreOffice's lock files of an open document (`~$`, `.~lock.`), iCloud's stand-ins for files not downloaded, and
+/// Dropbox's own files. [`start_tracking`] leaves them out of the first commit and every later one.
+pub const CLUTTER: [&str; 15] = [
+    ".DS_Store",
+    "._*",
+    ".Spotlight-V100/",
+    ".Trashes/",
+    ".fseventsd/",
+    "Thumbs.db",
+    "ehthumbs.db",
+    "desktop.ini",
+    "$RECYCLE.BIN/",
+    "~$*",
+    ".~lock.*#",
+    ".*.icloud",
+    ".dropbox",
+    ".dropbox.attr",
+    ".dropbox.cache/",
+];
+
+/// Whether an entry named `name` (a folder when `dir`) is one of [`CLUTTER`].
+pub fn is_clutter(name: &str, dir: bool) -> bool {
+    CLUTTER.iter().any(|line| match line.strip_suffix('/') {
+        Some(folder) => dir && name == folder,
+        None if dir => false,
+        None => match line.split_once('*') {
+            Some((start, end)) => {
+                name.len() >= start.len() + end.len()
+                    && name.starts_with(start)
+                    && name.ends_with(end)
+            }
+            None => name == *line,
+        },
+    })
+}
+
 /// The build-output folder a path is in, as the path of that folder, or None.
 fn build_folder(path: &str, rust: bool) -> Option<String> {
     let parts: Vec<&str> = path.split('/').collect();
@@ -1330,10 +1368,14 @@ pub fn can_start_tracking(dir: &Path) -> Result<(), String> {
 }
 
 /// The lines [`start_tracking`] puts in the repository's own exclude file (`.git/info/exclude`, which is never
-/// committed): the build-output folders a task leaves out of its commits anyway. `target` only at the top, as a Rust
-/// project's.
+/// committed): the build-output folders a task leaves out of its commits anyway (`target` only at the top, as a Rust
+/// project's), and the system's and office programs' leftovers ([`CLUTTER`]).
 fn tracking_excludes() -> Vec<String> {
-    BUILD_OUTPUT.iter().map(|f| ignore_line(f)).collect()
+    BUILD_OUTPUT
+        .iter()
+        .map(|f| ignore_line(f))
+        .chain(CLUTTER.iter().map(|l| l.to_string()))
+        .collect()
 }
 
 /// The ignore-file line that leaves a build-output folder (one named in [`BUILD_OUTPUT`]) out wherever it is: `target`
@@ -1370,7 +1412,7 @@ pub fn start_tracking(dir: &Path, message: &str) -> Result<Repo, String> {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');
         }
-        text.push_str("# Build output Workroom leaves out of commits\n");
+        text.push_str("# Build output, and what the system and office programs leave beside your files: Workroom leaves them out of commits\n");
         for line in missing {
             text.push_str(&line);
             text.push('\n');
@@ -1623,6 +1665,44 @@ mod tests {
         commit_all(&dir, "first", "test").unwrap().unwrap();
         let wt = temp.join("t1");
         (temp, dir, wt)
+    }
+
+    #[test]
+    fn a_folder_tracked_from_scratch_leaves_the_systems_and_office_programs_leftovers_out() {
+        let t = temp("clutter");
+        let dir = t.join("notes");
+        std::fs::create_dir(&dir).unwrap();
+        for f in [
+            "chapter.md",
+            ".DS_Store",
+            "._chapter.md",
+            "Thumbs.db",
+            "~$draft.docx",
+            ".~lock.sheet.ods#",
+            ".scan.pdf.icloud",
+            "draft.docx",
+        ] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        std::fs::create_dir(dir.join(".Trashes")).unwrap();
+        std::fs::write(dir.join(".Trashes/old"), "x").unwrap();
+        start_tracking(&dir, "first").unwrap();
+        let files = git(&dir, &["ls-files"]).unwrap();
+        assert_eq!(
+            files.lines().collect::<Vec<_>>(),
+            vec!["chapter.md", "draft.docx"],
+            "{files}"
+        );
+        assert!(
+            is_clutter("~$report.xlsx", false)
+                && is_clutter(".Trashes", true)
+                && !is_clutter(".Trashes", false)
+        );
+        assert!(
+            !is_clutter("Thumbs.db.txt", false)
+                && !is_clutter("$money.txt", false)
+                && !is_clutter("._", true)
+        );
     }
 
     #[test]

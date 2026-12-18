@@ -128,9 +128,22 @@ fn untracked(dir: &Path, why: String, track: &Result<(), String>) -> Vec<Check> 
         } else {
             Status::Pass
         },
-        format!("{counted} go into the first commit, and each task copies them once. Build output such as node_modules/ is left out"),
+        format!("{counted} go into the first commit, and each task copies them once. Build output such as node_modules/ is left out, and so is what the system and office programs leave beside your files (.DS_Store, Thumbs.db, ~$ lock files of open documents)"),
         vec![],
     ));
+    if !c.large.is_empty() {
+        let mut fix = vec![
+            "Move them out, or list them in a .gitignore here, before you add the folder, unless the agents need them:".to_string(),
+        ];
+        fix.extend(c.large.iter().map(|(p, n)| format!("{p} ({})", size(*n))));
+        out.push(check(
+            "large files",
+            Status::Warn,
+            format!("these files are {} or more. Each task's copy holds them, and git keeps every version of them for good, so the folder's .git grows by their size each time one changes", size(crate::folders::BIG_FILE)),
+            fix,
+        ));
+    }
+    out.extend(synced(dir, true));
     if !c.secrets.is_empty() {
         let mut fix = vec![
             "Move them out, or list them in a .gitignore here, before you add the folder:"
@@ -291,6 +304,7 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         ),
         Err(e) => check("size", Status::Warn, e, vec![]),
     });
+    out.extend(synced(dir, false));
     // Workroom passes the project's instruction files to the agent as the task's copy has them: only committed ones.
     for name in crate::engine::PROJECT_NOTE_FILES {
         let committed = worktree::file_at(dir, "HEAD", name, 1 << 20);
@@ -315,6 +329,55 @@ fn repository(dir: &Path, kinds: &[&Kind]) -> Vec<Check> {
         }
     }
     out
+}
+
+/// The sync program whose folder `dir` is in, by the folder names those programs make: Dropbox, iCloud Drive, OneDrive,
+/// Google Drive, or any folder macOS keeps under Library/CloudStorage. None elsewhere. A guess from the path: a synced
+/// folder under another name is not seen.
+fn synced_by(dir: &Path) -> Option<&'static str> {
+    let path = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let parts: Vec<String> = path
+        .iter()
+        .map(|p| p.to_string_lossy().into_owned())
+        .collect();
+    let after_cloud = parts
+        .windows(2)
+        .find(|w| w[0] == "CloudStorage")
+        .map(|w| w[1].clone());
+    let named = |p: &str| -> Option<&'static str> {
+        if p.starts_with("Dropbox") {
+            Some("Dropbox")
+        } else if p == "Mobile Documents" || p == "iCloud Drive" || p.starts_with("iCloud") {
+            Some("iCloud Drive")
+        } else if p.starts_with("OneDrive") {
+            Some("OneDrive")
+        } else if p.starts_with("Google Drive") || p.starts_with("GoogleDrive") || p == "My Drive" {
+            Some("Google Drive")
+        } else {
+            None
+        }
+    };
+    parts
+        .iter()
+        .find_map(|p| named(p))
+        .or_else(|| after_cloud.map(|p| named(&p).unwrap_or("a cloud storage program")))
+}
+
+/// A folder a sync program keeps in step with other machines: git's own folder (.git) in it is synced too. Said before
+/// git starts tracking it (`first`), and for a repository already there.
+fn synced(dir: &Path, first: bool) -> Option<Check> {
+    let by = synced_by(dir)?;
+    let words = if first {
+        format!("this folder is kept in sync by {by}. Starting to track it puts git's own folder, .git, in it, which {by} syncs too: a sync while git writes can damage it, and your other machines get it as well. Tasks work in copies outside it (in Workroom's data folder); only a first commit and each Finish write here")
+    } else {
+        format!("this repository is kept in sync by {by}, its .git folder too: a sync while git writes (a Finish here, say) can damage it. Tasks work in copies outside it, in Workroom's data folder")
+    };
+    Some(check(
+        "sync",
+        Status::Warn,
+        words,
+        vec![format!("If you can, keep the project outside the folder {by} syncs, or tell {by} not to sync its .git folder. Adding it here works; this is a risk to know, not a fault.")],
+    ))
 }
 
 fn size(bytes: u64) -> String {
@@ -589,6 +652,55 @@ mod tests {
         assert_eq!(repo.status, Status::Fail);
         assert!(repo.fix[0].contains("home folder"), "{:?}", repo.fix);
         assert!(find(&refused, "files").is_none());
+    }
+
+    #[test]
+    fn a_synced_folder_is_named_before_git_starts_tracking_it_and_large_files_are_listed() {
+        let t = Temp::new("workroom-first-project", "synced");
+        let notes = t.join("Dropbox (Personal)/notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        std::fs::write(notes.join("chapter.md"), "words\n").unwrap();
+        std::fs::write(notes.join(".DS_Store"), "x").unwrap();
+        std::fs::write(notes.join("~$draft.docx"), "x").unwrap();
+        let big = std::fs::File::create(notes.join("interview.mov")).unwrap();
+        big.set_len(crate::folders::BIG_FILE).unwrap();
+        let checks = checks(&notes, &Ok(()));
+        let sync = find(&checks, "sync").expect("a folder in Dropbox is named");
+        assert_eq!(sync.status, Status::Warn);
+        assert!(
+            sync.words.contains("kept in sync by Dropbox") && sync.words.contains(".git"),
+            "{}",
+            sync.words
+        );
+        let files = find(&checks, "files").unwrap();
+        assert!(
+            files.words.starts_with("2 files"),
+            "the leftovers are not counted: {}",
+            files.words
+        );
+        let large = find(&checks, "large files").expect("the video is named");
+        assert_eq!(large.fix[1], "interview.mov (50 MB)");
+        assert_eq!(
+            synced_by(Path::new(
+                "/srv/someone/Library/CloudStorage/GoogleDrive-me/My Drive/x"
+            )),
+            Some("Google Drive")
+        );
+        assert_eq!(
+            synced_by(Path::new(
+                "/srv/someone/Library/Mobile Documents/com~apple~CloudDocs/x"
+            )),
+            Some("iCloud Drive")
+        );
+        assert_eq!(
+            synced_by(Path::new("/srv/someone/OneDrive - Work/x")),
+            Some("OneDrive")
+        );
+        assert_eq!(
+            synced_by(Path::new("/srv/someone/Library/CloudStorage/Box-Box/x")),
+            Some("a cloud storage program")
+        );
+        assert_eq!(synced_by(Path::new("/srv/someone/work/notes")), None);
     }
 
     #[test]

@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Adding a folder of everyday files: tracking it leaves out what the system and office programs leave beside the
+  files (`.DS_Store`, `Thumbs.db`, `~$` lock files, iCloud stand-ins), the check names files of 50 MB or more, and a
+  folder in Dropbox, iCloud Drive, OneDrive or Google Drive gets a note before git starts tracking it there.
 - Settings' network list says a site can be typed without a port (it is kept at 443), and offers common places (npm,
   Python packages, Rust crates, GitHub, Wikipedia) to add with one press. More read-only folders has Add a folder…, a
   picker that adds the folder seen at the same path; SOURCE=WHERE can still be typed.
