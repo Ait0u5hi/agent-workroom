@@ -58,6 +58,7 @@ mod git_view;
 mod goals;
 mod health;
 mod intake;
+mod links;
 mod mcp;
 mod messages;
 mod news;

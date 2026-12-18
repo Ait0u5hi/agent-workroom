@@ -89,7 +89,8 @@
             "enter": { "$ref": "#/$defs/actions" },
             "turn_end": { "$ref": "#/$defs/actions" },
             "comment": { "$ref": "#/$defs/actions" },
-            "children_done": { "$ref": "#/$defs/actions" }
+            "children_done": { "$ref": "#/$defs/actions" },
+            "unblocked": { "$ref": "#/$defs/actions" }
           }
         },
         "outcomes": {

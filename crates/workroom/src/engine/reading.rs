@@ -302,6 +302,8 @@ impl Engine {
             "held_messages": held,
             // Follow-up tasks agents proposed, waiting for the person to start or dismiss (`proposals.rs`).
             "proposals": self.open_proposals(),
+            // Links between tasks (`links.rs`): each `blocks` link says whether its blocker has ended.
+            "links": self.state_links(),
             // "Before you start" waits to be read: a change made anywhere (an account added, a setting, the terminal)
             // shows the page's banner at its next reading of the state.
             "consent_needed": self.require_consent().is_err(),

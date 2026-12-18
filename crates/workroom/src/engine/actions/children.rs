@@ -152,16 +152,7 @@ impl Engine {
             .unwrap_or_default();
         rows.into_iter()
             .map(|mut t| {
-                let closed = TaskState::is_closed(&t);
-                let in_final = self
-                    .version(t["workflow_sha"].as_str().unwrap_or(""))
-                    .ok()
-                    .and_then(|p| {
-                        step_of(&p, t["step"].as_str().unwrap_or(""))
-                            .map(|s| s["final"] == json!(true))
-                    })
-                    .unwrap_or(false);
-                t["ended"] = json!(closed || in_final);
+                t["ended"] = json!(self.has_ended(&t));
                 if let Some(o) = t.as_object_mut() {
                     o.remove("workflow_sha");
                 }
@@ -170,7 +161,21 @@ impl Engine {
             .collect()
     }
 
-    /// A task has ended. When another made it, that one may have `children_done` to carry out.
+    /// Whether a task (a row with its `state`, `step` and `workflow_sha`) has ended: it is in a final step of its
+    /// workflow, or was merged or discarded.
+    pub(in crate::engine) fn has_ended(&self, t: &Value) -> bool {
+        TaskState::is_closed(t)
+            || self
+                .version(t["workflow_sha"].as_str().unwrap_or(""))
+                .ok()
+                .and_then(|p| {
+                    step_of(&p, t["step"].as_str().unwrap_or("")).map(|s| s["final"] == json!(true))
+                })
+                .unwrap_or(false)
+    }
+
+    /// A task has ended. When another made it, that one may have `children_done` to carry out; a task it blocks
+    /// may have `unblocked`.
     pub(in crate::engine) fn child_ended(&self, task_id: i64) {
         let parent = self
             .row("tasks", task_id)
@@ -180,11 +185,14 @@ impl Engine {
         if parent != 0 {
             self.children_soon(parent);
         }
+        self.blocker_ended(task_id);
     }
 
     /// When a task's `children_done` is due, carry it out in a thread of its own: whoever asks (the end of an
     /// item, a move into the step) does not wait for the task's actions.
     pub(in crate::engine) fn children_soon(&self, task_id: i64) {
+        // What waits for the same moments (no turn, no run, the person not asked) looks too.
+        self.unblocked_soon(task_id);
         let Some(me) = self.me() else {
             return;
         };

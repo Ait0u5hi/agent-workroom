@@ -45,6 +45,7 @@ use crate::workflows::{
 };
 
 mod agents;
+mod blocked;
 mod children;
 mod command;
 mod outcomes;
@@ -519,6 +520,7 @@ impl Engine {
         let task_id = claim.task_id;
         drop(claim);
         self.children_check(task_id);
+        self.unblocked_check(task_id);
         self.send_queued(task_id);
         self.messages_after_turn(task_id);
     }

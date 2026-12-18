@@ -18,7 +18,7 @@ import { StepPrompt } from "./PromptDialog";
 
 const TRIGGERS: Record<string, string> = {
   enter: "When an item comes in", turn_end: "When its agent's turn ends", comment: "When you write to the item",
-  children_done: "When the items it made have all ended",
+  children_done: "When the items it made have all ended", unblocked: "When every task that blocks it has ended",
 };
 
 function actionWords(a: unknown, nameOf: (id: string) => string): string {
