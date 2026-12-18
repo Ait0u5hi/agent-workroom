@@ -58,7 +58,7 @@ def account_fallback(base, others):
         v = h.wait(hp, lambda v: idle(v) and v["turns"])
         conversation = v["sessions"][0]["agent_session"]
         for n, text in ((2, "say second"), (3, "say third")):
-            h.ok("POST", f"/api/tasks/{hp}/prompt", {"text": text})
+            h.prompt(hp, text)
             v = h.wait(hp, lambda v: idle(v) and len(v["turns"]) == n)
         notes = [e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"]
         check([x["state"] for x in v["turns"]] == ["done"] * 3 and v["task"]["kind"] == "b" and conversation != ""
