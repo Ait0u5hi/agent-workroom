@@ -134,7 +134,7 @@ where it comes from. An environment variable of the same meaning wins over the f
 | `agent.kinds` | `WORKROOM_AGENT_KINDS` | More agent programs a person may choose for a task, in place of agent.kind: claude, antigravity, copilot, or the id of an account ([accounts.ID]), split at commas (default none) | |
 | `agent.default` | `WORKROOM_AGENT_DEFAULT` | What new work runs as when nobody chooses (a task, a quick chat, an item a webhook, a schedule or another item makes): agent.kind's program, or one agent.kinds names, by its word or account id (default: agent.kind's) | |
 | `agent.program` | `WORKROOM_AGENT_PROGRAM` | The agent program (default: the kind's program found on PATH: claude, agy or copilot) | |
-| `agent.args` | `WORKROOM_AGENT_ARGS` | For an ACP agent, the words that start its ACP mode, split at spaces (default: the kind's, such as `acp`); words of your own are named in "Before you start" | |
+| `agent.args` | `WORKROOM_AGENT_ARGS` | For an ACP agent, the words that start its ACP mode, split at spaces (default: the kind's, such as `acp`) | |
 | `agent.login_file` | `WORKROOM_AGENT_LOGIN_FILE` | Its sign-in file, or `none` (default: the kind's, such as ~/.claude/.credentials.json, when it is there) | |
 | `agent.egress` | `WORKROOM_AGENT_EGRESS` | The places an agent may reach, host:port,... (default: the kind's, api.anthropic.com:443 for claude; empty: none) | yes |
 | `agent.tools` | `WORKROOM_AGENT_TOOLS` | Folders with tools every agent may use, DIR:DIR..., shown read-only | yes |
