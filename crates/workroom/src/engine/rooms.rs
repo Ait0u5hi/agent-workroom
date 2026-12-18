@@ -534,8 +534,8 @@ impl Engine {
         let left = room["turns_left"].as_i64().unwrap_or(0);
         if queue.is_empty() || left <= 0 {
             if !queue.is_empty() {
-                let _ = self.room_line(id, "workroom", 0,
-                    &format!("Stopped after {MAX_ROUND_TURNS} answers to one message. Write again to go on."), json!({"kind": "capped"}));
+                // The line is emptied first: a page that reads the room between the two sees no round that says it
+                // stopped while agents still wait in line.
                 let _ = self.db(|c| {
                     db::exec(
                         c,
@@ -543,6 +543,8 @@ impl Engine {
                         params![id],
                     )
                 });
+                let _ = self.room_line(id, "workroom", 0,
+                    &format!("Stopped after {MAX_ROUND_TURNS} answers to one message. Write again to go on."), json!({"kind": "capped"}));
                 self.room_changed(id);
             }
             return;
