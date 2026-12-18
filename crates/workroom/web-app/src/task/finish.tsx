@@ -22,7 +22,9 @@ export function finishAsk(diff: any, base: string): { title: string; body: strin
       + `In git words: ${commits}a merge of the branch with a merge commit on ${base}. Workroom does not take it back; git can revert it.`
       // Edited in the work copy by hand since the agent's last turn: not in any commit, so not in the finish.
       + (diff?.uncommitted ? ` ${plural(diff.uncommitted, "file")} in its work copy ${diff.uncommitted === 1 ? "is" : "are"} not committed and ${diff.uncommitted === 1 ? "is" : "are"} not part of this: `
-        + "send a follow-up first (the end of the agent's turn commits them), or they stay behind in the work copy." : ""),
+        + "send a follow-up first (the end of the agent's turn commits them), or they stay behind in the work copy." : "")
+      // The project's own command after Finish runs once the work is in: named here, before anything happens.
+      + (diff?.after_finish ? ` Then Workroom runs this project's command for after Finish in the project folder, outside the sandbox: ${diff.after_finish}` : ""),
     yes: `Add to ${base}`,
   };
 }

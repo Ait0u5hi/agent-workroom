@@ -12,6 +12,13 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   `make design` runs the kit's guard, which refuses a bare `crypto.randomUUID` or `navigator.clipboard`, a React root
   with no error boundary, and a kit file changed here. A page check (`pages-plain-http.mjs`) uses the page from such an
   address.
+- After Finish: a project's settings take one command of the person's own (a build and a restart, a deploy) that
+  Workroom runs in the project folder, outside the sandbox, once a task of that project is finished. Finish's confirm
+  names it before anything is merged; it is given `WORKROOM_TASK`, `WORKROOM_BRANCH`, `WORKROOM_BASE`,
+  `WORKROOM_MERGE_COMMIT` and `WORKROOM_PROJECT`; it runs outside Workroom's own process (a systemd user unit where
+  there is one), so a command that restarts Workroom is not cut off, and the Workroom running when it ends says how it
+  ended in the task's conversation. Ended after an hour. Empty for every project until set. The record has
+  `project.after_finish`, `task.after_finish_start` and `task.after_finish`.
 - `workroom doctor` and the checks of a new project's folder no longer leave out a tool they found but cannot show
   to agents (a Node.js inside a private folder such as one holding an agent's sign-in): they say it was found, why the
   sandbox cannot be shown it, and how to install it in a folder of its own instead.

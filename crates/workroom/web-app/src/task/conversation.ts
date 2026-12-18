@@ -269,6 +269,9 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
         // The base was brought up to date: the notes before it say so, and offer it no more.
         for (const b of blocks) if (b.t === "behind") b.done = true;
         alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
+      } else if (k === "note" && d.after_finish) {
+        // The project's command after Finish: its start and how it ended are each a line of their own, never folded.
+        alone({ t: "event", key: `e${e.id}`, kind: k, ...(d.warn ? { cls: "warn" } : {}), text: d.text ?? "" });
       } else if (k === "note" && d.after_no) {
         alone({ t: "event", key: `e${e.id}`, kind: k, text: d.text ?? "" });
       } else if (k === "note" && d.warn) {
