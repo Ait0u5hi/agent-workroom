@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- `workroom setup` lists as choices for new work only the accounts `agent.kinds` offers, and names the others as
+  to be offered first: `workroom config set agent.default` refuses those.
 - New work nobody chose an agent for (a webhook's, a schedule's or another item's item, a quick chat) is refused,
   and says why, while `agent.default` names an agent that is not offered for its project now (its program is gone,
   or the project's own `agent.kinds` leaves it out), instead of running as the project's own login, which may be

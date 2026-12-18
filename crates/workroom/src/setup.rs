@@ -49,16 +49,38 @@ fn shown(settings: &Settings, key: &str, default: &str) -> String {
 
 /// What new work runs as when nobody chooses, and the accounts of the file it could be, in the settings' list. The
 /// page's setup has a step for them, with a form that adds one; here they are said, with the command that picks one.
+/// Only an account `agent.kinds` offers can be the default (`workroom config set agent.default` refuses another), so
+/// the others are said apart, to be offered first.
 fn accounts_lines(settings: &Settings) -> String {
     let accounts = settings.account_ids();
     let new_work = shown(settings, settings::AGENT_DEFAULT, "the agent program above");
-    let listed = if accounts.is_empty() {
-        "none besides the programs' own logins: add a login, API key or model server on the page (Accounts)".to_string()
-    } else {
-        format!(
+    let kinds = settings
+        .get("agent.kinds")
+        .map(|(v, _)| v)
+        .unwrap_or_default();
+    let offered: Vec<&str> = kinds.split(',').map(str::trim).collect();
+    let (can, first): (Vec<String>, Vec<String>) = accounts
+        .into_iter()
+        .partition(|id| offered.contains(&id.as_str()));
+    let listed = match (can.is_empty(), first.is_empty()) {
+        (true, true) => {
+            "none besides the programs' own logins: add a login, API key or model server on the page (Accounts)"
+                .to_string()
+        }
+        (false, true) => format!(
             "{}; pick one with: workroom config set agent.default ID",
-            accounts.join(", ")
-        )
+            can.join(", ")
+        ),
+        (false, false) => format!(
+            "{}; pick one with: workroom config set agent.default ID; offer it first (agent.kinds): {}",
+            can.join(", "),
+            first.join(", ")
+        ),
+        (true, false) => format!(
+            "none offered for new work; offer one first (agent.kinds), then pick it with: workroom config set \
+             agent.default ID: {}",
+            first.join(", ")
+        ),
     };
     format!("  new work as     {new_work}\n  accounts        {listed}\n")
 }
@@ -274,7 +296,10 @@ mod tests {
             "[agent]\nprogram = \"/bin/sh\"\nlogin_file = \"none\"\n",
         )
         .unwrap();
-        let own = new_work_reach(&Settings::load_from(Some(file)).unwrap(), &dir.join("data"));
+        let own = new_work_reach(
+            &Settings::load_from(Some(file.clone())).unwrap(),
+            &dir.join("data"),
+        );
         let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(
             reach.as_deref(),
@@ -285,11 +310,23 @@ mod tests {
             "new work as the default login reaches the list above"
         );
         assert!(two.contains("new work as     local\n"), "{two}");
+        // Only an offered account can be picked: the others are said apart, to be offered first.
         assert!(
             two.contains(
-                "accounts        local, work; pick one with: workroom config set agent.default ID"
+                "accounts        local; pick one with: workroom config set agent.default ID; offer it first \
+                 (agent.kinds): work\n"
             ),
             "{two}"
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&file, "[accounts.work]\nkind = \"claude\"\n").unwrap();
+        let unoffered = accounts_lines(&Settings::load_from(Some(file.clone())).unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(
+            unoffered.contains(
+                "accounts        none offered for new work; offer one first (agent.kinds)"
+            ),
+            "{unoffered}"
         );
     }
 }
