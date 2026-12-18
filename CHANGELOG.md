@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A project can set its own `agent.program` and `agent.args`, so two projects run two different ACP programs; "Before
+  you start" names them and asks again when they change, as for `agent.kind` (#220).
+- Settings shows "More agents to choose for a task" (`agent.kinds`) as one switch for each agent program and account,
+  each saying whether its program is installed on this machine, in place of a list to type into (#220).
 - At start, every agent of the settings is asked what it offers at the same time, each in a scratch folder of its own,
   so the menus wait for the slowest agent rather than for all of them one after another (#258).
 - What each agent offers (models, thinking levels, commands) is kept in an `agent_offers` table by the agent's id,

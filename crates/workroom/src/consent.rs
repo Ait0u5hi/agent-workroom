@@ -416,6 +416,11 @@ fn project_line(dir: &str, keys: &[&str], agent: &AgentEntry) -> String {
     for key in keys {
         let part = match *key {
             "agent.kind" => format!("runs {}", agent.kind.name()),
+            "agent.program" => format!("program {}", agent.program_named.to_string_lossy()),
+            "agent.args" => match args_given(agent) {
+                Some(words) => format!("started as `{}`", words.join(" ")),
+                None => format!("started as {}'s own words", agent.kind.name()),
+            },
             "agent.egress" if agent.egress.is_empty() => "no network at all".to_string(),
             "agent.egress" => format!(
                 "connects only to {}",

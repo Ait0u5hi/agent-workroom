@@ -2976,8 +2976,8 @@ mod tests {
     fn a_project_table_with_a_setting_it_cannot_have_refuses_the_whole_file() {
         for (text, says) in [
             (
-                "[projects.\"/srv/g\"]\nagent.program = \"/bin/sh\"\n",
-                "agent.program in",
+                "[projects.\"/srv/g\"]\nagent.login_file = \"/bin/sh\"\n",
+                "agent.login_file in",
             ),
             ("[projects.\"/srv/g\"]\nhome = \"/x\"\n", "home in"),
             (
@@ -3055,8 +3055,8 @@ mod tests {
         );
         assert_eq!(
             PROJECT_KEYS.join(", "),
-            "agent.kind, agent.egress, agent.tools, agent.extra_ro, rules.edits, rules.commands, \
-             rules.read_commands, rules.other_tools"
+            "agent.kind, agent.program, agent.args, agent.egress, agent.tools, agent.extra_ro, rules.edits, \
+             rules.commands, rules.read_commands, rules.other_tools"
         );
         assert_eq!(
             FOLLOW_THE_KIND,

@@ -989,9 +989,9 @@ for f in in-work in-settings; do sed "s#@WORK@#$(pwd)#" $f.json | "$1" wall-hook
         w.ok("POST", f"/api/tasks/{to}/stop")
         v = w.ok("GET", f"/api/projects/{po}/settings")
         rows = {r["key"]: r for r in v["settings"]}
-        check(v["path"] == str(other) and len(rows) == 8 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
+        check(v["path"] == str(other) and len(rows) == 10 and rows["rules.commands"]["value"] is None and rows["rules.commands"]["every_project"] is None
               and "restart" not in v, "the page lists the settings a project can have, none of them its own yet", json.dumps(v)[:400])
-        status, d = w.call("POST", f"/api/projects/{po}/settings", {"key": "agent.program", "value": "/bin/sh"})
+        status, d = w.call("POST", f"/api/projects/{po}/settings", {"key": "agent.login_file", "value": "/bin/sh"})
         check(status == 400 and "/bin/sh" not in cfg.read_text(), "the page refuses a setting a project cannot have", str(d))
         status, d = w.call("POST", f"/api/projects/{po}/settings", {"key": "rules.edits", "value": "deny"}, headers={"origin": "http://evil.example"})
         check(status == 403 and str(other) not in cfg.read_text(), "another site cannot change a project's settings", str(d))

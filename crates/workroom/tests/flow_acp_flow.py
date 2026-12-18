@@ -389,6 +389,30 @@ def acp_flow(base, others):
         check(took < 8, "three agents that are slow to answer are asked at once: the menus wait for the slowest, not the sum", f"{took:.1f} s")
         w.kill(signal.SIGTERM)
 
-    for fn in (probed, one, four, notes, caches, two, quota, script, three, asked, profiles, at_once):
+    def per_project():
+        """two projects each run an ACP program of their own, by agent.program and agent.args of the project (#220)"""
+        ra, rb = new_repo(base / "repo-acp-pa"), new_repo(base / "repo-acp-pb")
+        cfg = base / "acp-pp-settings" / "config.toml"; cfg.parent.mkdir()
+        own = lambda repo, words: (f'[projects."{repo}"]\nagent.kind = "acp"\nagent.program = "{FAKE_ACP}"\n'
+                                   f'agent.args = "{words}"\nagent.egress = ""\n')
+        cfg.write_text(own(ra, "acp --profile pa") + "\n" + own(rb, "acp --profile pb"))
+        w = Workroom(base / "h-acp-pp", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(w)
+        pa = w.ok("POST", "/api/projects", {"path": str(ra)})["id"]
+        pb = w.ok("POST", "/api/projects", {"path": str(rb)})["id"]
+        text = json.dumps(w.ok("GET", "/api/consent"))
+        check("started as `acp --profile pa`" in text and "started as `acp --profile pb`" in text,
+              "\"Before you start\" names each project's own words", text[:900])
+        said = {}
+        for p in (pa, pb):
+            t = w.new_task(p, "argv", title=f"P{p}", start=True)
+            said[p] = next((x for x in "\n".join(says(w.wait(t, idle))).splitlines() if x.startswith("args: ")), "")
+        check("--profile pa" in said[pa] and "--profile pb" in said[pb], "each project runs its ACP program with its own words", str(said))
+        # A project's own words are widening: changed from the page, "Before you start" asks again.
+        v = w.ok("POST", f"/api/projects/{pb}/settings", {"key": "agent.args", "value": "acp --profile pc"})
+        check(v.get("consent_needed") is True and 'agent.args = "acp --profile pc"' in cfg.read_text(),
+              "a project's own agent.args is saved, and \"Before you start\" asks again", str(v.get("said")))
+        w.kill(signal.SIGTERM)
+
+    for fn in (probed, one, four, notes, caches, two, quota, script, three, asked, profiles, at_once, per_project):
         part(fn)
     h.kill(signal.SIGTERM)

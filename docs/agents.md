@@ -20,8 +20,18 @@ Hermes Agent is the fifth: it runs only as an [account](#accounts) on a model se
 that account in `agent.kinds`, not by `agent.kind`.
 
 A project that runs another kind than the rest gets that kind's program as it is found on `PATH`, its sign-in file and
-its network list, unless the project sets its own network list. `agent.program`, `agent.args`, `agent.login_file` and
-`agent.egress` at the top of the settings file are for the kind set there. Words of your own in `agent.args` (for
+its network list, unless the project sets its own program, words or network list (`agent.program`, `agent.args`,
+`agent.egress` of the project), so two projects can run two different ACP programs:
+
+```
+workroom config project /srv/work/site set agent.kind acp
+workroom config project /srv/work/site set agent.program /opt/my-agent/bin/my-agent
+workroom config project /srv/work/site set agent.args "acp --model fast"
+```
+
+`agent.program`, `agent.args`, `agent.login_file` and `agent.egress` at the top of the settings file are for the kind
+set there. A project's own program or words are named in "Before you start" with the project, and, as every setting
+that lets agents do more, ask it again when they change. Words of your own in `agent.args` (for
 the main agent or one a task may choose) are named in "Before you start" with the program, which asks again when they
 change, since they can take away the program's own sandbox or its questions; going back to the kind's own words asks
 nothing.
