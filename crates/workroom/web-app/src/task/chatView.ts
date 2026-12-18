@@ -2,6 +2,7 @@
 // models, thinking levels and commands), kept by the server with the task. A message written while the agent works
 // waits, and goes when that turn ends (Claude Code takes it in after its current step).
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { attachWords, MAX_ATTACH } from "../chat/attach";
 import type { PastTask, View } from "../chat/Composer";
 import { placeName } from "../lib/chats";
 import { agentName, capital, kTokens, ordinal, plural, turnFailed } from "../lib/words";
@@ -12,7 +13,6 @@ const MODE_WORDS: Record<string, [string, string]> = { ask: ["Asks before edits"
   plan: ["Plan first", "Reads and proposes; changes no file until you switch"] };
 const MODE_ICON: Record<string, string> = { ask: "◐", "accept-edits": "●", plan: "◇" };
 const MODE_SHORT: Record<string, string> = { "Asks before edits": "Asks first", "Edits go ahead": "Edits go", "Plan first": "Plan" };
-const MAX_ATTACH = 6;
 
 const projectAgent = (st: any, projectId: number) => st?.projects?.find((p: any) => p.id === projectId)?.agent ?? {};
 // What the task's agent offers: its own last report, else the newest report of the same agent from another task. The
@@ -117,7 +117,7 @@ export function chatView(st: any, v: any, textBack: View["textBack"]): View {
         ...(c.compactsAt ? [`The agent summarises it by itself at about ${c.compactsAt.toLocaleString()} tokens, so this counts up to its own limit, not the model's whole window.`] : [])],
       compact: compact ? compact.description || "The agent summarises it to free room" : null,
     },
-    plus: { attachSub: report?.images === false ? "Text files; this agent does not take images" : "Text files and pictures go with this message; nothing is written to the work copy" },
+    plus: { attachSub: attachWords(report?.images !== false) },
     queue: { head: steers ? `${q.length} waiting · they go in, in this order, when the agent's current step ends` : `${q.length} waiting · they go one at a time, in this order, as each turn ends`,
       items: q.map((x, i) => ({ id: x.id, text: x.text, when: when(x, i), label: `“${x.text}”${x.attachments?.length ? ` + ${plural(x.attachments.length, "attachment")}` : ""}` })) },
     slash: { ours: WORKROOM_COMMANDS.map(([name, desc]) => ({ name, desc })),

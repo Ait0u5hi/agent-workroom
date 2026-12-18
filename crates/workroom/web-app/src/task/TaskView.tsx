@@ -16,7 +16,7 @@ import { TaskStatePill, useFinish } from "./finish";
 import { cost } from "../lib/figures";
 import { AskCard } from "./Asks";
 import { chatView, pastTasks, reportOf, steersIn } from "./chatView";
-import { BlockView } from "./Conversation";
+import { AttachedChip, BlockView } from "./Conversation";
 import { buildConversation, nowDoing, STREAM_KINDS, type Ev } from "./conversation";
 import { Details } from "./Details";
 import { FlowBar } from "./FlowBar";
@@ -384,6 +384,7 @@ function SessionPane({ hidden, v, st, events, blocks, doing, projectName, view, 
           : v.workflow?.needs_person ? `It is in ${v.workflow.step?.name || "its step"} and waits for you: ${String(v.workflow.why || "the workflow could not go on by itself").replace(/\.$/, "")}. Run the step again, or move it to another step. Its text:`
           : v.workflow && !v.workflow.builtin ? `${waitsWords(v.workflow)} Its text:`
           : "The agent has not started. Start the agent, and it gets its own branch, a copy of the project and a sandbox. It will be asked:"}</p>
+          {task.prompt_attachments?.length ? <div className="sent-with" id="prompt-attachments">{task.prompt_attachments.map((a: any, i: number) => <AttachedChip key={`${i}-${a.name}`} a={a} />)}</div> : null}
           <div className="say prompt-preview">{task.prompt ?? ""}</div></div> : null}
         {blocks.map((b) => <BlockView key={b.key} b={b} />)}
       </div>

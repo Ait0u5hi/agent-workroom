@@ -474,6 +474,8 @@ table.projects td { vertical-align:middle; }
 .cm-chip img { width:22px; height:22px; object-fit:cover; border-radius:4px; }
 .cm-chip .ic { min-width:18px; padding:0 3px; height:18px; border-radius:4px; background:var(--wb-tint); color:var(--wb-bright); display:grid; place-items:center; font-size:10px; font-family:var(--mono); flex:none; }
 .cm-chip button { border:0; background:none; padding:0 4px; color:var(--wb-muted); font-size:14px; line-height:1; }
+#task-attach { display:inline-flex; align-items:center; gap:6px; }
+#task-chips { margin:0; }
 .cm-bar { display:flex; align-items:center; gap:4px; flex-wrap:wrap; margin-top:2px; }
 .cm-tb { display:inline-flex; align-items:center; gap:5px; font-size:13px; color:var(--wb-muted); background:none; border:1px solid transparent; border-radius:999px; padding:4px 10px; min-height:32px; max-width:100%; }
 .cm-tb:hover, .cm-tb[aria-expanded=true] { background:var(--hover2); color:var(--wb-ink); border-color:transparent; }
@@ -524,7 +526,7 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .cm-menu .ctx-big { padding:4px 8px 2px; font-size:14px; font-variant-numeric:tabular-nums; } .cm-menu .ctx-big.warn b { color:var(--warn); } .cm-menu .ctx-big.full b { color:var(--bad); }
 .cm-menu .ctx-bar { margin:6px 8px 4px; height:6px; border-radius:999px; background:var(--wb-panelborder); overflow:hidden; }
 .cm-menu .ctx-bar i { display:block; height:100%; width:0; background:var(--wb-bright); } .cm-menu .ctx-bar.warn i { background:var(--warn); } .cm-menu .ctx-bar.full i { background:var(--bad); }
-.msg .sent-with { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px; }
+.msg .sent-with, .chat-empty .sent-with { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:6px; }
 #asks .ask-card { margin:8px 0 0 40px; }
 .ask-card .head { display:flex; align-items:center; gap:8px; } .ask-card .head .wait { margin-left:auto; font-size:12px; color:var(--wb-muted); font-weight:400; }
 .ask-card .head h4 { margin:0; font-size:14.5px; } .ask-card .head h4::before { content:"● "; }

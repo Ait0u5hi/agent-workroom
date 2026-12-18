@@ -31,6 +31,13 @@ copy of your files. What it wrote comes back through one checked path, and you r
    a link the agent left in place of a folder is removed, never followed (`engine/session.rs`, `login_folder`), so
    nothing outside that folder is removed or changed by it. A test in `crates/workroom/tests/flow_hermes_flow.py`
    holds it.
+   A file the person attaches to a message that is neither text nor a picture (a PDF, a spreadsheet) is written by
+   Workroom into the work copy, as `.workroom/attachments/NAME`, when the message's turn begins, and the message says
+   that path. The same rule holds: each folder on the way is opened by handle without following a link, and the file
+   is made new, never written through a link or over another file, so a link the agent left there makes the save fail
+   and writes nothing elsewhere (`engine/composer.rs`, `save_docs`; a unit test holds it). Its name keeps only its last
+   part. Nothing is converted or opened on the host. The folder holds an ignore file of its own, so the file is in no
+   commit.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
    the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one

@@ -965,6 +965,25 @@ message as a text file, `task-N-its-title.md`: its summary, which Workroom build
 task found reaches another, of any project, by your own pick and never by an agent's; what goes in it, and what the
 record keeps, is in [messages.md](messages.md#what-crosses-projects-only-your-own-pick).
 
+### Attached files
+
+The reply box's **+** menu, a paste and a drop attach files and pictures to a message; New task takes them the same
+way, and they go with the task's prompt (they are kept with the task until it starts, and go again whenever an agent
+is told the task's text in a new conversation). At most six go with one message.
+
+- A picture (PNG, JPEG, GIF or WebP) goes as a picture, made no larger than models read, to an agent that takes
+  pictures.
+- A text file up to 200 KB goes as its words, after the message.
+- Any other file, up to 1 MB (a PDF, a spreadsheet, an archive, a text file too large to put in the message), is saved
+  in the agent's work copy as `.workroom/attachments/NAME`, and the message names that path, its size and its kind:
+  the agent opens it with its own tools, in the sandbox, as Claude Code and other agents open a file dropped into
+  their terminal. Nothing is converted on the host. A name used before with other bytes gets `-2`, `-3`; the same
+  file sent again is used as it is. The folder holds an ignore file, so nothing in it is committed, and it does not
+  keep a finished task's worktree.
+
+The conversation and the record show each attachment's name, kind and size (and where a saved one is), never its
+contents.
+
 ## Messages written while the agent works
 
 They wait above the box, in an order the person can change, and can be changed in place, sent now or taken back.
