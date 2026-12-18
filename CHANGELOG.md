@@ -4,6 +4,8 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A removed account's models and modes are no longer offered from a report one of its tasks kept, nor put back by
+  an answer of its program that came in after it was removed or changed.
 - Workroom starts again when a project it knows holds an account's login folder (one added before that was
   refused): the account is not used, and the settings say why, until its login is moved or the account removed.
   Before, the start was refused, and nothing could be changed.

@@ -218,6 +218,9 @@ def accounts(base, others):
         check("accounts" not in text and 'kinds = "b"' not in text and sorted(actions) == ["settings.account.add", "settings.account.change", "settings.account.remove"]
               and second.read_text() == "sign-in of b\n",
               "removing the account takes it out of the file and of agent.kinds, is in the record, and leaves its login folder alone", text)
+        reports = h.ok("GET", "/api/state")["agent_reports"]
+        check("b" not in reports and "claude" in reports,
+              "a removed account's models and modes are not offered from a report its task kept", str(sorted(reports)))
         outcomes = [h.call("POST", f"/api/tasks/{later}/start"), h.call("POST", f"/api/tasks/{tb['id']}/prompt", {"text": "signinwait 1 sign-in"})]
         time.sleep(1.0)
         after = h.task(tb["id"])
