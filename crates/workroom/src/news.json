@@ -16,6 +16,14 @@
     "moved": []
   },
   {
+    "id": "2026-12-18-new-task-attachments",
+    "date": "2026-12-18",
+    "title": "Attach files to a new task, PDFs too",
+    "body": "New task has Attach files: pick, paste or drop files and pictures, and they go with the task's prompt. A PDF, a spreadsheet or any other file is saved in the agent's work copy, and the agent is told where to open it.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-proposed-tasks",
     "date": "2026-12-18",
     "title": "Agents propose follow-up tasks",
