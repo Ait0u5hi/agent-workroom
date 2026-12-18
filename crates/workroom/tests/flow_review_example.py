@@ -14,8 +14,11 @@ def review_example(base, others):
         cfg = base / "rv-settings" / "config.toml"
         root = cfg.parent
         root.mkdir(parents=True)
-        for folder in ("agents", "prompts"):
-            shutil.copytree(example / folder, root / folder)
+        # The files the workflow names; the folder holds other examples' too.
+        for folder, names in (("agents", ("builder.md", "reviewer.md")), ("prompts", ("build.md", "review.md"))):
+            (root / folder).mkdir(parents=True)
+            for name in names:
+                shutil.copy(example / folder / name, root / folder / name)
         (root / "workflows").mkdir()
         text = (example / "build-and-review.yaml").read_text()
         (root / "workflows" / "build-and-review.yaml").write_text(text)

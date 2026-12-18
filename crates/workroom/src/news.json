@@ -1,5 +1,13 @@
 [
   {
+    "id": "2026-12-18-bug-review-example",
+    "date": "2026-12-18",
+    "title": "A Bug review example to start a workflow from",
+    "body": "New workflow offers Example: Bug review: an agent that only reads looks over the project as it is and writes one sorted list of findings, with a top 5, then the item waits for you. It files nothing; what to do with each finding is yours.",
+    "open": "workflows",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-base-behind-remote",
     "date": "2026-12-18",
     "title": "A task says when its base is behind the remote",

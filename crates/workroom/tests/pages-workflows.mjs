@@ -255,6 +255,11 @@ try {
   await b.wait("#wf-new-name");
   await b.type("#wf-new-name", "Ship a fix");
   await b.click("[aria-label='Start from']");
+  // Both examples are offered, each with its steps and what it is.
+  await b.until("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].length > 2", "the choices of Start from");
+  const offered = await b.evaluate("[...document.querySelectorAll('[data-slot=popover-content] [data-slot=command-item]')].map((o) => o.innerText)");
+  ok(offered.some((t) => t.startsWith("Example: Build and review")) && offered.some((t) => t.startsWith("Example: Bug review") && /6 steps/.test(t)),
+    "Start from offers both examples, Build and review and Bug review", JSON.stringify(offered));
   await choose("Example: Build and review");
   await b.wait("#wf-new-example");
   const says = await b.text("#wf-new-example");
