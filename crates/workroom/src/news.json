@@ -8,6 +8,14 @@
     "moved": []
   },
   {
+    "id": "2026-12-18-dictation",
+    "date": "2026-12-18",
+    "title": "Speak instead of typing",
+    "body": "Every box you write to an agent in has a microphone: New task, a task's or quick chat's reply box, team chats and board cards. Press it, speak, and your words go into the box to read over and send. It needs an https address, or this computer's own.",
+    "open": "",
+    "moved": []
+  },
+  {
     "id": "2026-12-18-stay-signed-in",
     "date": "2026-12-18",
     "title": "Stay signed in when Workroom restarts",
