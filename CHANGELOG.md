@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Works with git 2.34 (Ubuntu 22.04) again: deleting a merged task's branch and the worktree crate's own checks
+  asked `git worktree list -z`, which git before 2.36 refuses. CI now runs the worktree crate's tests on Ubuntu
+  22.04's git.
 - README: a project's packages may come from a package cache shown read-only, and files a build makes that the project
   commits are built by the agent in its sandbox, with the build's tools shown there (#239).
 - A project's check can run only when you ask (Run the check on a task) instead of after each turn that commits:

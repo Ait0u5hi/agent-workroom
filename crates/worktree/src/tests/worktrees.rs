@@ -187,3 +187,23 @@ fn a_check_copy_holds_the_commit_and_the_checks_own_build_output() {
     ignored.sort();
     assert_eq!(ignored, ["src/target/", "target/"]);
 }
+
+/// Where a branch is checked out is asked in a way git 2.34 (Ubuntu 22.04) knows too: the project folder for its own
+/// branch, the worktree for a task's, none for a branch no worktree has.
+#[test]
+fn where_a_branch_is_checked_out() {
+    let (_temp, dir, wt) = repo("checkedout");
+    worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+    git(&dir, &["branch", "spare", "main"]).unwrap();
+    let canon = |p: Option<PathBuf>| p.map(|p| p.canonicalize().unwrap());
+    assert_eq!(
+        canon(checked_out_at(&dir, "main").unwrap()),
+        Some(dir.canonicalize().unwrap())
+    );
+    assert_eq!(
+        canon(checked_out_at(&dir, "task/t1").unwrap()),
+        Some(wt.canonicalize().unwrap())
+    );
+    assert_eq!(checked_out_at(&dir, "spare").unwrap(), None);
+    assert_eq!(checked_out_at(&dir, "not-there").unwrap(), None);
+}
