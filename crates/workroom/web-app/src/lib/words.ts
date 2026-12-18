@@ -62,8 +62,9 @@ export function stageOf(t: any) {
   if (t.pending > 0) return "asks";
   if (isHeld(t)) return "held";
   // An item the workflow could not take on (its step's agent did not start) or that asks the person waits on them,
-  // even before its first turn.
-  if (t.state !== "working" && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return "yours";
+  // even before its first turn; not once it is merged or discarded, whose flow may still say it waited (the server's
+  // own status asks the same: open and waiting).
+  if (t.state !== "working" && !["merged", "discarded"].includes(t.state) && ["flagged", "asked"].includes(flowOf(t).waiting ?? "")) return "yours";
   if (t.state === "new") return "new";
   if (t.state === "working") return "running";
   if (isResting(t)) return "resting";

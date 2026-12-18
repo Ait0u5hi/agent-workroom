@@ -169,7 +169,8 @@ new account's budget is used up, say), the item is not moved, and its cut turn s
 reset. To an account of another kind of agent, the item's model and thinking level, which named the first program's,
 are left to the new program's own. A conversation is kept by the account it was had with, so the other
 account starts a new one, in the same work copy and branch, and its agent is told it was moved and should look at
-what is there first. With no list, or no account free, the item waits for its own account's reset, as above.
+what is there first. With no list, or no account free, the item waits for its own account's reset, as above. A list
+of one account is kept (the page's list is written one name at a time) but moves nothing until a second is named.
 
 ### Local models
 
@@ -345,7 +346,10 @@ is added. `POST /api/accounts/ID/offer` with `{"offer": true}` or `{"offer": fal
 takes it out, as the page's "Offered for new tasks" switch: a kind's own login by the kind's word, an account by its
 id. It is a change of the setting (`settings.set` in the record), and "Before you start" asks again when it widens
 what runs. The agent every project runs is always offered, and is refused here (409). A task already made keeps its
-account either way. The list of accounts says `always_offered` for that one.
+account either way. The list of accounts says `always_offered` for that one. Its `offered` is true too where a
+project's own settings run the login (its `agent.kind`, or its own `agent.kinds`); `in_agent_kinds` says whether
+`agent.kinds` names it, which is what the switch shows and changes, and `offer_switch` whether there is a switch at all
+(not for the agent every project runs, nor for an ACP agent's login, which the switch cannot name).
 
 `usage` is what the account says of its own use, asked when the list is asked for and not stored. It always has
 `known`; when that is false, `why` says so in words, and nothing is guessed.

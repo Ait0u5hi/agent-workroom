@@ -19,7 +19,7 @@ import { useOrgPlace, type Org } from "../lib/org";
 import { OtherOrgs, useOtherWorkflows } from "./OtherOrgs";
 import { queryClient } from "../lib/query";
 import { againAgents, useAccounts, useOrgAgents } from "../lib/queries";
-import { readiness, signedIn } from "../lib/accounts";
+import { readiness, signedIn, type Account } from "../lib/accounts";
 import { lower1 } from "../lib/words";
 import { getRoute, replace, useRoute } from "../lib/route";
 import { toast } from "../shell/toast";
@@ -204,11 +204,12 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
   // Which login the agents it adds run as: one a task can choose now. An example decides no provider for you; the
   // first ready one is picked, the agent every project runs first.
   const accountsQ = useAccounts({ enabled: !!example && newAgents.length > 0 });
-  const logins = (accountsQ.data?.accounts ?? []).filter((a) => a.offered && a.found);
+  const loginsOf = (accounts: Account[]) => accounts.filter((a) => a.offered && a.found);
   // What new work runs as when nobody chooses (agent.default) is the person's own pick, ready or not.
-  const best = logins.find((a) => a.new_work_default) ?? logins.find((a) => a.always_offered && signedIn(a)) ?? logins.find(signedIn) ?? logins[0];
+  const bestOf = (ls: Account[]) => ls.find((a) => a.new_work_default) ?? ls.find((a) => a.always_offered && signedIn(a)) ?? ls.find(signedIn) ?? ls[0];
+  const logins = loginsOf(accountsQ.data?.accounts ?? []);
   const [runsAs, setRunsAs] = useState("");
-  const chosen = logins.find((a) => a.id === runsAs) ?? best;
+  const chosen = logins.find((a) => a.id === runsAs) ?? bestOf(logins);
   const loginOptions: PickOption[] = logins.map((a) => ({ value: a.id, label: a.label,
     description: `${a.kind_name}, ${lower1(readiness(a).words)}` }));
   // An example names the workflow it makes, unless a name of the person's own is written already: one click makes it.
@@ -226,7 +227,16 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
     let text = blankText(id, n);
     try {
       if (example) {
-        const r = await api("POST", `/api/orgs/${enc(org)}/workflow-examples/${enc(example.id)}`, { id, name: n, ...(chosen && newAgents.length ? { account: chosen.id } : {}),
+        // The agents it adds run as the login chosen here: until the accounts are read there is none to choose, and
+        // they would be written as Claude Code's own login. Made only once the accounts are known.
+        let account = chosen;
+        if (newAgents.length && !accountsQ.data) {
+          const r = await accountsQ.refetch();
+          if (!r.data) { setWhy(`Your accounts could not be read, so there is no login for the agents it adds to run as${r.error ? `: ${(r.error as Error).message}` : ""}. Try again.`); return; }
+          const ls = loginsOf(r.data.accounts ?? []);
+          account = ls.find((a) => a.id === runsAs) ?? bestOf(ls);
+        }
+        const r = await api("POST", `/api/orgs/${enc(org)}/workflow-examples/${enc(example.id)}`, { id, name: n, ...(account && newAgents.length ? { account: account.id } : {}),
           ...(example.takes_check && checkText.trim() ? { check: checkText.trim() } : {}) });
         const made = [...(r.agents ?? []).filter((a: { made: boolean }) => a.made).map((a: { id: string }) => `agent ${a.id}`),
           ...(r.prompts ?? []).filter((p: { made: boolean }) => p.made).map((p: { path: string }) => p.path)];
@@ -283,7 +293,13 @@ function NewWorkflow({ org, from, open, onClose, onMade }: { org: string; from: 
       {example && newAgents.length > 0 && (
         <div className="grid gap-1.5">
           <span className="text-sm font-semibold">Its agents run as</span>
-          {accountsQ.isPending ? <p className="text-xs text-muted-foreground">Asking your accounts…</p>
+          {accountsQ.isPending ? <p id="wf-new-accounts-wait" role="status" className="text-xs text-muted-foreground">Asking your accounts… Make it waits for them.</p>
+            : accountsQ.isError ? (
+              <p id="wf-new-accounts-error" role="alert" className="text-xs text-destructive">
+                {`Your accounts could not be read: ${(accountsQ.error as Error).message}. `}
+                <button type="button" className="underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void accountsQ.refetch()}>Try again</button>
+              </p>
+            )
             : logins.length ? <Picker name="wf-new-account" label="Its agents run as" value={chosen?.id ?? ""} onChange={setRunsAs} options={loginOptions} />
             : <p className="text-xs text-muted-foreground">No account is offered for tasks yet: its agents use Claude Code’s own login until you change them.</p>}
           {chosen && !signedIn(chosen) && <p className="text-xs text-muted-foreground">{chosen.label} is not signed in yet. Sign it in on the Accounts page before its first task.</p>}

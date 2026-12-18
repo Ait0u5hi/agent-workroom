@@ -219,6 +219,45 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - A team chat's Stop that cannot be written to the record now stops nothing and says so, instead of clearing the
   room while the agent went on answering. A team chat that fails part way while it is made leaves nothing behind,
   whichever step failed, so trying again makes it once.
+- Team chats on a wider screen: an open room takes the window's height under the page's head, so what was said scrolls
+  on its own and the message box and Send stay at the bottom, in view, as on a phone; before, a room with more said
+  than fitted pushed the box below the window on a laptop.
+- The quiet status fills (the green, amber, red, blue and purple backgrounds of badges and notes) show again: the page
+  used them by name, but the built style sheet had no rule for them, so they were drawn without a background.
+- The workflow graph fits a changed set of steps in view even when the change lands while the graph's box is being
+  measured, instead of leaving the new steps out of view until the next change.
+- A browser that has chosen no organization works out where the work is once when the page opens: a turn that ends in
+  another organization's project no longer switches the organization pages under you and closes a half-written new
+  agent (or workflow, schedule or team chat).
+- An item on a workflow of your own that the workflow flagged, or that asked you, and that you then merged or discarded
+  by hand leaves Needs you and the count in the side column, as the board already showed.
+- A page check that cannot start (the program does not say where it is, a first call is refused, the browser does not
+  open) stops the program it started and removes its folder in /var/tmp, instead of leaving them behind.
+- Settings: "Accounts to go on with at a usage limit" (`agent.fallback`) can be set on the page. Its default no longer
+  shows as an item of the list that every Add saved with it (and the server refused), and a list of one account is
+  kept, so the list can be written one name at a time; one alone moves nothing until a second is named.
+- Adding an account while new work runs as one that cannot run a turn (no key yet, a server that does not answer, no
+  sign-in for agents) starts with "Use it for new work" on, and says why in the words of the account's row, as setup
+  does; a key or server account no longer counts as ready just because it has no sign-in.
+- Accounts: a login that a project's own settings run is labelled so, and its "Offered for new tasks" switch shows
+  whether `agent.kinds` names it, so switching it no longer answers "is not offered" and flips back; an ACP agent's
+  login has no switch. `GET /api/accounts` adds `in_agent_kinds` and `offer_switch`.
+- New workflow from an example: Make it pressed while your accounts are still being read waits for them, so the agents
+  it adds run as the login the dialog picks instead of Claude Code's own; accounts that cannot be read are said, with
+  Try again, instead of "No account is offered", and nothing is made until they are.
+- The What's new window reads its list again each time it opens, so a tab left open across an update shows the new
+  entries.
+- An install updated from before the What's new list is told what is new even when it has made no item yet: a
+  project, team chat, account, setting or organization of your own shows it is not a new install.
+- The bell's notification of a message held for you says it is no longer held as soon as the message is let go or
+  dropped elsewhere, instead of saying it waits for you until something else happens.
+- A board card's panel offers no plain Start for a new item on a workflow of your own: as on the item's page, it offers
+  "Run the agent here" (outside the workflow's steps) and says that a move to a step that starts its agent starts it.
+- A board card's side panel follows the item itself: its step and whether something runs come from the item's own
+  view, read again on each of its events and every few seconds while something runs, so it no longer shows a step
+  and "running" the workflow has moved the item on from when the board's read lags.
+- A board card can be dragged by its title with a mouse, and a long press on it on a phone picks it up instead of
+  opening the link's menu.
 - `GET /api/tasks/N` has `task.ended_in`, as the state's tasks do: the final step a task's workflow ended in, and
   whether there is work to finish.
 - `cargo test` leaves no folders behind in the temp folder.

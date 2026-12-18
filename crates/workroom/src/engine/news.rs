@@ -18,8 +18,27 @@ impl Engine {
         Ok(json!({"entries": entries()}))
     }
 
-    /// At start: the entries not told yet are told with one notice, then marked told. On a new install (no item,
-    /// nothing told) they are only marked.
+    /// Whether anything shows this install was used before this start: a project, an item, a team chat, a setting
+    /// in the settings file, an account, or an organization besides the built-in one. An install from before the
+    /// news list has told nothing either, and may have made no item yet.
+    fn news_install_used(&self) -> bool {
+        let rows = |table: &str| {
+            self.db(|c| db::one(c, &format!("SELECT COUNT(*) AS n FROM {table}"), []))
+                .ok()
+                .flatten()
+                .and_then(|r| r["n"].as_i64())
+                .unwrap_or(0)
+        };
+        let agents = self.agents();
+        ["tasks", "projects", "rooms"].iter().any(|t| rows(t) > 0)
+            || self.cfg.settings_at_start.iter().any(|r| r.by == "file")
+            || !agents.accounts.is_empty()
+            || !agents.projects.is_empty()
+            || orgs::root().is_ok_and(|root| crate::orgs::list(&root).len() > 1)
+    }
+
+    /// At start: the entries not told yet are told with one notice, then marked told. On a new install (nothing
+    /// told, and nothing made or set: `news_install_used`) they are only marked.
     pub(super) fn news_sync(&self) {
         let all = entries();
         let told: Vec<String> = self
@@ -28,13 +47,7 @@ impl Engine {
             .iter()
             .filter_map(|r| r["id"].as_str().map(str::to_string))
             .collect();
-        let fresh = told.is_empty()
-            && self
-                .db(|c| db::one(c, "SELECT COUNT(*) AS n FROM tasks", []))
-                .ok()
-                .flatten()
-                .and_then(|r| r["n"].as_i64())
-                == Some(0);
+        let fresh = told.is_empty() && !self.news_install_used();
         let untold: Vec<&Value> = all
             .iter()
             .filter(|e| !told.iter().any(|t| Some(t.as_str()) == e["id"].as_str()))

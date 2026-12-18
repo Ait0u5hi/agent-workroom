@@ -75,6 +75,12 @@ struct Row {
     env: Vec<(&'static str, String)>,
     sign_in_command: Option<String>,
     offered: bool,
+    /// `agent.kinds` names it: what the page's switch shows and changes. A login can be offered without that, where
+    /// a project's own agent (its `agent.kind`) or its own `agent.kinds` runs it.
+    in_agent_kinds: bool,
+    /// The page's switch can change whether it is offered (`offer_account` takes it): an account, or a kind's own
+    /// login other than ACP's.
+    switch: bool,
     /// The agent every project runs (`agent.kind`'s login): offered always, not by `agent.kinds`.
     always: bool,
     /// The person's own model server, for a local-model account: it has no sign-in to ask about.
@@ -168,6 +174,13 @@ impl Engine {
                 || now.projects.values().any(|a| a.id == id)
                 || now.choices.keys().any(|(_, k)| k == id)
         };
+        // What agent.kinds names, as the program reads it (its environment variable before the file).
+        let kinds: Vec<String> = Settings::load()
+            .ok()
+            .and_then(|s| s.get("agent.kinds"))
+            .map(|(v, _)| v.split(',').map(|w| w.trim().to_string()).collect())
+            .unwrap_or_default();
+        let in_kinds = |id: &str| kinds.iter().any(|w| w == id);
         // The agent of the settings that runs as this login, when one does: its program is the one a task gets.
         let used = |id: &str| {
             std::iter::once(&now.every)
@@ -197,6 +210,8 @@ impl Engine {
                 env: vec![],
                 sign_in_command: accounts::sign_in_command(kind, None),
                 offered: offered(kind.word()),
+                in_agent_kinds: in_kinds(kind.word()),
+                switch: kind != AgentKind::Acp,
                 always: now.every.id == kind.word(),
                 server: None,
                 sign_in: login.sign_in,
@@ -232,6 +247,8 @@ impl Engine {
                 env: a.env().into_iter().collect(),
                 sign_in_command: a.sign_in_command(),
                 offered: offered(&a.id),
+                in_agent_kinds: in_kinds(&a.id),
+                switch: true,
                 always: now.every.id == a.id,
                 server: a.server.clone(),
                 // A local-model account has no sign-in: its program is not asked about one, which would be the
@@ -325,6 +342,10 @@ impl Engine {
                             "sign_in_command": row.sign_in_command,
                             // Whether a task can run as it now: it is the agent of the settings, or agent.kinds names it.
                             "offered": row.offered,
+                            // Whether agent.kinds names it, which the page's switch changes; and whether there is
+                            // such a switch (no ACP agent's login has one).
+                            "in_agent_kinds": row.in_agent_kinds,
+                            "offer_switch": row.switch && !row.always,
                             // The default login (the one of `agent.kind`): offered always, so it has no switch. New
                             // work runs as it only when `agent.default` names no other account.
                             "always_offered": row.always,

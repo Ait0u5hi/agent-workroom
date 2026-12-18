@@ -3,7 +3,7 @@
 // back; a workflow copied, a step of it removed, and the copy removed; a phone's width.
 //   node pages-workflows.mjs WORKROOM [PICTURE-FOLDER]
 import fs from "node:fs";
-import { MENU_ITEM, startWorkroom, sleep } from "./kitpage.mjs";
+import { MENU_ITEM, startWorkroom, sleep, waitFor } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-workflows");
 const { b, ok, get, post, choose, press } = w;
@@ -360,5 +360,51 @@ try {
   const run = checked.workflow?.steps?.find((s) => s.id === "check")?.on?.enter?.[0]?.run_command?.run;
   ok(JSON.stringify(run) === JSON.stringify(["sh", "-c", "make test"]) && checked.workflow.steps.find((s) => s.id === "build").outcomes.done === "check",
     "the example made with a check command runs it in a step between the build and the review", JSON.stringify(checked.workflow?.steps?.map((s) => s.id)));
+
+  // Make it pressed before the accounts are read: the example's agents wait for the login chosen there, and are not
+  // written as Claude Code's own login. Accounts that cannot be read are said, with Try again, and nothing is made.
+  const stopAccounts = await b.onLoad(`(() => {
+    const real = window.fetch.bind(window);
+    window.fetch = async (u, o) => {
+      if (String(u).includes('/api/accounts') && (!o || !o.method || o.method === 'GET')) {
+        if (window.__accounts === 'fail') return new Response(JSON.stringify({ error: 'the program did not answer' }), { status: 500, headers: { 'content-type': 'application/json' } });
+        if (window.__accounts === 'slow') await new Promise((r) => setTimeout(r, 2500));
+      }
+      if (String(u).includes('/workflow-examples/')) window.__exampleBody = JSON.parse(o?.body ?? '{}');
+      return real(u, o);
+    };
+  })()`);
+  const newExample = async (org, name) => {
+    await b.goto(`${w.url}#workflows/${org}`);
+    await b.reload();
+    await b.wait("#wf-new", 20000);
+    await b.click("#wf-new");
+    await b.wait("#wf-new-name");
+    await b.type("#wf-new-name", name);
+    await b.click("[aria-label='Start from']");
+    await choose("Example: Build and review");
+    await b.wait("#wf-new-example");
+  };
+  const late = (await post("/api/orgs", { name: "Late logins" })).org?.id ?? "late-logins";
+  const stopSlow = await b.onLoad("window.__accounts = 'slow'");
+  await newExample(late, "Slow fix");
+  ok(await b.evaluate("!!document.querySelector('#wf-new-accounts-wait')"), "while the accounts are read, the dialog says Make it waits for them", await b.text("#wf-new-form"));
+  await b.click("#wf-new-make");
+  await waitFor(async () => (await get(`/api/orgs/${late}/agents`)).agents.length === 2, "the example's agents", 20000).catch(() => {});
+  const lateAgents = (await get(`/api/orgs/${late}/agents`)).agents;
+  const sent = await b.evaluate("window.__exampleBody ?? null");
+  ok(lateAgents.length === 2 && !!sent?.account, "pressed before the accounts are read, its agents are made to run as the login the dialog chooses, named", JSON.stringify([sent, lateAgents.map((a) => [a.id, a.kind, a.account])]));
+  const broken = (await post("/api/orgs", { name: "No logins read" })).org?.id ?? "no-logins-read";
+  await stopSlow();
+  const stopFail = await b.onLoad("window.__accounts = 'fail'");
+  await newExample(broken, "Broken fix");
+  await b.wait("#wf-new-accounts-error", 15000).catch(() => {});
+  const failed = await b.text("#wf-new-form");
+  ok(/could not be read/.test(failed) && /Try again/.test(failed) && !/No account is offered/.test(failed), "accounts that cannot be read are said as that, with Try again, not as no account offered", failed);
+  await b.click("#wf-new-make");
+  await b.until("/no login for the agents/.test(document.querySelector('#wf-new-form')?.innerText ?? '')", "the refusal", 10000).catch(() => {});
+  ok(/no login for the agents/.test(await b.text("#wf-new-form")) && !(await get(`/api/orgs/${broken}/agents`)).agents.length && !(await get(`/api/orgs/${broken}/workflows`)).workflows.some((x) => x.id === "broken-fix"),
+    "Make it then says why and makes nothing", await b.text("#wf-new-form"));
+  await stopFail(); await stopAccounts();
 } catch (e) { await w.done(e); }
 await w.done();

@@ -164,6 +164,27 @@ try {
   ok((await b.text("#room-title")) === "Spring newsletter" && (await b.evaluate(`document.querySelectorAll('#room-lines [data-line=agent]').length`)) >= 3,
     "a reload opens the same room with what was said");
 
+  // ---------------------------------------------------------------------------------- a laptop's window, desktop
+  // On a laptop's window (1366 by 768) a room with more said than fits is the whole height left under the page's head,
+  // as on a phone: what was said scrolls on its own and the box and Send stay docked at the bottom, in view without
+  // scrolling the page.
+  await b.viewport(1366, 768, false);
+  await b.goto(`${w.url}#team/${id}`);
+  await b.reload();
+  await b.wait("#room #room-title", 15000);
+  await sleep(600);
+  const dock = await b.evaluate(`(() => {
+    const box = document.querySelector('#room-text').getBoundingClientRect(), send = document.querySelector('#room-send').getBoundingClientRect();
+    const lines = document.querySelector('#room-lines'), main = document.querySelector('#main'), last = [...lines.querySelectorAll('li')].at(-1).getBoundingClientRect();
+    return { list: !!document.querySelector('#rooms-list'), box: Math.round(box.bottom), send: Math.round(send.bottom), window: innerHeight,
+      page: main.scrollHeight - main.clientHeight, lines: [lines.clientHeight, lines.scrollHeight], last: Math.round(last.bottom), linesEnd: Math.round(lines.getBoundingClientRect().bottom) };
+  })()`);
+  ok(dock.list && dock.box <= dock.window && dock.send <= dock.window, "desktop 1366x768: the message box and Send are in view, with the list of team chats beside the room", JSON.stringify(dock));
+  ok(dock.page <= 1 && dock.lines[1] > dock.lines[0], "desktop 1366x768: the page does not scroll; what was said scrolls on its own", JSON.stringify(dock));
+  ok(dock.last <= dock.linesEnd + 1, "desktop 1366x768: the last thing said is in view", JSON.stringify(dock));
+  await w.shot?.("team-laptop.png");
+  await b.viewport();
+
   // ------------------------------------------------------------------------------ desktop and phone, light and dark
   // The phone is an iPhone 13's window in Safari (390 by 664): the room, its box and the tab bar must all fit in it.
   for (const [size, wd, ht] of [["desktop", 1440, 900], ["phone", 390, 664]]) {

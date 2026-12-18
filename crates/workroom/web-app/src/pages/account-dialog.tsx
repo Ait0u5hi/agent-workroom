@@ -7,7 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Picker, type PickOption } from "@/components/workbench";
 import { choiceLabel, settingWords, useSettingWords } from "@/lib/settingWords";
 import { useAccounts, type Program } from "@/lib/queries";
-import { kindsFor, modelNotListed, programOption, signedIn, wayOf, type Account, type KindFacts, type Way } from "@/lib/accounts";
+import { kindsFor, modelNotListed, programOption, readiness, wayOf, type Account, type KindFacts, type Way } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import { dateTime } from "@/lib/time";
 import { CopyText } from "@/components/app/copy";
@@ -96,9 +96,11 @@ export function AccountDialog({ account, programs, current, onClose }: { account
   const [done, setDone] = useState<{ id: string; command: string | null; said: string; keyNote: string | null; offered: boolean; modelNote: string | null } | null>(null);
   // A new account is offered for new tasks unless the person says not: what most tools do once a login is added.
   const [offer, setOffer] = useState(true);
-  // New work runs as it when what it runs as now cannot run: no account yet, or one that is not signed in for agents.
-  // A person with a working sign-in keeps it unless they say otherwise.
-  const currentReady = !!current && signedIn(current);
+  // New work runs as it when what it runs as now cannot run a turn: no account yet, or one that is not ready, as setup
+  // and the account's row say it (not signed in, no sign-in for agents, no key, a server that does not answer). A person
+  // whose account is ready keeps it unless they say otherwise.
+  const currentReadiness = current ? readiness(current) : null;
+  const currentReady = currentReadiness?.tone === "green";
   const [useIt, setUseIt] = useState(!currentReady);
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setF((s) => ({ ...s, [k]: v }));
   const missing = tried ? missingIn(f, kinds) : {};
@@ -260,7 +262,7 @@ export function AccountDialog({ account, programs, current, onClose }: { account
         <label htmlFor="account-default" className="flex items-start gap-3 rounded-lg border px-3 py-2.5 text-sm">
           <Switch id="account-default" className="mt-0.5" checked={useIt} onCheckedChange={(v: boolean) => setUseIt(v)} />
           <span className="grid gap-0.5"><span className="font-medium">Use it for new work</span>
-            <span className="text-xs text-muted-foreground">{`A task, quick chat or item that names no agent runs as it${current ? `, in place of ${current.label}${currentReady ? "" : `, which ${current.sign_in_hidden ? "agents get no sign-in of" : "is not signed in"}`}` : ""}. You can change it on this page.`}</span></span>
+            <span className="text-xs text-muted-foreground">{`A task, quick chat or item that names no agent runs as it${current ? `, in place of ${current.label}${currentReady ? "" : `, which cannot run a turn yet (${currentReadiness?.words.toLowerCase()})`}` : ""}. You can change it on this page.`}</span></span>
         </label>
       )}
       <Refusal text={refused} />

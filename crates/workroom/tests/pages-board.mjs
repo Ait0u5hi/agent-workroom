@@ -51,14 +51,32 @@ try {
   const head = await b.text(PANEL);
   ok(/Write the spring letter/.test(head) && /To do/.test(head) && new RegExp(`#${letter}`).test(head) && /Nothing yet: the item has not started/.test(head),
     "the panel shows the item's title, its step, its number and that nothing has been said yet", head.slice(0, 400));
-  ok(await b.evaluate(`document.querySelector('#cp-text').disabled`) && /Start the item first/.test(await b.text("#cp-message")),
-    "a message waits for the item to start, and the panel says so");
+  ok(await b.evaluate(`document.querySelector('#cp-text').disabled`) && /move it to a step that starts its agent first/.test(await b.text("#cp-message")),
+    "a message waits for the item to start, and the panel says a move starts it", await b.text("#cp-message"));
+  // On a workflow of the person's own a plain start runs the agent outside the workflow's steps: it is offered as that,
+  // as the item's page offers it, and not as the way to start.
+  ok(!(await b.evaluate("!!document.querySelector('#cp-start')")) && /Run the agent here/.test(await b.text("#cp-here"))
+    && /outside|not given/.test(await b.evaluate("document.querySelector('#cp-here').title")),
+    "the panel offers no plain Start on the person's own workflow, only Run the agent here with what it does", await b.text(`${PANEL} header`));
   await b.reload();
   await b.wait(`${PANEL}[data-card-panel="${letter}"]`, 15000);
   ok(true, "a reload opens the same card again");
   await b.key("Escape");
   await b.until(`!document.querySelector(${JSON.stringify(PANEL)})`, "the panel to close", 5000).catch(() => {});
   ok(!(await panelOpen()) && (await b.evaluate("location.hash")) === "#board?workflow=letters", "Escape closes it and the address loses the card", await b.evaluate("location.hash"));
+
+  // ----------------------------------------------------------------------------------- a card dragged by its title
+  // The title is a link: the browser's own drag of a link must not take the press, or the card never moves (and a
+  // finger's long press opens the link's menu).
+  const plants = (await post("/api/tasks", { project_id: pid, title: "Water the plants", prompt: "say watered", workflow: "letters" })).id;
+  await b.wait(`[data-lane=todo] [data-card="${plants}"] a[href="#task-${plants}"]`, 20000);
+  ok(await b.evaluate(`(() => { const a = document.querySelector('[data-card="${plants}"] a[href="#task-${plants}"]'); const s = getComputedStyle(a); return a.draggable === false && (!('webkitTouchCallout' in s) || s.webkitTouchCallout === 'none'); })()`),
+    "a card's title is no link the browser drags, nor one a long press opens a menu on");
+  await b.drag(`[data-card="${plants}"] a[href="#task-${plants}"]`, `[data-lane="drafting"]`);
+  await b.wait(`[data-lane="drafting"] [data-card="${plants}"]`, 5000).catch(() => {});
+  let plantsAt = "";
+  for (let i = 0; i < 20 && plantsAt !== "drafting"; i++) { plantsAt = (await view(plants)).task.step; if (plantsAt !== "drafting") await sleep(150); }
+  ok(plantsAt === "drafting" && !(await panelOpen()), "a card dragged by its title moves to the column it is let go on, and opens nothing", plantsAt);
 
   // ------------------------------------------------------------------------- a move with a note for the next agent
   await openCard(letter);
@@ -193,6 +211,35 @@ try {
   const phoneHead = await b.text(`${PANEL} header`);
   ok((phoneHead.match(/\bDone\b/g) ?? []).length === 1, "on a phone too, the panel names Done once", phoneHead);
   await b.viewport();
+  await b.key("Escape");
+  await sleep(300);
+  await b.goto(`${w.url}#board?workflow=letters`);
+
+  // ----------------------------------------------------------------- the panel follows the item, not the board's read
+  // The board is read again at most every 400 ms, and the workflow lets go of an item without an event: the panel
+  // reads the item itself, so a board read that lags (here, held back on purpose) does not leave it on a step the
+  // workflow has moved the item on from.
+  const unfreeze = await b.onLoad(`(() => {
+    const real = window.fetch.bind(window); let kept = null;
+    window.fetch = async (u, o) => {
+      if (window.__boardFrozen && String(u).includes('/api/board') && kept) return kept.clone();
+      const r = await real(u, o); if (String(u).includes('/api/board')) kept = r.clone(); return r;
+    };
+  })()`);
+  const stale = (await post("/api/tasks", { project_id: pid, title: "Rake the leaves", prompt: "sleep 2\nsay OUTCOME: done", workflow: "checked" })).id;
+  await b.goto(`${w.url}#board?workflow=checked&card=${stale}`);
+  await b.reload();
+  await b.wait(`${PANEL}[data-card-panel="${stale}"]`, 20000);
+  await sleep(600);
+  await b.evaluate("window.__boardFrozen = true");
+  await post(`/api/tasks/${stale}/move`, { step: "build" });
+  await waitFor(async () => { const v = await view(stale); return v.task.step === "wait" && v.task.state === "idle" && !v.workflow.busy; }, "the workflow to move the item on");
+  await b.until(`/Waiting for me/.test(document.querySelector('#cp-step')?.innerText ?? '') && !/Running/.test(document.querySelector('${PANEL} header')?.innerText ?? '')`, "the panel to follow the item", 15000).catch(() => {});
+  const followed = await b.text(`${PANEL} header`);
+  ok(/Waiting for me/.test(await b.text("#cp-step")) && !/Running/.test(followed) && await b.evaluate(`!!document.querySelector('[data-lane=todo] [data-card="${stale}"]')`),
+    "with the board's read held back, the panel still shows the step the workflow moved the item to, not running", followed);
+  await b.evaluate("window.__boardFrozen = false");
+  await unfreeze();
   await b.key("Escape");
   await sleep(300);
   await b.goto(`${w.url}#board?workflow=letters`);
