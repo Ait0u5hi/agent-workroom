@@ -81,7 +81,7 @@ export function Details({ v, st, now, files, diffPending, fileCount, onClose, ch
       <KV id="d-status" className="kv mono small" pairs={[
         ["agent", agentWords[0], agentWords[1]],
         ["diff", diffPending ? "…" : files.length ? `+${add} −${del} · ${fileCount} file${fileCount === 1 ? "" : "s"}` : "no change yet"],
-        !chat && ["check", !project.check_command ? "none set (Tasks, under Projects)" : !c ? "not run yet" : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier commit)"}`,
+        !chat && ["check", !project.check_command ? "none set (the project's settings)" : !c ? "not run yet" : `${(CHECK_WORDS[c.state] ?? [c.state])[0].replace(/^check /, "")}${c.current || c.state === "running" ? "" : " (earlier commit)"}`,
           !c ? "" : c.state === "passed" && c.current ? "ok" : c.state === "running" ? "" : c.state === "passed" ? "warn" : "bad"],
         ["denied", String(denied), denied ? "bad" : ""]]} />
       <h4 className="sec">{chat ? "Files" : "Changed so far"}</h4>

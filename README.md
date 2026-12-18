@@ -294,8 +294,8 @@ typo) leaves agents with the settings from before, and the panel says why.
 2. **Make a task and start the agent.** It gets a branch and a worktree of its own, and works on a copy in a sandbox.
 3. **Answer it.** When the agent wants to use a tool or asks something, a card appears under its output. Your rules
    (below) can let a kind of request through or refuse it without asking you.
-4. **Read the diff** in the Changes tab. You can send a follow-up. If you gave the project a check command, such as
-   `make test`, the task also shows whether it passed on that commit: the program runs it after each turn on the
+4. **Read the diff** in the Changes tab. You can send a follow-up. If you gave the project a check command (in its
+   settings, under Check after each turn), such as `make test`, the task also shows whether it passed on that commit: the program runs it after each turn on the
    commit's files alone, in a sandbox with no network. Workroom has no review of its own: a second agent that
    reviews the work is a step of a workflow you write
    ([an example](docs/examples/workflows/build-and-review.yaml)).

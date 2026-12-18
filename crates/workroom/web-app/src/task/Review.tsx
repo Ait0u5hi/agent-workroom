@@ -135,7 +135,7 @@ export function ReviewPane({ id, v, diff, diffError, files, setLooked, show, wor
           <h4 className="rv-h">How it was tested</h4>
           <div id="rv-tested" className="small">
             {ran && <WorkflowCommand ran={ran} step={stepName(ran.step)} current={ran.head === diff?.head} />}
-            {!project.check_command ? (ran ? null : <div className="dim">No command tested this work: its workflow ran none, and this project has no check command. Set one in Tasks, under Projects, and Workroom runs it on the work after each turn.</div>)
+            {!project.check_command ? (ran ? null : <div className="dim">No command tested this work: its workflow ran none, and this project has no check command. Set one in the project's settings, and Workroom runs it on the work after each turn.</div>)
               : !c ? <><div className="dim">Check </div><span className="mono">{project.check_command}</span><span className="dim">: not run yet.</span></>
               : <><div><CheckPill c={{ ...c, current: c.head === diff?.head }} /></div><div className="mono dim">{`$ ${c.command}`}</div>
                 <div className="dim">{`${c.head === diff?.head ? "on the commit you read" : `on ${short(c.head).slice(0, 7)}, not the commit you read`}${c.state === "running" ? "" : ` · ${seconds(c.duration_ms)}`}${c.why ? ` · ${c.why}` : ""}`}</div>

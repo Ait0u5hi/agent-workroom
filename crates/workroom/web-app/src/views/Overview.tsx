@@ -321,7 +321,7 @@ export function TasksView() {
           ))}</tbody>
         </table>}</div>
       <h3 className="sec text-balance">Projects</h3>
-      <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, and on the base branch, in a sandbox with no network. A prepare step runs first (an install, a build): when it fails, the check could not run, which is not a failure. Any command that ends with 0 when the work is fine: tests, a linter, a build.</p>
+      <p className="dim small">The check command is what Workroom runs itself on the files of a task's commit after each turn of the agent, in a sandbox with no network: any command that ends with 0 when the work is fine, such as tests, a linter or a build. Set or change it in the project's settings.</p>
       <div id="project-table"><ProjectTable st={st} /></div>
     </>
   );

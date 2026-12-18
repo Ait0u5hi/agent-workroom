@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A project's check command, prepare step and carried folders are changed in the project's settings, under Check
+  after each turn, beside the rest it sets of its own; the Projects table under Tasks shows the check in short, with
+  Change.
 - A task's details show its work copy's folder with a Copy button. Review & finish says in one line what Update from
   the base and Finish each do, and Finish says when files edited by hand in the work copy are not part of it. For a
   project with a remote, Push branch and Open draft PR show their exact `git push` / `gh pr create --draft` command,

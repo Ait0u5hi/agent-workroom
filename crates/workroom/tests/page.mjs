@@ -133,17 +133,25 @@ try {
   ok(await b.evaluate("!document.querySelector('#pc-add').disabled") && (await b.evaluate("document.querySelectorAll('#projects .project').length")) === 0, "the check adds nothing; its Add button does", await b.text("#pc-body"));
   await b.evaluate("document.querySelector('#toast').hidden = true"); await shot("first-project.png");
   await b.click("#pc-add"); await b.until("document.querySelector('#project-check').hidden && document.querySelectorAll('#projects .project').length === 1", "the project to be added");
-  // The project's check: the person writes the command beside the project, in the Tasks view.
+  // The project's check: the Tasks view's row says there is none and leads to the project's settings, where the person
+  // writes it beside the rest of what the project sets of its own.
   await b.evaluate("location.hash = 'overview'"); await b.wait("#no-tasks:not([hidden])", 5000);
   ok(/No tasks yet/.test(await b.text("#no-tasks")) && /Nothing here/.test(await b.text("#board")), "with a project and no task, the Overview says so with a New task button, and the board's columns say they are empty", await b.text("#view-overview"));
-  await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .check-command", 5000);
+  await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .check-edit", 5000);
   ok(/No tasks yet/.test(await b.text("#task-table")) && await b.text("#task-table button") === "New task", "the Tasks view with no task says so, with one button", await b.text("#task-table"));
-  await b.type("#project-table .check-command", "test -f a.txt"); await b.click("#project-table .check-save");
+  ok(await b.text("#project-table .p-check") === "none\nSet one" && !(await b.evaluate("!!document.querySelector('#project-table input')")), "the project's row says it has no check, with no box to edit there", await b.text("#project-table .p-check"));
+  await b.click("#project-table .check-edit");
+  await b.wait("#project-settings:not([hidden]) #ps-check", 10000);
+  ok(await b.evaluate("document.activeElement?.id") === "ps-check-command", "Set one opens the project's settings at its check, the command's box ready to type in", await b.evaluate("document.activeElement?.id"));
+  await b.type("#ps-check-command", "test -f a.txt"); await b.click("#ps-check-save");
   await b.until("/runs it after each turn/.test(document.querySelector('#toast').textContent)", "the check command to be saved");
-  ok(await b.evaluate("document.querySelector('#project-table .check-command').value") === "test -f a.txt", "a check command is set beside the project");
-  await b.type("#project-table .check-carry", "node_modules, web/vendor/"); await b.click("#project-table .check-save");
-  await b.until("document.querySelector('#project-table .check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
+  ok(await b.evaluate("document.querySelector('#ps-check-command').value") === "test -f a.txt", "a check command is set in the project's settings");
+  await b.type("#ps-check-carry", "node_modules, web/vendor/"); await b.click("#ps-check-save");
+  await b.until("document.querySelector('#ps-check-carry')?.value === 'node_modules,web/vendor'", "the folders to carry in to be saved");
   ok(true, "beside it, the folders the check carries in from the work are kept, tidied");
+  await b.click("#ps-close");
+  await b.until("/test -f a.txt/.test(document.querySelector('#project-table .p-check')?.innerText ?? '')", "the row to show the check");
+  ok(/test -f a\.txt\s*Change/.test(await b.text("#project-table .p-check")) && /carries node_modules,web\/vendor/.test(await b.text("#project-table .p-check")), "the project's row then shows the check in short, with Change", await b.text("#project-table .p-check"));
   ok(!/Check main|not checked yet/.test(await b.text("#project-table")), "the project's base branch is not checked: there is no result and no button beside the project", await b.text("#project-table"));
   await shot("project-check.png");
   await b.click("#record-pill"); await b.until("document.querySelector('#record-pop').matches(':popover-open') && /entries, each chained/.test(document.querySelector('#record-pop').textContent)", "the record popover");
@@ -161,7 +169,9 @@ try {
   // A project's own settings: beside the project, saved under it in the same file, used from the next start.
   await b.evaluate("location.hash = 'tasks'"); await b.wait("#project-table .project-settings-open", 5000);
   await b.click("#project-table .project-settings-open"); await b.wait("#project-settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting').length") === 8 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
+  // The settings of the table a project may set, and beside them its check's three boxes (`check.*`).
+  ok(await b.evaluate("document.querySelectorAll('#project-settings .setting:not([data-key^=\"check.\"])').length") === 8
+    && await b.evaluate("document.querySelectorAll('#project-settings #ps-check .setting[data-key^=\"check.\"]').length") === 3 && /inherits every project's: Deny/.test(await b.text("#ps-body")),
     "a project's settings list what it may set and, where it sets nothing, what every project has", await b.text("#ps-body"));
   await b.click('#ps-body [data-key="rules.commands"] button[data-value="allow"]');
   await b.until("/this project's own/.test(document.querySelector('#ps-body [data-key=\"rules.commands\"]').textContent)", "the project's rule to be saved");
