@@ -300,7 +300,10 @@ pub(crate) fn to_ledger(v: &Value) -> LValue {
                 }
             }
         }
-        Value::String(s) => LValue::Str(s.clone()),
+        // The record is kept for good, in every backup, and cannot have a line taken out without the chain showing
+        // it: no text goes into it with a sign-in token or key in it, whoever wrote the text (an agent's message, the
+        // person's own words).
+        Value::String(s) => LValue::Str(agent::guards::redact(s).into_owned()),
         Value::Array(a) => LValue::Array(a.iter().map(to_ledger).collect()),
         Value::Object(o) => {
             LValue::Object(o.iter().map(|(k, x)| (k.clone(), to_ledger(x))).collect())
@@ -497,6 +500,10 @@ pub struct Live {
     /// What the sandbox was made of (`session::fence_of`). A session whose agent's settings changed since gets a new
     /// sandbox before its next turn.
     built_for: String,
+    /// The places of the task's remote tools that the sandbox was made to hold back (`AgentEntry::held_places`),
+    /// as they were when it was made: the only places an ACP agent's `initialize` may open on its proxy. The
+    /// settings may name others by then; those are never opened in this sandbox.
+    held: Vec<(String, u16)>,
     /// The commit the work copy holds: the one the task's worktree was at when it was handed in, then the one each
     /// turn that brought its work back left the branch at, when that is the turn's own commit on it. A turn starts
     /// on this commit (`turns.head_start`): what its agent sees. A sandbox whose worktree has moved to another one
@@ -686,7 +693,7 @@ impl Engine {
             .iter()
             .filter_map(|r| r["path"].as_str().map(PathBuf::from))
             .collect();
-        crate::settings::logins_outside(&cfg.agents.accounts, &projects)?;
+        crate::settings::logins_outside(&cfg.agents, &projects)?;
         let store = Store::open(&crate::paths::db_file(&home))?;
         let record = Record::new(crate::paths::record_file(&home));
         let agents = (
@@ -739,6 +746,7 @@ impl Engine {
         engine.flow_recover();
         engine.flow_recover_waiting();
         engine.rooms_after_restart();
+        engine.drop_open_grants();
         engine.news_sync();
         engine.probe_agents();
         engine.start_schedules();
@@ -906,8 +914,20 @@ impl Engine {
                 return now.1.clone();
             }
         }
-        // Read before the agents are locked: the database has a lock of its own.
-        let projects = self.project_folders();
+        // Read before the agents are locked: the database has a lock of its own. When it cannot be read, the file is
+        // not taken yet (the projects' rule could not be asked): the agents stay as they were, and it is read again
+        // on the next call.
+        let projects = match self.project_folders() {
+            Ok(projects) => projects,
+            Err(e) => {
+                eprintln!(
+                    "workroom: the settings file changed, but the projects could not be read to check it, so agents \
+                     keep the settings from before for now: {}",
+                    e.text
+                );
+                return lock(&self.agents).1.clone();
+            }
+        };
         let mut now = lock(&self.agents);
         if now.0 == seen {
             return now.1.clone();
@@ -917,12 +937,21 @@ impl Engine {
             crate::settings::check_all(&s, None)?;
             let agents = crate::settings::Agents::of(&s, user_home.as_deref(), &self.home)?;
             // The projects this Workroom knows, besides the file's own: no login folder is in one.
-            crate::settings::logins_outside(&agents.accounts, &projects)?;
+            crate::settings::logins_outside(&agents, &projects)?;
             Ok(agents)
         });
         now.0 = seen;
+        let mut changed_tools = Vec::new();
         match read {
             Ok(agents) => {
+                // A tool changed or gone: what was answered "always allow" for it goes (`tools_changed_by_hand`).
+                changed_tools = now
+                    .1
+                    .mcp
+                    .iter()
+                    .filter(|was| !agents.mcp.contains(was))
+                    .map(|was| was.id.clone())
+                    .collect();
                 now.1 = Arc::new(agents);
                 now.2 = None;
             }
@@ -931,12 +960,16 @@ impl Engine {
                 now.2 = Some(why);
             }
         }
-        now.1.clone()
+        let agents = now.1.clone();
+        // After the agents' lock: the database has a lock of its own.
+        drop(now);
+        self.tools_changed_by_hand(&changed_tools);
+        agents
     }
 
     /// Whether `host:port` is this program's own page: its port, on a name or address of this machine that the page
-    /// may listen on (loopback, `localhost`, every address, the host it was started with, or a name whose addresses
-    /// are among these). A model server's address must never be this page, which answers an agent's requests and
+    /// may listen on (loopback, `localhost`, every address, the host it was started with, any address of this
+    /// machine when that is every address, or a name whose addresses are among these). A model server's address must never be this page, which answers an agent's requests and
     /// takes no password from this machine.
     pub(crate) fn is_this_page(&self, host: &str, port: u16) -> bool {
         let started = |key: &str| {
@@ -1138,7 +1171,75 @@ impl Engine {
                 project: r["project"] == 1,
             })
         })
+        // Words that let any code through are no grant (`drop_open_grants`); they would cover nothing anyway.
+        .filter(|g| g.prefix.is_empty() || !rules::runs_whatever(&g.prefix))
         .collect()
+    }
+
+    /// Take out the "always allow" answers an earlier version took whose words let any code through
+    /// (`rules::runs_whatever`): `python3`, `bash -lc`, `sudo bash` and the like. They cover nothing now; at the start
+    /// each is taken out, with an entry in the record (`permission.rule_dropped`), and one given in a task says so in
+    /// it, so the person knows to allow the script or module the agent runs instead.
+    fn drop_open_grants(&self) {
+        for (table, scope) in [("rules", "task"), ("project_rules", "project")] {
+            let rows = self
+                .db(|c| {
+                    db::rows(
+                        c,
+                        &format!("SELECT * FROM {table} WHERE prefix != '' ORDER BY id"),
+                        [],
+                    )
+                })
+                .unwrap_or_default();
+            for r in rows {
+                let prefix = r["prefix"].as_str().unwrap_or("");
+                if !rules::runs_whatever(prefix) {
+                    continue;
+                }
+                let id = r["id"].as_i64().unwrap_or(0);
+                if self
+                    .db(|c| {
+                        db::exec(
+                            c,
+                            &format!("DELETE FROM {table} WHERE id = ?1"),
+                            params![id],
+                        )
+                    })
+                    .is_err()
+                {
+                    continue;
+                }
+                let why = "its words let any code through: a program that runs the code it is handed, without the \
+                           script or module it runs";
+                let tool = r["tool"].as_str().unwrap_or("");
+                let (owner, subject_of) = if scope == "task" {
+                    let task = r["task_id"].as_i64().unwrap_or(0);
+                    self.emit(
+                        task,
+                        0,
+                        "note",
+                        json!({"text": format!(
+                            "The \"always allow\" for commands that start with \"{prefix}\" was taken out: those words let \
+                             any code through. Allow the script or module the agent runs instead (\"python3 -m unittest\", \
+                             \"bash scripts/check.sh\"), or answer each request."), "error": true}),
+                    );
+                    (json!({"task": task}), subject(task))
+                } else {
+                    let project = r["project_id"].as_i64().unwrap_or(0);
+                    self.emit(0, 0, "state", json!({"project": project}));
+                    (json!({"project": project}), format!("project/{project}"))
+                };
+                let mut detail =
+                    json!({"tool": tool, "prefix": prefix, "scope": scope, "why": why});
+                if let (Some(d), Some(o)) = (detail.as_object_mut(), owner.as_object()) {
+                    d.extend(o.clone());
+                }
+                if let Err(e) = self.rec("workroom", "permission.rule_dropped", &subject_of, detail)
+                {
+                    eprintln!("workroom: NOT RECORDED (permission.rule_dropped): {e}");
+                }
+            }
+        }
     }
 
     /// What a task allows now: its grants and those of its project, and its agent's rules (the defaults when the
@@ -1786,34 +1887,39 @@ pub(crate) fn kinds_offered(agents: &crate::settings::Agents, dir: &str) -> Vec<
 }
 
 /// Whether `host`, on the page's port, is the page: `localhost` or a name under it, a loopback address or "every
-/// address", the host the page was started with (`started`), or a name whose addresses, looked up as the proxy looks
-/// them up, include a loopback one or "every address", or the address the page was started on. A name is looked up
-/// only here, when the port is the page's.
+/// address", the host the page was started with (`started`, read as the start reads it), or a name whose addresses,
+/// looked up as the proxy looks them up, include one of these. A page started on every address (`0.0.0.0`, `[::]`)
+/// is reached on each address of this machine's interfaces as well, its address on the network among them. A name is
+/// looked up only here, when the port is the page's.
 fn names_the_page(host: &str, port: u16, started: Option<&str>) -> bool {
     use std::net::{IpAddr, ToSocketAddrs};
     let host = host
         .trim_start_matches('[')
         .trim_end_matches(']')
         .to_ascii_lowercase();
-    let inner = |ip: IpAddr| {
+    let started_ip = started
+        .and_then(|h| crate::settings::parse_host(h).ok())
+        .map(|ip| ip.to_canonical());
+    let every = started_ip.is_some_and(|ip| ip.is_unspecified());
+    let page = |ip: IpAddr| {
         let ip = ip.to_canonical();
-        ip.is_loopback() || ip.is_unspecified()
+        ip.is_loopback()
+            || ip.is_unspecified()
+            || Some(ip) == started_ip
+            || (every && proxy::is_this_machine(ip))
     };
     if host == "localhost" || host.ends_with(".localhost") {
         return true;
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        return inner(ip) || started.and_then(|h| h.parse::<IpAddr>().ok()) == Some(ip);
+        return page(ip);
     }
     if started.is_some_and(|h| h.eq_ignore_ascii_case(&host)) {
         return true;
     }
-    let started_ip = started.and_then(|h| h.parse::<IpAddr>().ok());
     (host.as_str(), port)
         .to_socket_addrs()
-        .is_ok_and(|mut addrs| {
-            addrs.any(|a| inner(a.ip()) || Some(a.ip().to_canonical()) == started_ip)
-        })
+        .is_ok_and(|mut addrs| addrs.any(|a| page(a.ip())))
 }
 
 #[cfg(test)]
@@ -1892,6 +1998,34 @@ mod tests {
         assert!(!names_the_page("nowhere.invalid", 7480, None));
     }
 
+    /// A page started on every address (`0.0.0.0`, `[::]`) is reached on each address of this machine, its address
+    /// on the network among them: that address, or a name that resolves to it, is the page too. And the host it was
+    /// started with is read as the start reads it, brackets and all.
+    #[test]
+    fn a_page_on_every_address_is_reached_on_this_machines_network_address() {
+        let probe = std::net::UdpSocket::bind("0.0.0.0:0").unwrap();
+        if probe.connect("192.0.2.1:9").is_ok() {
+            let own = probe.local_addr().unwrap().ip();
+            if !own.is_unspecified() && !own.is_loopback() {
+                let own = own.to_string();
+                for every in ["0.0.0.0", "[::]", "::"] {
+                    assert!(names_the_page(&own, 7480, Some(every)), "{own} on {every}");
+                }
+                assert!(!names_the_page(&own, 7480, Some("127.0.0.1")), "{own}");
+                assert!(!names_the_page(&own, 7480, None), "{own}");
+            }
+        }
+        // An address of no interface here is not the page, however the page was started.
+        assert!(!names_the_page("93.184.216.34", 7480, Some("0.0.0.0")));
+        let v6 = "2001:db8::5";
+        assert!(names_the_page(v6, 7480, Some(&format!("[{v6}]"))));
+        assert!(names_the_page(
+            &format!("[{v6}]"),
+            7480,
+            Some(&format!("[{v6}]"))
+        ));
+    }
+
     #[test]
     fn a_subject_is_cut_between_words() {
         assert_eq!(subject_line("Fix the board", 60), "Fix the board");
@@ -1953,6 +2087,15 @@ mod tests {
         assert_eq!(slug("Add a README, please!"), "add-a-readme-please");
         assert_eq!(slug("***"), "");
         assert!(slug(&"x".repeat(100)).len() <= 32);
+    }
+
+    #[test]
+    fn no_token_goes_into_the_record() {
+        let fake = format!("sk-ant-api03-{}", "Ab1_Cd2-Ef".repeat(4));
+        let v = to_ledger(&json!({"text": format!("here: {fake}"), "deep": [{"x": fake.clone()}]}));
+        let line = ledger::json::canonical(&v).unwrap();
+        assert!(!line.contains(&fake), "{line}");
+        assert!(line.contains(agent::guards::TOKEN_REMOVED));
     }
 
     #[test]

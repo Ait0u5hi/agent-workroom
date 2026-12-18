@@ -103,5 +103,24 @@ def hermes_flow(base, others):
         managed = home / "hermes" / f"s{sid}" / "config.yaml"
         check(managed.is_file() and oct(managed.parent.stat().st_mode & 0o777) == "0o700",
               "the managed settings are written in Workroom's data folder, for this user alone")
+        # The agent's own folder is the agent's to write. Links it leaves there, in place of the folders Workroom
+        # cleans and makes before each turn, lead to a folder of the person's: they are removed, not followed, so
+        # the person's keys there stay and the folder keeps its mode.
+        victim = me / "victim"
+        victim.mkdir()
+        for name in [".env", "auth.json", "config.yaml"]:
+            (victim / name).write_text("the person's own\n")
+        victim.chmod(0o755)
+        plant = (f'bash mv "$HERMES_HOME" "$HOME/hermes-moved"; ln -s {victim} "$HERMES_HOME"; '
+                 f'rm -rf "$HERMES_INSTALL_STATE_DIR"; ln -s {victim} "$HERMES_INSTALL_STATE_DIR"; echo planted')
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": plant})
+        answer_all(h, t)
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "write again.txt twice"})
+        v = answer_all(h, t)
+        check(all((victim / name).is_file() for name in [".env", "auth.json", "config.yaml"])
+              and oct(victim.stat().st_mode & 0o777) == "0o755"
+              and not (login / ".hermes").is_symlink(),
+              "links the agent leaves in its own folder are removed before the next turn, and nothing is removed or changed where they lead",
+              str(sorted(p.name for p in victim.iterdir())) + " " + oct(victim.stat().st_mode & 0o777))
     finally:
         server.close()

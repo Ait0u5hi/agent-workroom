@@ -784,6 +784,10 @@ impl Engine {
             )
         })?;
         hooks::write_key(&self.home, id, &key).map_err(|e| no(500, e))?;
+        // The ids taken under the old key are forgotten, as when the hook is removed: a sender given a new key may
+        // count its ids from the start again, and its requests would be answered as taken already and lost. A
+        // request signed with the old key is refused by its signature, so nothing old is taken twice.
+        let _ = self.db(|c| db::exec(c, "DELETE FROM hook_seen WHERE hook = ?1", params![id]));
         Ok(json!({
             "ok": true, "id": id, "secret": key, "replaced": had,
             "said": "This is shown once. Give it to the sender; Workroom keeps it and never shows it again. A new one takes its place.",
@@ -951,11 +955,20 @@ impl Engine {
     /// A request to a hook declared more than a hook takes, and was not read: counted, as any refused one. It is
     /// not signed as far as anyone knows, so it uses up nothing of the hook's limit, which is for signed requests.
     pub(crate) fn hook_too_large(&self, id: &str) {
-        let known = hooks::id_ok(id) && self.agents().hooks.contains_key(id);
-        let name = if known { id } else { hooks::UNKNOWN };
+        let name = if self.has_hook(id) {
+            id
+        } else {
+            hooks::UNKNOWN
+        };
         lock(&self.intake)
             .counters
             .refused(name, "too large", now());
+    }
+
+    /// Is there a hook of this id? Asked before a request's body is read: only a hook that is there takes a hook's
+    /// size of body.
+    pub(crate) fn has_hook(&self, id: &str) -> bool {
+        hooks::id_ok(id) && self.agents().hooks.contains_key(id)
     }
 
     /// Are there hooks at all? Asked before a request from another account of this machine is read.

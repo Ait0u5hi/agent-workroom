@@ -57,6 +57,21 @@ def accounts(base, others):
               "a folder that holds an account's login folder, or lies in one, is not made a project, nor a repository",
               str(said) + str(said2) + str(seen["checks"][:1]))
         shutil.rmtree(under)
+        # The same for a sign-in file set by hand (agent.login_file), and for a kind's default sign-in: a folder that
+        # holds it is not made a project.
+        held = new_repo(base / "repo-holds-sign-in")
+        (held / "keep").mkdir(); (held / "keep" / "credentials.json").write_text("custom sign-in\n")
+        hl = Workroom(base / "h-acct-login-file", {"WORKROOM_CONFIG": str(base / "no-acct-settings.toml"), "HOME": str(me),
+                                                   "WORKROOM_AGENT_LOGIN_FILE": str(held / "keep" / "credentials.json")})
+        hl.start(); others.append(hl)
+        status, said = hl.call("POST", "/api/projects", {"path": str(held)})
+        claude_dir = me / ".claude"
+        subprocess.run(["git", "init", "-q", str(claude_dir)], check=True)
+        status2, said2 = hl.call("POST", "/api/projects", {"path": str(claude_dir)})
+        shutil.rmtree(claude_dir / ".git")
+        hl.kill(signal.SIGTERM)
+        check(status == 400 and "sign-in" in said.get("error", "") and status2 == 400 and "sign-in" in said2.get("error", ""),
+              "a folder that holds the agent's sign-in file, or a kind's default one, is not made a project", str(said) + str(said2))
         # An account written by hand with its login folder in a project of the database: the file is not used.
         kept = cfg.read_text()
         cfg.write_text(kept + '\n[accounts.d]\nkind = "claude"\nlogin_dir = "~/site/.d"\n')
@@ -205,6 +220,12 @@ def accounts(base, others):
               "a task whose account was removed does not run: it is not started with another login", str(outcomes)[:500])
         status, said = h.call("POST", "/api/tasks", {"project_id": project, "title": "Gone", "prompt": "argv", "kind": "b"})
         check(status == 400, "and no new task can choose it", str(said))
+        # Removed and added again under the same id as another program, it would resume the old one's conversations:
+        # refused while an item still uses the id, as a change of kind is.
+        kept = cfg.read_text()
+        status, said = h.call("POST", "/api/accounts", {"id": "b", "kind": "copilot"})
+        check(status == 409 and f"item {tb['id']}" in said.get("error", "") and cfg.read_text() == kept,
+              "an id still used by an item is not taken by a new account, and the file is left as it was", str(said))
         t2 = h.new_task(project, "signinwait 1 sign-in", title="Still", start=True)
         check("sign-in read: default sign-in" in says(h.wait(t2, idle)), "the default login still runs")
         h.kill(signal.SIGTERM)

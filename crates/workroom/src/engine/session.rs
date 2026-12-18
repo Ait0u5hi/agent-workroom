@@ -28,12 +28,24 @@ impl Engine {
         let tool = p["tool"].as_str().unwrap_or("").to_string();
         // An "always allow" holds for the rest of the task, or for every task of its project; on a command, it may
         // hold only for commands that start with the words given, which this command must itself start with.
-        // A question, and a plan to start work on, are answered one at a time.
-        let always =
-            decision == "allow_always" && tool != rules::QUESTION_TOOL && tool != rules::PLAN_TOOL;
+        // A question, a plan to start work on and an ACP agent's change of mode are answered one at a time.
+        let always = decision == "allow_always"
+            && ![rules::QUESTION_TOOL, rules::PLAN_TOOL, rules::MODE_TOOL].contains(&tool.as_str());
         let scope = body["scope"].as_str().unwrap_or("task");
         if !["task", "project"].contains(&scope) {
             return Err(no(400, "scope is task or project"));
+        }
+        if always {
+            let asked = p["asked_ts"].as_i64().unwrap_or(0);
+            if let Some(id) = self.tool_changed_since(&tool, task_id, asked)? {
+                return Err(no(
+                    409,
+                    format!(
+                        "the tool {id} was changed since this was asked, so it is not allowed always for what it is \
+                         now: allow it once, or deny it"
+                    ),
+                ));
+            }
         }
         let prefix = body["prefix"]
             .as_str()
@@ -51,13 +63,15 @@ impl Engine {
             if prefix.chars().count() > 200 {
                 return Err(no(400, "the words to allow are at most 200 characters"));
             }
-            // A program that runs any code it is handed, alone, would let every script and every line of code through.
-            if prefix.split_whitespace().count() == 1 && rules::runs_any_code(&prefix) {
+            // Words that end at a program that runs any code it is handed, or reach its code given on the line
+            // (`bash -lc`, `sudo bash`, `env python3`), would let every script and every line of code through. The
+            // same rule as the words offered (`rules::runs_whatever`).
+            if rules::runs_whatever(&prefix) {
                 return Err(no(
                     400,
                     format!(
-                        "\"{prefix}\" alone runs any code it is given, so it would allow everything: name what it runs \
-                         too (\"{prefix} -m unittest\", \"{prefix} scripts/check.py\"), or allow this once"
+                        "\"{prefix}\" runs any code it is given, so it would allow everything: name the script or \
+                         module it runs (\"python3 -m unittest\", \"bash scripts/check.sh\"), or allow this once"
                     ),
                 ));
             }
@@ -553,7 +567,9 @@ impl Engine {
                 managed.to_string_lossy().into_owned(),
                 agent::hermes::FENCED_MANAGED_DIR.to_string(),
             ));
-            crate::fsutil::private_dir(&hermes_state).map_err(|e| no(500, e))?;
+            // In the folder the agent writes: made without following a link it may have left in its place.
+            login_folder(&login, ".hermes-install-state", true)
+                .map_err(|e| no(500, format!("cannot make {}: {e}", hermes_state.display())))?;
         }
         let mut env = BTreeMap::new();
         // The agent's own folder: Claude Code's settings folder, or another program's home folder. It is kept with
@@ -774,6 +790,7 @@ impl Engine {
             steerable: Mutex::new(None),
             sign_in,
             built_for,
+            held: agent.held_places(),
             handed_from: Mutex::new(handed_from),
         });
         lock(&self.live).insert(sid, live.clone());
@@ -823,20 +840,20 @@ impl Engine {
 
     /// The agent's own folder holds a link to where its sign-in file is shown inside the fence, at the place its
     /// program looks. If the agent program put a file of its own there, the file is removed unread and the link is
-    /// made again.
+    /// made again. Nothing on the way there is followed: the folder is the agent's to write, and a link it made on
+    /// the way (`.copilot` leading to the person's own `~/.copilot`) is removed, not walked through ([`login_place`]).
     pub(super) fn keep_login_link(&self, login: &Path, agent: &AgentEntry) {
         let Some(name) = agent.login_link().filter(|_| agent.login_file.is_some()) else {
             return;
         };
-        let link = login.join(name);
-        let right =
-            std::fs::read_link(&link).is_ok_and(|to| to == Path::new(entry::FENCED_LOGIN_FILE));
+        let Ok(Some((dir, last))) = login_place(login, name, true) else {
+            return;
+        };
+        let right = fence::sys::readlink_at(&dir, &last)
+            .is_ok_and(|to| Path::new(&to) == Path::new(entry::FENCED_LOGIN_FILE));
         if !right {
-            if let Some(up) = link.parent() {
-                let _ = crate::fsutil::private_dir(up);
-            }
-            let _ = std::fs::remove_file(&link);
-            let _ = std::os::unix::fs::symlink(entry::FENCED_LOGIN_FILE, &link);
+            let _ = fence::sys::unlink_at(&dir, &last);
+            let _ = fence::sys::symlink_at(entry::FENCED_LOGIN_FILE.as_ref(), &dir, &last);
         }
     }
 
@@ -851,8 +868,13 @@ impl Engine {
         sid: i64,
     ) {
         for name in agent.kind.own_settings() {
-            let file = login.join(name);
-            if std::fs::symlink_metadata(&file).is_ok() && std::fs::remove_file(&file).is_ok() {
+            // Found and removed without following a link on the way, as for the sign-in's link above.
+            let Ok(Some((dir, last))) = login_place(login, name, false) else {
+                continue;
+            };
+            if matches!(fence::sys::meta_at(&dir, &last), Ok(Some(m)) if m.kind != fence::sys::Kind::Dir)
+                && fence::sys::unlink_at(&dir, &last).is_ok()
+            {
                 self.emit(task_id, sid, "note", json!({"text": format!("A settings file the agent had written for itself ({name}) was removed before this turn."), "error": true}));
                 self.note(
                     task_id,
@@ -932,14 +954,134 @@ pub(super) fn fence_of(agent: &AgentEntry) -> String {
     format!("{a:?}")
 }
 
+/// The folder `rel` inside a session's login folder, opened by handle with no link followed below `login`. The sandbox
+/// shows that folder writable (it is the agent's home folder or `CLAUDE_CONFIG_DIR`), so whatever is there may have
+/// been put there by the agent, a link to any folder of the person's included; a path joined onto it and handed to
+/// `std::fs` would follow such a link, and a removal, a new link or a change of mode meant for the agent's folder
+/// would land in the person's (`.copilot` made a link to their own `~/.copilot`, `.hermes` to their `~/.hermes`).
+///
+/// A link where a folder of `rel` should be is removed. With `make`, a missing folder is made for this user alone and
+/// each one on the way is set to 0700; without it, `None` when one is missing or was a link. A file where a folder
+/// should be is an error either way.
+pub(crate) fn login_folder(
+    login: &Path,
+    rel: &str,
+    make: bool,
+) -> std::io::Result<Option<std::os::fd::OwnedFd>> {
+    use fence::sys::{self as sys, Kind};
+    let mut dir = sys::open_dir_readable(login)?;
+    for part in rel.split('/').filter(|p| !p.is_empty()) {
+        let part = std::ffi::OsStr::new(part);
+        match sys::meta_at(&dir, part)?.map(|m| m.kind) {
+            Some(Kind::Dir) => {}
+            Some(Kind::Link) => {
+                sys::unlink_at(&dir, part)?;
+                if !make {
+                    return Ok(None);
+                }
+                sys::mkdir_at(&dir, part, 0o700)?;
+            }
+            Some(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("{} is not a folder", part.to_string_lossy()),
+                ))
+            }
+            None if make => sys::mkdir_at(&dir, part, 0o700)?,
+            None => return Ok(None),
+        }
+        // A link put there since it was looked at is refused here, not followed.
+        dir = sys::open_pinned_dir(&sys::pin_at(&dir, part)?)?;
+        if make {
+            sys::set_mode(&dir, 0o700)?;
+        }
+    }
+    Ok(Some(dir))
+}
+
+/// The folder that holds the file `rel` inside a session's login folder ([`login_folder`]), with the file's own name.
+pub(crate) fn login_place(
+    login: &Path,
+    rel: &str,
+    make: bool,
+) -> std::io::Result<Option<(std::os::fd::OwnedFd, std::ffi::OsString)>> {
+    let (up, last) = rel.rsplit_once('/').unwrap_or(("", rel));
+    Ok(login_folder(login, up, make)?.map(|dir| (dir, last.into())))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{acp_wall_lines, fence_of, no_proxy_with_messages};
+    use super::{acp_wall_lines, fence_of, login_folder, login_place, no_proxy_with_messages};
     use agent::kinds::AgentKind;
     use agent::rules::{Answer, Rules};
+    use std::os::unix::fs::PermissionsExt;
 
     /// The message tools' address goes past the proxy, and nothing else of this machine does: a place on the network
     /// list at `localhost` or `127.0.0.1` is reached through the proxy, as it was before messages.
+    fn temp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("wr-login-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("login")).unwrap();
+        std::fs::create_dir_all(dir.join("theirs")).unwrap();
+        std::fs::write(dir.join("theirs/config.json"), "the person's own").unwrap();
+        std::fs::set_permissions(dir.join("theirs"), std::fs::Permissions::from_mode(0o755))
+            .unwrap();
+        dir
+    }
+
+    fn untouched(dir: &std::path::Path) -> bool {
+        std::fs::read_to_string(dir.join("theirs/config.json"))
+            .is_ok_and(|t| t == "the person's own")
+            && std::fs::metadata(dir.join("theirs"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777
+                == 0o755
+    }
+
+    /// A link the agent left in its own folder where Workroom makes a folder (`.copilot` leading to the person's
+    /// `~/.copilot`) is removed and a folder of the session's made in its place: nothing where it led is changed.
+    #[test]
+    fn a_link_on_the_way_in_the_login_folder_is_removed_not_followed() {
+        let dir = temp("make");
+        let login = dir.join("login");
+        std::os::unix::fs::symlink(dir.join("theirs"), login.join(".copilot")).unwrap();
+        let (at, name) = login_place(&login, ".copilot/config.json", true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(name, "config.json");
+        fence::sys::unlink_at(&at, &name).unwrap_err();
+        fence::sys::symlink_at("/run/x".as_ref(), &at, &name).unwrap();
+        assert!(untouched(&dir));
+        let made = std::fs::symlink_metadata(login.join(".copilot")).unwrap();
+        assert!(made.is_dir() && made.permissions().mode() & 0o777 == 0o700);
+        assert!(login.join(".copilot/config.json").is_symlink());
+
+        // The same for a folder made whole (Hermes' state folder), and when only looking (settings to remove).
+        std::os::unix::fs::symlink(dir.join("theirs"), login.join(".hermes-install-state"))
+            .unwrap();
+        login_folder(&login, ".hermes-install-state", true)
+            .unwrap()
+            .unwrap();
+        std::os::unix::fs::symlink(dir.join("theirs"), login.join(".hermes")).unwrap();
+        assert!(login_place(&login, ".hermes/.env", false)
+            .unwrap()
+            .is_none());
+        assert!(!login.join(".hermes").exists() && login.join(".hermes-install-state").is_dir());
+        assert!(untouched(&dir));
+        // A link deeper down is met the same way, and a file where a folder should be is refused.
+        std::fs::create_dir_all(login.join(".gemini")).unwrap();
+        std::os::unix::fs::symlink(dir.join("theirs"), login.join(".gemini/config")).unwrap();
+        assert!(login_place(&login, ".gemini/config/hooks.json", false)
+            .unwrap()
+            .is_none());
+        std::fs::write(login.join(".gemini/antigravity-cli"), "").unwrap();
+        assert!(login_place(&login, ".gemini/antigravity-cli/settings.json", true).is_err());
+        assert!(untouched(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn only_the_message_address_goes_past_the_proxy() {
         assert_eq!(no_proxy_with_messages(""), "127.0.0.1:8081");

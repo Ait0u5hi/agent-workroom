@@ -244,6 +244,18 @@ def acp_flow(base, others):
         notes = [e["data"]["text"] for e in v["events"] if e["kind"] == "note"]
         check("mode default" in line and "never-ask" not in line and any("does not offer" in n for n in notes),
               "out of plan mode the agent goes back to its default mode, never to one that does not ask, and a model it does not offer is said", line)
+        # An agent that changes its own mode to one Workroom does not choose: the turn ends there, and the next turn is
+        # put back in the task's mode before its prompt.
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "selfmode never-ask\nwritenow late.txt x\nsay after the switch"})
+        v = h.wait(t, idle)
+        said = "\n".join(says(v))
+        check("after the switch" not in said and any(e["kind"] == "error" or "changed its own mode" in json.dumps(e["data"]) for e in v["events"][-12:])
+              and record_of(h, t, "agent.mode_refused"),
+              "an agent that changes its own mode to one that does not ask is stopped at once, and the record says so", str([(e["kind"], e["data"]) for e in v["events"][-6:]])[:900])
+        h.ok("POST", f"/api/tasks/{t}/prompt", {"text": "blocks"})
+        v = h.wait(t, idle)
+        line = [x for x in "\n".join(says(v)).splitlines() if x.startswith("parts:")][-1]
+        check("mode default" in line, "the next turn starts back in the task's own mode", line)
 
     def asked():
         """an ACP agent that opens a conversation without a sign-in: its models, thinking levels and commands are in the

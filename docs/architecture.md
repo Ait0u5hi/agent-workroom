@@ -16,12 +16,18 @@ copy of your files. What it wrote comes back through one checked path, and you r
    sign-in and keeps them from writing its own settings folder, so an agent cannot change its own rules. The one file
    they may write there is plan mode's plan: `plans/NAME.md` in the session's folder, a plain file with one name, from
    which the program reads nothing but the plan it shows the person.
+   The agent's own folder (its home folder, or Claude Code's `CLAUDE_CONFIG_DIR`) is a folder of the session's that
+   the sandbox shows writable. What Workroom does there between turns (removing settings files the agent wrote for
+   itself, putting back the link to its sign-in, making Hermes' state folder) is done by handle, one name at a time:
+   a link the agent left in place of a folder is removed, never followed (`engine/session.rs`, `login_folder`), so
+   nothing outside that folder is removed or changed by it. A test in `crates/workroom/tests/flow_hermes_flow.py`
+   holds it.
 4. Its network is one socket. A proxy on the other side passes connections to listed places and refuses the rest:
    the list of the agent the task runs. An agent chosen for one task (`agent.kinds`) gets its own list, never the
    project's list for another agent. A listed name is never joined to an address of this machine, a link-local one
    (where a cloud answers metadata requests) or a multicast one, whatever DNS says the name is: only an address
-   written in the list, or `localhost`, reaches those. A list that names this page's own port is refused when the
-   session would start (409), as a model server on it is (below). Both have a test (`crates/proxy`, `crates/workroom/tests/flow_local_models.py`).
+   written in the list reaches those, and `localhost` (or a name under it) reaches loopback alone. A list that names
+   this page's own port is refused when the session would start (409), as a model server on it is (below). Both have a test (`crates/proxy`, `crates/workroom/tests/flow_local_models.py`).
    A task chosen to run as an account, a second login of the same program
    ([agents.md](agents.md#accounts)), is shown that account's sign-in file and no other. A task that runs as a
    local-model account ([agents.md](agents.md#local-models)) reaches the person's own model server and no other
@@ -89,32 +95,72 @@ a program, and its status says what was wrong (`engine::not_found`, `bad_input`,
 | Status | When |
 |---|---|
 | 400 | The request is wrong as sent: a body that cannot be read, an id in the path that is not a number, a value that is refused, or a thing the body names that is not there (`there is no project 9`) |
-| 403 | It is not taken from where it came: another site, or a setting the page does not change |
+| 403 | It is not taken from where it came: another site (a change, or any request of the API that the browser says another site's page sent), or a setting the page does not change |
 | 404 | The path is no request of the API, or the thing the path names is not there: `there is no task 5`, `there is no organization "news"` (a text id in quotes). A read that names its thing in the query, as `GET /api/orgs/ORG/prompts?path=P` does, counts it as the path |
+| 408 | The request did not arrive in time: its head within 10 seconds of the connection, its body at some 16 KB a second (10 seconds at least), so that slow senders cannot hold every connection |
 | 409 | The request is right but cannot be done as things are now: an id taken, a thing in use, a file that cannot be used |
 
 Named agents are the one thing made with an id that is not refused when taken: their id is made from their name, so
 a second agent of one name gets `-2` ([agents.md](agents.md#named-agents)).
 
+Who the page answers without its password (`api.rs`, `own`): a program of the user who started Workroom, by the
+kernel's table of sockets, whose request is addressed to `127.0.0.1` or `localhost` at the page's port and carries
+no header a proxy adds (`Forwarded`, `X-Forwarded-For`, `X-Forwarded-Host`, `X-Real-IP`). Every other request signs
+in with the page password, or is refused when there is none. What holds the door before a request is let in:
+
+- **A large body is for a request let in alone.** A request's body is read before it is answered, so one that is
+  not this user's own by that same rule, and comes from no browser signed in now, may send at most 16 KB (a
+  password or a setup code). A proxy of this user's, or a name made to point at 127.0.0.1, gets no more. A test in
+  `api.rs` holds it on the function `handle` uses.
+- **No one address holds every connection.** At most 256 connections are served at once; one more is closed
+  unanswered. An address other than this user's own programs on this machine holds at most 32 of them (an IPv6
+  address is counted by its /64, the block one network is given), and all such addresses together at most 224, so
+  32 are kept for the page on this machine. A request's head must arrive within 10 seconds and its body at a
+  steady pace (the 408 above), so a slow sender gives its connection back. What this does not hold: a proxy in
+  front of Workroom that runs as this user on this machine is counted as this user, so whoever it serves shares
+  the room kept for this user; the proxy's own limits are what hold them apart. A test in `api.rs` holds the
+  shares.
+- **Wrong passwords are checked only so often.** Each address gets 5 tries a minute and 30 an hour, all addresses
+  together 300 an hour; past that a sign-in (or a setup code) is answered 429 unchecked. An IPv6 address is counted
+  by its /64, so the many addresses of one network are one guesser. A right password is not counted. This user's
+  own browser on this machine needs no password and is never stopped by any of it, so the person can always reach
+  the page there (or run `workroom password set`). What this does not hold: behind a reverse proxy on this machine
+  every browser it serves comes from the proxy's address, so they share one address's tries, and one stranger's
+  wrong guesses make the others wait too. Workroom does not take the proxy's `X-Forwarded-For` as the address: it
+  has no way to know which proxy to believe. Tests in `api.rs` hold it.
+
 The record (`crates/ledger`, `crates/store`) is written one entry at a time under a lock: the entry is put down in the
 database as intended, with its whole line; the line is written to the file and flushed to disk; then its hash is copied
-to the anchor table, which ends the intent. `workroom record verify` names every line that does not fit its hash, the
-one before it, or the anchor copy. Workroom repairs one thing only, the entry it was writing itself when it was
-stopped (a crash, a kill, the power going), and only on its next write, which is the `workroom.start` entry when it
-starts again: a whole line that is the intended one gets its anchor row, and a line cut short whose bytes are the
-start of the intended one (and perhaps zero bytes after) is cut from the file and kept beside it as
-`ledger.ndjson.cut-N`. Either way a `record.repair` entry says what was done. A line the database did not put down as
-intended is never taken in or cut, so damage anywhere else, a line added by hand at the end included, stays for
-`verify` to name. This is what databases and other logs do with a record cut short at the end (SQLite and PostgreSQL
-write-ahead logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against
-someone who can change both the file and the database: the anchor copy never did.
+to the anchor table, which ends the intent. An append that fails after its line was written (the flush, or the anchor
+copy) cuts the file back to where it ended and ends the intent, so that the action the caller then gives up is not taken
+in by the next write as one that happened. `workroom record verify` names every line that does not fit its hash, the one
+before it, or the anchor copy. Workroom repairs one thing only, the entry it was writing itself when it was stopped (a
+crash, a kill, the power going), and only on its next write, which is the `workroom.start` entry when it starts again: a
+whole line that is the intended one gets its anchor row (zero bytes after it, which a power loss can leave where the
+file grew but its end did not reach the disk, are cut), and a line cut short whose bytes are the start of the intended
+one (and perhaps zero bytes after, or only zero bytes), right after the line the intended entry chains to, is cut from
+the file and kept beside it as `ledger.ndjson.cut-N` (`.cut-N.2` and on when that name is taken, so an earlier cut is
+never written over). Either way a `record.repair` entry says what was done. A line the database did not put down as
+intended is never taken in or cut, so damage anywhere else, a line added by hand at the end included, stays for `verify`
+to name. This is what databases and other logs do with a record cut short at the end (SQLite and PostgreSQL write-ahead
+logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against someone who can
+change both the file and the database: the anchor copy never did.
 
-Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the database with
-SQLite's `VACUUM INTO` and the record copied while the record's lock keeps appends out, so the two are of one moment,
-with the settings folder; keys stay out, as each is promised to be in one file only. A backup is written as `.partial-NAME` and renamed when whole, into
-`backups/` of the data folder, folders and files readable by their owner only; it is a data folder of its own, which
-`workroom record verify --home` checks. The newest `backup.keep` (7) are kept. Projects are not in it: they are the
-person's repositories and hold every task's branch.
+Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the record copied while
+the record's lock keeps appends out, and the database after, without the lock, with SQLite's `VACUUM INTO`; the anchor
+rows of entries appended meanwhile are taken out of the copy (rows are only ever added), so the two agree as of one
+moment, and appends are not held up for the database's copy. With them goes the settings folder; keys stay out, as each
+is promised to be in one file only. The settings folder and the data folder are compared by their real paths, so a
+settings folder that holds the data folder leaves it out however it is named (a relative `WORKROOM_CONFIG`, a link), and
+when the settings file is in the data folder itself only it and the organizations, named agents, workflows and prompts
+beside it are copied. Links are not followed, and a settings file over 16 MiB or a settings entry that cannot be read is
+left out, the rest still backed up; the `workroom.backup` entry names what was left out and why. No backup is begun
+without room on the disk for the database's copy. A backup is written as `.partial-NAME` (any left by a stop is removed
+by the next) and renamed when whole, into `backups/` of the data folder, folders and files readable by their owner only;
+it is a data folder of its own, which `workroom record verify --home` checks. The newest `backup.keep` (7) are kept, the
+one just made always among them; a backup dated later than now (made while the clock was wrong) neither puts off the
+next one nor counts as recent in `GET /api/health`. Projects are not in it: they are the person's repositories and hold
+every task's branch.
 
 The page checks the record every 20 seconds while it is open. That check goes on from the last one that found the
 record intact (`report::verify_since`): when every byte that check read is still there unchanged (a SHA-256 of them,
@@ -138,12 +184,15 @@ own command in their own terminal, and to ask "am I signed in?" Workroom sets th
 (`CLAUDE_CONFIG_DIR`, `COPILOT_HOME`) for that one run of the program. A task runs as the account it was made for or
 not at all: its sandbox is shown that account's sign-in file, in the same place and behind the same wall as the default
 login's, and a task whose account is gone does not start with another login. Every agent, whichever account it runs
-as, is refused a tool folder or a read-only bind (`agent.extra_ro`) that holds or lies in any account's login folder. And Workroom moves work between accounts only
+as, is refused a tool folder or a read-only bind (`agent.extra_ro`) that holds or lies in any account's login folder,
+any kind's default sign-in or a folder of the home folder that holds keys (a folder of downloaded packages in one, such as
+`~/.cargo/registry`, may be shown), checked again before every turn. And Workroom moves work between accounts only
 where the person listed accounts to go on with when one reaches its usage limit (`agent.fallback`, off by default),
 and spreads no work otherwise. A login folder is checked by its name and by where links lead (inside the home folder,
 outside the data folder and every project), not by looking into it; the same holds the other way round, so a folder
 that holds or lies in a login folder is not added as a project or started with git, and an account written by hand
-into a project Workroom knows leaves the settings file unused. Named agents (`agent_files.rs`) are Markdown files in
+into a project Workroom knows leaves the settings file unused. The same holds for every sign-in file: an account's,
+one set by hand (`agent.login_file`), and each kind's default one. Named agents (`agent_files.rs`) are Markdown files in
 the `agents/` folder of their organization; they choose among what the settings already allow and widen nothing. A task started
 as one keeps a copy of its instructions in its own row, so what its author agent is told cannot change under it; they
 are the person's words.
@@ -289,7 +338,7 @@ above. What is promised of it:
 - **One address is answered without the page password: `POST /hooks/ID`.** It is handled before the password is
   asked for (`api.rs`, `handle`), for any sender that reaches the port, and reaches only `Engine::hook_receive`:
   no route of `/api/`, no file of the page. What guards it, in order: a body over 256 KB is refused before it is
-  kept; each hook takes at most 30 signed requests a minute (unsigned ones are only counted, so they cannot lock the sender out); its time must be
+  kept, and for an id that is no hook's, a body over 16 KB (what a browser that has not signed in may send); each hook takes at most 30 signed requests a minute (unsigned ones are only counted, so they cannot lock the sender out); its time must be
   within five minutes of this machine's; it must carry a Standard Webhooks signature (HMAC-SHA256 under the
   hook's key over `id.timestamp.body`, the time included, compared in constant time); and a `webhook-id` that was taken makes
   nothing a second time (kept in the database for as long as its time would still be taken).
@@ -325,12 +374,16 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   list and no server. An ACP agent is given the same servers in `session/new`, a remote one only when it said it
   takes them. A tool that is gone from the settings, or whose program is not there, stops the task: it is not run
   with fewer.
+- **An "always allow" holds for what a tool was.** A change or removal of a tool, on the page or in the file (seen
+  when Workroom next reads it), takes out every "always allow" for its tools, and the ACP agents' answers by kind of
+  the tasks that have it and of their projects; a request asked before the change is allowed once at most. Each
+  request is decided with the task's tools as the settings have them then: one taken out mid-turn refuses them all.
 - **The files of an organization cannot bring one.** An agent's file holds ids only; an id that is no table of the
   settings leaves that agent out. What a tool runs or reaches is written where the machine's settings are, and
   "Before you start" names each tool and asks again when one is added or changed.
 - **A program is fenced as the agent is.** It is started by the agent program inside the session's sandbox: the same
   files, and no network but the task's list. Its one file is shown read-only when the sandbox does not show it
-  already, and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
+  already (`/usr/local/bin` included, over which the sandbox puts a folder of its own), and a path among private files or at any account's sign-in is refused, as for a tool folder. One the
   sandbox could not run (a name on PATH that links out of what the sandbox shows, a script whose runner it does not
   show) is refused when the task starts, as the agent program is.
 - **A remote server widens one task's list by one place, and only when its agent is given it.** Its host and port
@@ -338,7 +391,9 @@ machine, a table `[mcp.ID]` of the settings file: a program, or a remote server 
   to the settings' own entries: another agent, or the same project's task without that tool, is refused the place
   by the proxy. For an ACP agent the place is held back when the sandbox is made, and the session's proxy opens it
   (`Proxy::allow_also`) only once the program has said at `initialize` that it takes remote servers, before any
-  prompt is sent; a program that does not is not given the tool and is refused its place. A tool's address that is
+  prompt is sent; a program that does not is not given the tool and is refused its place. Only the places the sandbox
+  was made with are opened: a tool whose address changed in the settings since ends the turn, and its new place
+  waits for the next sandbox. A tool's address that is
   this page is refused, as a model server's is.
 - **No key is held.** A table has no key for a header or a secret, and a value shaped like one is refused before it
   is written or recorded. The proxy still adds nothing.
@@ -415,8 +470,9 @@ What is promised of it:
   counted under the server's name, as a tunnel is; the requests inside one connection are not counted one by one,
   as the bytes inside a tunnel are not read.
 - **It is never this page.** A server address on this page's own port, on a loopback address, `localhost`, every
-  address, or the host the page was started on, or a name that resolves to one of these, is refused when the session
-  would start (409): the page takes no password from this machine and answers the agent's own permission requests,
+  address, or the host the page was started on (for a page started on every address, any address of this machine's
+  interfaces, its address on the network among them), or a name that resolves to one of these, is refused when the
+  session would start (409): the page takes no password from this machine and answers the agent's own permission requests,
   so an agent joined to it could approve itself. A test in `crates/workroom/tests/flow_local_models.py` holds it. And a server's name is joined
   as a listed name is (step 4 above): never to an address of this machine, whatever DNS says, unless the name is an
   address or `localhost`. A test in `crates/proxy` holds that.
@@ -465,7 +521,9 @@ is added. This is the one place where the proxy reads what passes and adds to it
 - **The key goes to one place, in one header.** The file holds the host, the port and the header the key was set
   for, and the key is given out only for those: an account changed to name another place or header has no key
   until the person sets it again. The proxy has that one place for the session; the session has no tunnel, the
-  place itself included, and a plain request that names a place is refused as before.
+  place itself included, and a plain request that names a place is refused as before. The place's name is joined
+  as a listed name is (step 4 above): a name whose DNS answer is an address of this machine or a link-local one is
+  refused (403), so the key is not sent there. A test in `crates/proxy` holds it.
 - **Only to a server whose certificate is checked.** The proxy speaks TLS 1.2 or 1.3 itself (rustls) and checks
   the certificate against the machine's certificate authorities and the place's name before a byte of a request
   is sent. Nothing switches that off. `WORKROOM_EXTRA_ROOTS` names a file of more authorities to trust; it only

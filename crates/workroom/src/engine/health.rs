@@ -178,7 +178,8 @@ impl Engine {
 
         const BACKUP: &str = "backup:recent";
         let keep = self.agents().backup_keep;
-        let newest = crate::backup::list(&self.home).last().map(|(t, _)| *t);
+        // One dated later than now (the clock was wrong when it was made) is not recent.
+        let newest = crate::backup::newest_by(&self.home, now);
         let age = newest.map_or(Value::Null, |t| json!(now - t));
         let backup = match newest {
             _ if keep == 0 => check(

@@ -213,19 +213,30 @@ impl Engine {
     }
 
     /// Take out every "always allow" answer for a tool of the server `id`, of every task and every project. Its
-    /// tools are named `mcp__ID__TOOL`; the name is compared as text, so the `_` of the name is no pattern.
+    /// tools are named `mcp__ID__TOOL`; the name is compared as text, so the `_` of the name is no pattern. An ACP
+    /// agent's answers name the kind of a call (`acp:other`), not its tool, so those of every task that has the tool
+    /// (`tasks.agent_tools`), and of the projects of such tasks, go too. When it happened is kept (`mcp_changes`):
+    /// a request asked before it is not allowed always for what the tool is now ([`Engine::tool_changed_since`]).
     pub(crate) fn drop_tool_grants(&self, id: &str) -> R<usize> {
         let prefix = format!("mcp__{id}__");
         self.db(|c| {
+            db::exec(
+                c,
+                "INSERT OR REPLACE INTO mcp_changes (id, ts) VALUES (?1, ?2)",
+                params![id, now()],
+            )?;
             let tasks = db::exec(
                 c,
-                "DELETE FROM rules WHERE substr(tool, 1, length(?1)) = ?1",
-                params![prefix],
+                "DELETE FROM rules WHERE substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' AND \
+                 task_id IN (SELECT id FROM tasks WHERE instr(',' || agent_tools || ',', ',' || ?2 || ',') > 0))",
+                params![prefix, id],
             )?;
             let projects = db::exec(
                 c,
-                "DELETE FROM project_rules WHERE substr(tool, 1, length(?1)) = ?1",
-                params![prefix],
+                "DELETE FROM project_rules WHERE substr(tool, 1, length(?1)) = ?1 OR (substr(tool, 1, 4) = 'acp:' \
+                 AND project_id IN (SELECT project_id FROM tasks WHERE \
+                 instr(',' || agent_tools || ',', ',' || ?2 || ',') > 0))",
+                params![prefix, id],
             )?;
             Ok(tasks + projects)
         })
@@ -238,6 +249,64 @@ impl Engine {
                 ),
             )
         })
+    }
+
+    /// The tool whose change since `asked` (a time) means a request of the task `task_id` for `tool` is not to be
+    /// allowed always: for `mcp__ID__...`, that tool; for an ACP agent's request (`acp:...`), any tool the task has.
+    /// The answer given always was for what the tool was when the person read the request.
+    pub(crate) fn tool_changed_since(
+        &self,
+        tool: &str,
+        task_id: i64,
+        asked: i64,
+    ) -> R<Option<String>> {
+        let row = if let Some(rest) = tool.strip_prefix("mcp__") {
+            let id = rest.split("__").next().unwrap_or("").to_string();
+            self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT id FROM mcp_changes WHERE id = ?1 AND ts >= ?2",
+                    params![id, asked],
+                )
+            })?
+        } else if tool.starts_with("acp:") {
+            self.db(|c| {
+                db::one(
+                    c,
+                    "SELECT m.id AS id FROM mcp_changes m JOIN tasks t ON t.id = ?1 WHERE m.ts >= ?2 AND \
+                     instr(',' || t.agent_tools || ',', ',' || m.id || ',') > 0 LIMIT 1",
+                    params![task_id, asked],
+                )
+            })?
+        } else {
+            None
+        };
+        Ok(row.and_then(|r| r["id"].as_str().map(str::to_string)))
+    }
+
+    /// The tools changed or taken out in the settings file by something other than this page (a text editor,
+    /// `workroom config`), seen when the file is read again: their "always allow" answers go as a change here takes
+    /// them, and the record says how many. A change made here has taken them already, and is not said twice.
+    pub(crate) fn tools_changed_by_hand(&self, ids: &[String]) {
+        for id in ids {
+            match self.drop_tool_grants(id) {
+                Ok(0) => {}
+                Ok(n) => {
+                    let _ = self.rec(
+                        "workroom",
+                        "settings.mcp.grants_dropped",
+                        "settings",
+                        json!({"id": id, "grants_dropped": n,
+                            "why": "the tool was changed or taken out in the settings file outside this page"}),
+                    );
+                }
+                Err(e) => eprintln!(
+                    "workroom: the tool {id} changed in the settings file, but its \"always allow\" answers could \
+                     not be taken out: {}",
+                    e.text
+                ),
+            }
+        }
     }
 
     /// The tool `id` as the file `s` has it, read and checked: what the record and the answer show.

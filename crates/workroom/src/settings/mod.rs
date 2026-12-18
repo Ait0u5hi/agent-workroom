@@ -1124,7 +1124,7 @@ pub fn host(given: Option<String>, settings: &Settings) -> Result<IpAddr, String
     parse_host(&text).map_err(|why| format!("{from}: {why}"))
 }
 
-fn parse_host(text: &str) -> Result<IpAddr, String> {
+pub(crate) fn parse_host(text: &str) -> Result<IpAddr, String> {
     let bare = text.trim_start_matches('[').trim_end_matches(']');
     match bare {
         "localhost" => Ok(IpAddr::V4(Ipv4Addr::LOCALHOST)),

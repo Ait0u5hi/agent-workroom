@@ -114,7 +114,7 @@ How each program holds a second login:
 A login folder is given as an absolute path or from your home folder (`~/NAME`). It lies inside your home folder, is
 not the home folder itself, and meets neither Workroom's data folder nor a project, by its name or by where a link
 leads: a project of the settings file or one Workroom knows, and the other way round, a folder that holds or lies in
-an account's login folder is not added as a project (nor started with git, whose first commit would take the sign-in). It is not the kind's default folder, which is the kind's own account already, and two accounts cannot name the
+an account's login folder is not added as a project (nor started with git, whose first commit would take the sign-in); nor is one that holds a sign-in file set by hand (`agent.login_file`) or a kind's default one. It is not the kind's default folder, which is the kind's own account already, and two accounts cannot name the
 same login. It need not be there yet: the program makes it when you sign in.
 
 **Signing in is yours.** Workroom shows the command with the account's folder in it; you run it in your own terminal
@@ -129,7 +129,10 @@ that account's sign-in file, read-only, in the place where the default login's w
 login. What holds for the default sign-in holds for it: the wall and the rule that refuses a request naming the
 sign-in, taking it out before the prompt for a program without a wall. No tool folder (`agent.tools`) and no
 read-only bind (`agent.extra_ro`) may hold or lie in any account's login folder or sign-in file, whichever account an
-agent runs as. An account whose sign-in file is not there runs
+agent runs as. A read-only bind may not hold or lie in any kind's default sign-in either (a Copilot agent is shown
+nothing of `~/.claude`), nor in the home folder's places that hold keys (`~/.ssh`, `~/.config` and the like) or
+Workroom's data folder, except a folder of downloaded packages in one (`~/.cargo/registry`, `~/.cargo/git`,
+`~/.gradle/caches`, `~/.m2/repository`) by its real place; each bind is looked at again before every turn, so a link pointed elsewhere later is refused. An account whose sign-in file is not there runs
 with no sign-in, and the program says so; it is never given the default login in its stead. Workroom moves a task
 from one account to another in one case only, the one you set up: an account of `agent.fallback` that reached its
 usage limit (below). It never does for a budget or any other reason, and spreads no work across accounts otherwise. A task made for an account that is no longer in the settings, or no longer named in
@@ -320,7 +323,7 @@ Accounts are listed and changed over the API, and each change is in the record, 
 | Request | What it does |
 |---|---|
 | `GET /api/accounts` | Every account, the default logins included: id, label, kind, whether the program is found and its version, the login folder written from the home folder, `signed_in` (`yes`, `no` or `unknown`; `none` for a local-model account and for one with an API key), `expires` where Claude Code gives it, the sign-in command, `base_url`, `model` and `context_tokens` (a number, or null when not set) of a local-model account, `api`, `key_header` and `key` (what is told of the key, never the key) of an account with an API key, `usage` (below), whether it is a kind's default, and whether a task can choose it now. Beside them, `kinds`: what Workroom knows of each kind, as `GET /api/agent-programs` gives it too: `ways` (`signin`, `key`, `server`), `movable_login` with `login_dir_variable` and the usual `login_dir`, `needs_model_server`, and `program`, its usual name (null for `acp`) |
-| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header", "context_tokens"}`, the last a number. A `key` sent here is not taken |
+| `POST /api/accounts` | Add one: `{"id", "kind", "label", "login_dir", "program", "base_url", "model", "api", "key_header", "context_tokens"}`, the last a number. A `key` sent here is not taken. An id that a removed account left in use (an item not merged or discarded, or a named agent, names it) is refused, whatever the kind: a new account under it could resume the old program's conversations |
 | `POST /api/accounts/ID` | Change one; a key left out stays as it is. Its `kind` (and an `acp` account's `program`) is not changed while an item not merged or discarded runs as it or has a conversation of it, or a named agent names it: the new program would resume the old one's conversations. Add another account instead |
 | `POST /api/accounts/ID/remove` | Take one out of the file, and out of `agent.kinds` there. The login folder is not touched; a key kept for it is removed. Refused while the environment's `WORKROOM_AGENT_KINDS` names it, which Workroom does not change |
 | `POST /api/accounts/ID/key` | Keep the key of an account with an API key: `{"key": "..."}`. The answer says what is told of it, not the key |
@@ -602,7 +605,7 @@ url = "https://mcp.example.com/mcp"
 
 | Key | What it is |
 |---|---|
-| `command` | A tool that is a program: an absolute path on this machine, or the bare name of a program on the agent's PATH (in a tool folder of `agent.tools`, or in `/usr/local/bin`, `/usr/bin`, `/bin`) |
+| `command` | A tool that is a program: an absolute path on this machine, or the bare name of a program on the agent's PATH (in a tool folder of `agent.tools`, or in `/usr/bin`, `/bin`). The sandbox puts an empty folder of its own over `/usr/local/bin`, so a program there is named by its path, and is then shown by its one file |
 | `args` | The words after the program, a list of strings |
 | `env` | Variables the program is started with, a table of plain values. A name that looks like a credential (`API_KEY`, `GITHUB_TOKEN`), or one Workroom sets itself (`WORKROOM_...`), is refused |
 | `url` | A remote tool: `https://HOST[:PORT][/PATH]` and nothing more. Plain `http://`, a name and password, and a question mark are refused |
@@ -634,7 +637,8 @@ planned for accounts ([above](#local-models)), where the proxy's side adds the k
 the work copy, `/usr`, the tool folders, and its own file, which is shown read-only at
 `/opt/workroom/mcp-programs/ID/NAME` when it lies in none of those. Only that one file is shown, not its folder: a
 server made of several files belongs in a tool folder (`agent.tools`), named by its bare name. It has no network but
-the task's own list, through the same proxy. A program whose path lies among private files (`~/.ssh`, `~/.config`,
+the task's own list, through the same proxy. `/usr/local/bin` is the one folder of `/usr` the sandbox does not show:
+a program there is shown by its one file when named by its path, and refused, with why, when named by its bare name. A program whose path lies among private files (`~/.ssh`, `~/.config`,
 Workroom's data folder, any account's login folder) is refused. So is one the sandbox could not run, as the agent
 program is: a bare name whose file on PATH is a link to a place the sandbox does not show (a link in `/usr/local/bin`
 into a home folder), and a script whose runner (`#!/usr/bin/env node`) is in neither `/usr` nor a tool folder.
@@ -642,7 +646,9 @@ into a home folder), and a script whose runner (`#!/usr/bin/env node`) is in nei
 **A remote tool adds one place to one task's network.** Its host and port join the network list of a task whose
 agent names it, and of no other task: not of the same project's other agents, and not of an agent that does not list
 it. For an ACP agent the place is opened only once the program has said that it takes remote tools (below), before
-its first prompt; one that does not take them is not given the tool, and its sandbox does not reach the place. The
+its first prompt; one that does not take them is not given the tool, and its sandbox does not reach the place. Only
+the place the sandbox was made with is opened: a tool whose `url` changed while the turn started ends that turn, and
+the next turn's sandbox is made for the new place. The
 agent's commands and other tools can reach an opened place too, as any place on the list. Workroom sends the server
 nothing itself and adds no header.
 
@@ -660,8 +666,14 @@ offered to that program.
 tool's name and its input; "Always allow" holds for that tool of that server, in the task or in every task of the
 project, and can be taken back in the project's settings; `deny` refuses them all. Changing or removing a tool takes
 out every "always allow" for its tools (`mcp__ID__...`), of every task and project, and the record's
-`settings.mcp.change` or `.remove` says how many (`grants_dropped`): they were given for what the tool was. An ACP agent's request comes by
-the kind the agent gives it, usually `other`. Under the wall, Claude Code's hook is asked before an MCP tool's call
+`settings.mcp.change` or `.remove` says how many (`grants_dropped`): they were given for what the tool was. A change
+made in a text editor or with `workroom config` takes them out too, when Workroom next reads the file
+(`settings.mcp.grants_dropped`); one made while Workroom was not running is not seen. A request asked before its tool
+changed can be allowed once, not always. A tool taken out of the settings while a turn runs is no longer the task's:
+every request of the agent is refused by rule from then until the turn ends, and the next turn does not start without
+it. An ACP agent's request comes by
+the kind the agent gives it, usually `other`, so a change of a tool also takes out the ACP agents' "always allow"
+answers (`acp:...`) of every task that has the tool, and of those tasks' projects. Under the wall, Claude Code's hook is asked before an MCP tool's call
 as before any other, and a request that names the sign-in is refused by rule.
 
 **"Before you start" names the tools.** Each tool is in the text, with its program and words or its address. Adding
@@ -808,7 +820,11 @@ Each turn is one run of the program behind the session's fence, as with Claude C
    thinking level (`session/set_config_option` on the option of category `model` or `thought_level`, or the older
    `session/set_model`), and plan mode (the option of category `mode`, or `session/set_mode`, to `plan` and back to
    `default`). No other mode of the agent's is ever chosen: one that acts without asking would take Workroom's rules
-   out of the turn. A choice the agent refuses or does not offer is said in the task.
+   out of the turn. A conversation found in any other mode (one the agent chose for itself) is put back the same way
+   before the prompt. A choice the agent refuses or does not offer is said in the task.
+   The agent's own request to change its mode (`acp:switch_mode`) is the person's to answer each time, as a plan is:
+   no rule or "always allow" lets it through, and a rule that refuses other tools refuses it. An agent that changes its
+   mode by itself during a turn, to one Workroom does not choose, is stopped at once (`agent.mode_refused`).
 4. One `session/prompt`. The first prompt of a conversation is led by Workroom's note and the project's `CLAUDE.md`,
    which Claude Code gets as its system prompt. Files attached as text follow the person's words; images go as image
    parts when the agent says it takes them (`promptCapabilities.image`), and a file pointed at with `@` as a
@@ -819,9 +835,12 @@ Each turn is one run of the program behind the session's fence, as with Claude C
    `edit`, `delete` and `move` are file changes, `execute` is a command, `read`, `search` and `think` only read, and the
    rest are other tools. The rules answer, or the person does in the page, and Workroom picks the agent's option that
    allows or refuses once. "Always allow" in the page is remembered for that kind of call in the task, or in every
-   task of the project; on `execute` it can hold only for commands that start with the same words. An `execute`
-   call that gives its command as a list of words is one program run with those words, and is judged so: a `;` or
-   `|` among them is a word the program gets, never the start of another command.
+   task of the project; on `execute` it can hold only for commands that start with the same words, and never for
+   words that would let any code through (`bash -lc`, `python3 -c`, `sudo bash`). An `execute` call that gives its
+   command as a list of words is one program run with those words, and is judged so: a `;` or `|` among them is a
+   word the program gets, never the start of another command. The one exception is a list of exactly a shell (`bash`,
+   `sh`, `zsh`, `dash`), `-c` or `-lc`, and a line, which is how most ACP agents send every command: that shell runs
+   the line, so the line is judged as Claude Code's commands are, part by part.
 7. When the prompt ends, Workroom closes the program's input, brings the work back and commits it.
 
 Workroom's note says where the agent runs and how its work comes back. It does not ask an agent to report its
@@ -835,7 +854,9 @@ A turn whose program sends nothing for `agent.quiet_minutes` (30 unless you set 
 of its waits for your answer, is ended, and the turn says so: a model server that stopped answering, or a program
 stuck on its own, would otherwise hold its sandbox and its item for good. What it wrote is kept, and a message to the
 task goes on from there. A build or a test run that prints nothing for that long counts as quiet too: raise the
-setting for such work.
+setting for such work. The time is counted on a clock that only goes forward, so a change of the machine's clock
+does not end a turn early or keep a hung one; time the machine sleeps does not count. A turn is ended as a stop ends
+it: the program, what it started, and its whole systemd scope where it has one.
 
 No agent is a reviewer to Workroom. An agent that reviews is a named agent on a step of your workflow, under the same
 rules, sandbox and network as any other. It is held to reading only when its step says `access: read`

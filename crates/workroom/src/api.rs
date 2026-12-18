@@ -18,10 +18,9 @@ use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, TcpListener, TcpStream, UdpSocket};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -40,6 +39,12 @@ const MAX_BODY_SIGNED_OUT: usize = 16 * 1024;
 /// The most connections served at once. One more is closed at once: a page and its live updates take a few, and
 /// anyone who reaches the port could otherwise open one thread each until the machine runs out.
 const MAX_OPEN: usize = 256;
+/// The most of them one address holds at once, unless it is this user's own program on this machine: a page and its
+/// live updates take a few, a few browsers behind one router a few more.
+const MAX_OPEN_PER_ADDRESS: usize = 32;
+/// The connections kept for this user's own programs on this machine: all other addresses together hold at most
+/// `MAX_OPEN - KEPT_FOR_ME`, so the page on this machine always gets in.
+const KEPT_FOR_ME: usize = 32;
 
 const INDEX_HTML: &str = include_str!("../web/index.html");
 /// The page's React program (the whole page but its markup), built from `web-app/` and committed, so building Workroom
@@ -101,30 +106,36 @@ fn hook_of(path: &str) -> Option<&str> {
 /// A request that could not be read: the answer's status, why, and the hook it was for when it was for one.
 type Unread = (u16, &'static str, Option<String>);
 
-/// Read one request: the head up to the blank line, then as many body bytes as it declares. A request to a hook
-/// may declare less than the others (`hooks::MAX_BODY`), since anyone may send one.
+/// Read one request: the head up to the blank line, then as many body bytes as it declares. `most` says, from the
+/// path and the head, how long a body it may have.
 fn read_request(
     stream: &mut TcpStream,
-    most: &dyn Fn(&HashMap<String, String>) -> usize,
+    most: &dyn Fn(&str, &HashMap<String, String>) -> usize,
 ) -> Result<Request, Unread> {
     let mut hook = None;
     read_request_for(stream, &mut hook, most).map_err(|(status, why)| (status, why, hook))
 }
 
-/// `most` says, from the head, how long a body this request may have ([`MAX_BODY`] at most).
+/// `most` says, from the path and the head, how long a body this request may have ([`MAX_BODY`] at most).
 fn read_request_for(
     stream: &mut TcpStream,
     too_large_for: &mut Option<String>,
-    most: &dyn Fn(&HashMap<String, String>) -> usize,
+    most: &dyn Fn(&str, &HashMap<String, String>) -> usize,
 ) -> Result<Request, (u16, &'static str)> {
     let mut data = Vec::new();
     let mut buf = [0u8; 4096];
+    // The head must come whole within HEAD_SECS of the connection, however slowly its bytes arrive: otherwise anyone
+    // who reaches the port could hold every one of the MAX_OPEN connections with a byte now and then.
+    let started = Instant::now();
     let head_end = loop {
         if let Some(at) = data.windows(4).position(|w| w == b"\r\n\r\n") {
             break at;
         }
         if data.len() > MAX_HEAD {
             return Err((431, "the request head is too long"));
+        }
+        if !wait_at_most(stream, started, HEAD_SECS) {
+            return Err((408, "the request took too long to arrive"));
         }
         match stream.read(&mut buf) {
             Ok(0) | Err(_) => return Err((400, "the request ended early")),
@@ -151,14 +162,16 @@ fn read_request_for(
         None => 0,
     };
     let path_of = target.split_once('?').map_or(target, |(path, _)| path);
-    if let Some(id) = hook_of(path_of).filter(|_| length > crate::hooks::MAX_BODY) {
+    let limit = most(path_of, &headers).min(MAX_BODY);
+    if let Some(id) = hook_of(path_of).filter(|_| length > limit) {
         *too_large_for = Some(id.to_string());
-        // What it sends is read and dropped, up to what any request may hold, so that the sender reads the answer
-        // and not a connection that closed on it. Nothing of it is kept.
+        // What it sends is read and dropped, up to what any request may hold and for BODY_SECS in all, so that the
+        // sender reads the answer and not a connection that closed on it. Nothing of it is kept.
+        let dropping = Instant::now();
         let mut left = length
             .min(MAX_BODY)
             .saturating_sub(data.len() - head_end - 4);
-        while left > 0 {
+        while left > 0 && wait_at_most(stream, dropping, BODY_SECS) {
             match stream.read(&mut buf) {
                 Ok(0) | Err(_) => break,
                 Ok(n) => left = left.saturating_sub(n),
@@ -169,11 +182,17 @@ fn read_request_for(
     if length > MAX_BODY {
         return Err((413, "the request is too large"));
     }
-    if hook_of(path_of).is_none() && length > most(&headers).min(MAX_BODY) {
+    if length > limit {
         return Err((413, "the request is too large: sign in first"));
     }
     let mut body = data[head_end + 4..].to_vec();
+    // The body too, at a pace a slow phone keeps: some 16 KB a second, and never less than BODY_SECS.
+    let body_secs = BODY_SECS + (length / (16 * 1024)) as u64;
+    let body_started = Instant::now();
     while body.len() < length {
+        if !wait_at_most(stream, body_started, body_secs) {
+            return Err((408, "the request took too long to arrive"));
+        }
         match stream.read(&mut buf) {
             Ok(0) | Err(_) => return Err((400, "the request body ended early")),
             Ok(n) => body.extend_from_slice(&buf[..n]),
@@ -195,6 +214,20 @@ fn read_request_for(
     })
 }
 
+/// How long a request's head may take to arrive, from the connection, and its body at least, from the head.
+const HEAD_SECS: u64 = 10;
+const BODY_SECS: u64 = 10;
+
+/// Set the next read to wait no later than `secs` after `since`; false when that time has passed.
+fn wait_at_most(stream: &TcpStream, since: Instant, secs: u64) -> bool {
+    let Some(left) = Duration::from_secs(secs).checked_sub(since.elapsed()) else {
+        return false;
+    };
+    stream
+        .set_read_timeout(Some(left.max(Duration::from_millis(1))))
+        .is_ok()
+}
+
 fn reason(status: u16) -> &'static str {
     match status {
         200 => "OK",
@@ -204,6 +237,7 @@ fn reason(status: u16) -> &'static str {
         403 => "Forbidden",
         404 => "Not Found",
         405 => "Method Not Allowed",
+        408 => "Request Timeout",
         409 => "Conflict",
         413 => "Payload Too Large",
         415 => "Unsupported Media Type",
@@ -401,8 +435,8 @@ fn respond_json(stream: &mut TcpStream, status: u16, body: &Value) {
 }
 
 /// Is this request addressed to this machine's own loopback name, at this port?
-fn addressed_here(req: &Request, port: u16) -> bool {
-    let host = req.headers.get("host").map(String::as_str).unwrap_or("");
+fn addressed_here(headers: &HashMap<String, String>, port: u16) -> bool {
+    let host = headers.get("host").map(String::as_str).unwrap_or("");
     [format!("127.0.0.1:{port}"), format!("localhost:{port}")]
         .iter()
         .any(|n| n == host)
@@ -410,7 +444,7 @@ fn addressed_here(req: &Request, port: u16) -> bool {
 
 /// Did a proxy pass this request on? A proxy on this machine may run as this user, and it must not lend its
 /// connection to whoever it serves.
-fn forwarded(req: &Request) -> bool {
+fn forwarded(headers: &HashMap<String, String>) -> bool {
     [
         "forwarded",
         "x-forwarded-for",
@@ -418,7 +452,7 @@ fn forwarded(req: &Request) -> bool {
         "x-real-ip",
     ]
     .iter()
-    .any(|h| req.headers.contains_key(*h))
+    .any(|h| headers.contains_key(*h))
 }
 
 /// Who is at the other end of a connection, as far as the kernel says.
@@ -436,13 +470,18 @@ enum Peer {
 /// Is this request straight from this user's own browser on this machine? Then it needs no sign-in, as before there
 /// was a password. A request through a proxy or addressed to another name is not, even from this user.
 fn own(peer: Peer, req: &Request, port: u16) -> bool {
-    peer == Peer::Me && addressed_here(req, port) && !forwarded(req)
+    own_head(peer, &req.headers, port)
+}
+
+/// [`own`], from a request's head alone.
+fn own_head(peer: Peer, headers: &HashMap<String, String>, port: u16) -> bool {
+    peer == Peer::Me && addressed_here(headers, port) && !forwarded(headers)
 }
 
 /// Why a request that is not this user's own is refused when there is no page password.
 fn without_password(peer: Peer, req: &Request, port: u16) -> &'static str {
     match peer {
-        Peer::Me if !addressed_here(req, port) => {
+        Peer::Me if !addressed_here(&req.headers, port) => {
             "Workroom answers only requests addressed to 127.0.0.1"
         }
         Peer::Me => {
@@ -459,6 +498,17 @@ fn without_password(peer: Peer, req: &Request, port: u16) -> &'static str {
 /// If it changes something, does the request come from Workroom's own page? A page on another site can then not
 /// post to it. Its origin must be the very host it is addressed to.
 fn admit(req: &Request) -> Result<(), (u16, &'static str)> {
+    // A read of the API from another site's page (an image, a script, a form) is refused too: some reads run
+    // programs (the accounts' sign-in checks, `doctor`), and no answer is meant for another site. The browser says
+    // where a request comes from (`Sec-Fetch-Site`); one that does not say is let through, as before.
+    if req.path.starts_with("/api/")
+        && req
+            .headers
+            .get("sec-fetch-site")
+            .is_some_and(|s| s == "cross-site" || s == "same-site")
+    {
+        return Err((403, "the API answers only Workroom's own page"));
+    }
     if req.method == "GET" {
         return Ok(());
     }
@@ -793,8 +843,10 @@ const COOKIE: &str = "workroom_session";
 /// How long a sign-in lasts. Every session also ends when the program stops or the password changes.
 const SESSION_SECS: i64 = 7 * 24 * 3600;
 /// Wrong passwords taken before the page stops checking for a while: in a minute, and in an hour.
-/// They are counted for each address a guess comes from, so one address cannot lock out another; all addresses
-/// together get [`TRIES_PER_HOUR_ALL`], so many addresses cannot guess much faster than one.
+/// They are counted for each address a guess comes from (an IPv6 address by its /64, which one network is given
+/// whole), so one address cannot lock out another; all addresses together get [`TRIES_PER_HOUR_ALL`], so many
+/// addresses cannot guess much faster than one. None of it ever stops this user's own browser on this machine, which
+/// needs no password ([`own`]).
 const TRIES_PER_MINUTE: usize = 5;
 const TRIES_PER_HOUR: usize = 30;
 const TRIES_PER_HOUR_ALL: usize = 300;
@@ -816,6 +868,8 @@ pub(crate) struct Gate {
     /// While no password is set on an address other machines reach: the fingerprint of the one-time setup code that
     /// was printed at the start. The browser that brings it chooses the password. Used up then, or gone at the stop.
     setup: Mutex<Option<[u8; 32]>>,
+    /// Held while a password is checked, so that one is checked at a time.
+    checking: Mutex<()>,
 }
 
 /// What a browser elsewhere is told while the page waits for its first password.
@@ -846,6 +900,7 @@ impl Gate {
             sessions: Mutex::new(HashMap::new()),
             wrong: Mutex::new(HashMap::new()),
             setup: Mutex::new(None),
+            checking: Mutex::new(()),
         }
     }
 
@@ -869,19 +924,33 @@ impl Gate {
     /// Too many wrong passwords or codes lately, from this address or from all together? Then nothing is checked
     /// for a while.
     fn too_many(&self, from: &str, at: i64) -> bool {
+        too_many_in(
+            &mut self.wrong.lock().unwrap_or_else(|e| e.into_inner()),
+            from,
+            at,
+        )
+    }
+
+    /// Take one try from `from`: refused (false) when it has too many lately, else counted as wrong at once, under
+    /// the same lock, before anything is checked. A right one is then forgiven ([`Gate::forgive`]). So however many
+    /// sign-ins arrive together, no more are checked than the limits allow.
+    fn take_try(&self, from: &str, at: i64) -> bool {
         let mut wrong = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
-        for times in wrong.values_mut() {
-            while times.front().is_some_and(|t| *t <= at - 3600) {
-                times.pop_front();
+        if too_many_in(&mut wrong, from, at) {
+            return false;
+        }
+        wrong.entry(from.to_string()).or_default().push_back(at);
+        true
+    }
+
+    /// A try taken with [`Gate::take_try`] that was right after all.
+    fn forgive(&self, from: &str, at: i64) {
+        let mut wrong = self.wrong.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(times) = wrong.get_mut(from) {
+            if let Some(i) = times.iter().rposition(|t| *t == at) {
+                times.remove(i);
             }
         }
-        wrong.retain(|_, times| !times.is_empty());
-        let all: usize = wrong.values().map(VecDeque::len).sum();
-        let Some(here) = wrong.get(from) else {
-            return all >= TRIES_PER_HOUR_ALL;
-        };
-        let last_minute = here.iter().filter(|t| **t > at - 60).count();
-        last_minute >= TRIES_PER_MINUTE || here.len() >= TRIES_PER_HOUR || all >= TRIES_PER_HOUR_ALL
     }
 
     fn guessed_wrong(&self, from: &str, at: i64) {
@@ -920,6 +989,7 @@ impl Gate {
         at: i64,
         record: impl FnOnce() -> Result<(), String>,
     ) -> Result<String, (u16, String)> {
+        let from = &counted_as(from);
         // Held to the end, so two browsers with the code cannot both choose.
         let mut setup = self.setup.lock().unwrap_or_else(|e| e.into_inner());
         if self.password().is_some() {
@@ -987,17 +1057,23 @@ impl Gate {
         from: &str,
         at: i64,
     ) -> Result<String, (u16, String)> {
-        if self.too_many(from, at) {
+        let from = &counted_as(from);
+        // Counted before it is checked, and checked one at a time: each check holds some 19 MB for a moment
+        // (Argon2id), so many at once from anyone who reaches the port could take the machine's memory.
+        if !self.take_try(from, at) {
             return Err((
                 429,
                 "too many wrong passwords: wait a minute and try again".into(),
             ));
         }
-        let right = password::verify(given, hash); // leak-gate: allow password module call, no secret
+        let right = {
+            let _one = self.checking.lock().unwrap_or_else(|e| e.into_inner());
+            password::verify(given, hash) // leak-gate: allow password module call, no secret
+        };
         if !right {
-            self.guessed_wrong(from, at);
             return Err((401, "that is not the page password".into()));
         }
+        self.forgive(from, at);
         self.new_session(hash, at)
     }
 
@@ -1009,6 +1085,28 @@ impl Gate {
                 .remove(&session_key(token));
         }
     }
+}
+
+/// What a wrong try from `from` is counted under: an address by [`address_key`] (an IPv6 one by its /64), anything
+/// else as it is.
+fn counted_as(from: &str) -> String {
+    from.parse::<IpAddr>().map_or(from.to_string(), address_key)
+}
+
+/// [`Gate::too_many`], on the table of wrong tries held already.
+fn too_many_in(wrong: &mut HashMap<String, VecDeque<i64>>, from: &str, at: i64) -> bool {
+    for times in wrong.values_mut() {
+        while times.front().is_some_and(|t| *t <= at - 3600) {
+            times.pop_front();
+        }
+    }
+    wrong.retain(|_, times| !times.is_empty());
+    let all: usize = wrong.values().map(VecDeque::len).sum();
+    let Some(here) = wrong.get(from) else {
+        return all >= TRIES_PER_HOUR_ALL;
+    };
+    let last_minute = here.iter().filter(|t| **t > at - 60).count();
+    last_minute >= TRIES_PER_MINUTE || here.len() >= TRIES_PER_HOUR || all >= TRIES_PER_HOUR_ALL
 }
 
 /// The cookie line for a new session, or for ending one (`token` empty). Marked Secure when a proxy in front says the
@@ -1066,9 +1164,40 @@ fn peer_of(stream: &TcpStream) -> Peer {
     }
 }
 
-fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16) {
+/// The longest body a request may send, from its head. A body is read before anything is answered: only this user's
+/// own request (by the rule that lets it in without a password, [`own`]), or a browser signed in now, may send a
+/// large one. A proxy of this user's, or a name that was made to point at 127.0.0.1, is neither.
+fn body_limit(
+    gate: &Gate,
+    peer: Peer,
+    headers: &HashMap<String, String>,
+    port: u16,
+    at: i64,
+) -> usize {
+    let trusted = own_head(peer, headers, port)
+        || gate
+            .password()
+            .is_some_and(|hash| gate.signed_in_with(headers, &hash, at));
+    if trusted {
+        MAX_BODY
+    } else {
+        MAX_BODY_SIGNED_OUT
+    }
+}
+
+/// The longest body a request to `/hooks/ID` may send: a hook's ([`crate::hooks::MAX_BODY`]) for a hook that is
+/// there, and for any other id no more than a request that has not signed in may send. Anyone may send to a hook,
+/// so a made-up id must not let a stranger have the server hold more.
+fn hook_body_limit(known: bool) -> usize {
+    if known {
+        crate::hooks::MAX_BODY
+    } else {
+        MAX_BODY_SIGNED_OUT
+    }
+}
+
+fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, peer: Peer, port: u16) {
     let _ = stream.set_write_timeout(Some(Duration::from_secs(30)));
-    let peer = peer_of(&stream);
     // Another account on this machine is refused before it says anything, as it always was, unless a password lets
     // it sign in. Where there are hooks its request is read first: a sender on this
     // machine (a tunnel's program, under an account of its own) reaches a hook and nothing else.
@@ -1080,17 +1209,9 @@ fn handle(engine: Arc<Engine>, gate: Arc<Gate>, mut stream: TcpStream, port: u16
         );
     }
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
-    // A body is read before anything is answered: only this user, or a browser signed in now, may send a large one.
-    let most = |headers: &HashMap<String, String>| {
-        let trusted = peer == Peer::Me
-            || gate
-                .password()
-                .is_some_and(|hash| gate.signed_in_with(headers, &hash, now()));
-        if trusted {
-            MAX_BODY
-        } else {
-            MAX_BODY_SIGNED_OUT
-        }
+    let most = |path: &str, headers: &HashMap<String, String>| match hook_of(path) {
+        Some(id) => hook_body_limit(engine.has_hook(id)),
+        None => body_limit(&gate, peer, headers, port, now()),
     };
     let req = match read_request(&mut stream, &most) {
         Ok(req) => req,
@@ -1543,11 +1664,23 @@ fn start(words: &[String]) -> Result<(), String> {
     if engine.require_consent().is_err() {
         println!("  before an agent starts: read \"Before you start\" on the page, or run `workroom setup`");
     }
-    let open = Arc::new(AtomicUsize::new(0));
+    let open = Arc::new(Slots::default());
     for conn in listener.incoming() {
         let Ok(stream) = conn else { continue };
         // Over the cap, the connection is closed unanswered: answering would take the thread it has no room for.
-        let Some(slot) = Slot::take(&open) else {
+        // Who it is decides how many it may hold: this user's own programs on this machine have room kept for
+        // them; any other address has its share. (A proxy on this machine running as this user is counted as this
+        // user: whoever it serves shares that room, and the proxy's own limits are what holds them apart.)
+        let peer = peer_of(&stream);
+        let from = match peer {
+            Peer::Me => None,
+            _ => Some(
+                stream
+                    .peer_addr()
+                    .map_or(String::new(), |a| address_key(a.ip())),
+            ),
+        };
+        let Some(slot) = open.take(from.as_deref()) else {
             continue;
         };
         let (engine, gate) = (engine.clone(), gate.clone());
@@ -1555,29 +1688,86 @@ fn start(words: &[String]) -> Result<(), String> {
             .name("http".into())
             .spawn(move || {
                 let _slot = slot;
-                handle(engine, gate, stream, port)
+                handle(engine, gate, stream, peer, port)
             });
     }
     Ok(())
 }
 
-/// One of the [`MAX_OPEN`] connections served at once, given back when dropped.
-struct Slot(Arc<AtomicUsize>);
+/// The connections being served, by whom.
+#[derive(Default)]
+struct Slots {
+    held: Mutex<Held>,
+}
 
-impl Slot {
-    fn take(open: &Arc<AtomicUsize>) -> Option<Slot> {
-        let was = open.fetch_add(1, Ordering::SeqCst);
-        if was >= MAX_OPEN {
-            open.fetch_sub(1, Ordering::SeqCst);
+#[derive(Default)]
+struct Held {
+    /// Every connection served now.
+    all: usize,
+    /// Those from addresses not this user's own, by [`address_key`].
+    by: HashMap<String, usize>,
+}
+
+/// One of the [`MAX_OPEN`] connections served at once, given back when dropped.
+struct Slot {
+    slots: Arc<Slots>,
+    from: Option<String>,
+}
+
+impl Slots {
+    /// A slot for a connection from `from`: None for this user's own program on this machine, which may take every
+    /// slot; else the address it comes from ([`address_key`]), which holds at most [`MAX_OPEN_PER_ADDRESS`], while
+    /// all such addresses together leave [`KEPT_FOR_ME`] free.
+    fn take(self: &Arc<Self>, from: Option<&str>) -> Option<Slot> {
+        let mut held = self.held.lock().unwrap_or_else(|e| e.into_inner());
+        if held.all >= MAX_OPEN {
             return None;
         }
-        Some(Slot(open.clone()))
+        if let Some(from) = from {
+            let others: usize = held.by.values().sum();
+            let here = held.by.get(from).copied().unwrap_or(0);
+            if others >= MAX_OPEN - KEPT_FOR_ME || here >= MAX_OPEN_PER_ADDRESS {
+                return None;
+            }
+            *held.by.entry(from.to_string()).or_default() += 1;
+        }
+        held.all += 1;
+        Some(Slot {
+            slots: self.clone(),
+            from: from.map(str::to_string),
+        })
+    }
+
+    #[cfg(test)]
+    fn open(&self) -> usize {
+        self.held.lock().unwrap_or_else(|e| e.into_inner()).all
     }
 }
 
 impl Drop for Slot {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        let mut held = self.slots.held.lock().unwrap_or_else(|e| e.into_inner());
+        held.all -= 1;
+        if let Some(from) = &self.from {
+            if let Some(n) = held.by.get_mut(from) {
+                *n -= 1;
+                if *n == 0 {
+                    held.by.remove(from);
+                }
+            }
+        }
+    }
+}
+
+/// The address a connection is counted under: an IPv4 address as it is, an IPv6 one by its /64, the block one
+/// network is given, so that the many addresses of one network count as one.
+fn address_key(ip: IpAddr) -> String {
+    match ip.to_canonical() {
+        IpAddr::V4(v4) => v4.to_string(),
+        IpAddr::V6(v6) => {
+            let s = v6.segments();
+            format!("{}/64", Ipv6Addr::new(s[0], s[1], s[2], s[3], 0, 0, 0, 0))
+        }
     }
 }
 
@@ -1777,6 +1967,19 @@ mod tests {
             403
         );
         assert_eq!(admit(&req("DELETE", &[host, json])).unwrap_err().0, 405);
+        // A read of the API from another site's page (an image pointed at it) is refused; the page's own reads and
+        // a request that does not say where it comes from are not.
+        for from in ["cross-site", "same-site"] {
+            assert_eq!(
+                admit(&req("GET", &[host, ("sec-fetch-site", from)]))
+                    .unwrap_err()
+                    .0,
+                403
+            );
+        }
+        for from in ["same-origin", "none"] {
+            assert!(admit(&req("GET", &[host, ("sec-fetch-site", from)])).is_ok());
+        }
         // behind a proxy, the page's own origin is the name the browser used
         let away = ("host", "workroom.example.org");
         assert!(admit(&req(
@@ -1910,6 +2113,48 @@ mod tests {
         );
     }
 
+    /// One IPv6 network has more addresses than anyone could guess from: its guesses are counted together, by its
+    /// /64, and another network's are not.
+    #[test]
+    fn wrong_passwords_from_one_ipv6_network_are_counted_together() {
+        let gate = Gate::new(None);
+        let hash = password::hash("the page password").unwrap();
+        let t0 = 1_000_000;
+        for i in 0..TRIES_PER_MINUTE {
+            let from = format!("2001:db8:1:2::{:x}", i + 1);
+            assert_eq!(gate.sign_in("guess", &hash, &from, t0).unwrap_err().0, 401);
+        }
+        assert_eq!(
+            gate.sign_in("guess", &hash, "2001:db8:1:2:ffff::99", t0 + 1)
+                .unwrap_err()
+                .0,
+            429,
+            "a new address of the same network waits too"
+        );
+        assert!(gate
+            .sign_in("the page password", &hash, "2001:db8:1:3::1", t0 + 1)
+            .is_ok());
+        // The same for the setup code.
+        let gate = Gate::new(None);
+        let code = gate.open_setup().unwrap();
+        for i in 0..TRIES_PER_MINUTE {
+            let from = format!("2001:db8:1:2::{:x}", i + 1);
+            let _ = gate.set_up("guess", "a long enough password", &from, t0, || Ok(()));
+        }
+        assert_eq!(
+            gate.set_up(
+                &code,
+                "a long enough password",
+                "2001:db8:1:2::77",
+                t0 + 1,
+                || Ok(())
+            )
+            .unwrap_err()
+            .0,
+            429
+        );
+    }
+
     #[test]
     fn a_browser_that_has_not_signed_in_may_send_only_a_small_body() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1923,7 +2168,7 @@ mod tests {
             c.shutdown(std::net::Shutdown::Write).unwrap();
             // Only the head: a request refused for its length is refused before its body is read.
             let (mut s, _) = listener.accept().unwrap();
-            let most = |h: &HashMap<String, String>| {
+            let most = |_: &str, h: &HashMap<String, String>| {
                 if cookie_in(h) == Some("good") {
                     MAX_BODY
                 } else {
@@ -1946,14 +2191,189 @@ mod tests {
         );
     }
 
+    /// The large body is this user's own request's alone, by the same rule that lets it in without a password
+    /// ([`own`]): not this user's program passing on another's (a proxy), nor one addressed to another name.
+    #[test]
+    fn only_a_request_that_is_this_users_own_may_send_a_large_body() {
+        let gate = Gate::new(None);
+        let headers = |h: &[(&str, &str)]| req("POST", h).headers;
+        let here = ("host", "127.0.0.1:7480");
+        assert_eq!(
+            body_limit(&gate, Peer::Me, &headers(&[here]), 7480, 0),
+            MAX_BODY
+        );
+        for (peer, h) in [
+            (
+                Peer::Me,
+                headers(&[here, ("x-forwarded-for", "203.0.113.9")]),
+            ),
+            (Peer::Me, headers(&[here, ("forwarded", "for=203.0.113.9")])),
+            (Peer::Me, headers(&[("host", "rebound.example:7480")])),
+            (Peer::Me, headers(&[])),
+            (Peer::Here, headers(&[here])),
+            (Peer::Away, headers(&[here])),
+        ] {
+            assert_eq!(
+                body_limit(&gate, peer, &h, 7480, 0),
+                MAX_BODY_SIGNED_OUT,
+                "{peer:?} {h:?}"
+            );
+        }
+    }
+
     #[test]
     fn only_so_many_connections_are_served_at_once() {
-        let open = Arc::new(AtomicUsize::new(0));
-        let slots: Vec<Slot> = (0..MAX_OPEN).map(|_| Slot::take(&open).unwrap()).collect();
-        assert!(Slot::take(&open).is_none(), "one more is closed");
+        let open = Arc::new(Slots::default());
+        let slots: Vec<Slot> = (0..MAX_OPEN).map(|_| open.take(None).unwrap()).collect();
+        assert!(open.take(None).is_none(), "one more is closed");
         drop(slots);
-        assert_eq!(open.load(Ordering::SeqCst), 0);
-        assert!(Slot::take(&open).is_some(), "and taken again once they end");
+        assert_eq!(open.open(), 0);
+        assert!(open.take(None).is_some(), "and taken again once they end");
+    }
+
+    /// One address that holds its connections open (a byte now and then, as slowly as the deadlines let it) gets
+    /// only its share; other addresses together leave room that only this user's own connections may take.
+    #[test]
+    fn one_address_cannot_hold_every_connection_and_this_user_always_gets_one() {
+        let open = Arc::new(Slots::default());
+        let slow = address_key("192.0.2.66".parse().unwrap());
+        let held: Vec<Slot> = std::iter::from_fn(|| open.take(Some(&slow)))
+            .take(MAX_OPEN)
+            .collect();
+        assert_eq!(
+            held.len(),
+            MAX_OPEN_PER_ADDRESS,
+            "one address gets its share"
+        );
+        assert!(
+            open.take(Some("192.0.2.7")).is_some(),
+            "another address still gets in"
+        );
+        assert!(open.take(None).is_some(), "and this user");
+        // The addresses of one IPv6 network count as one.
+        let a = address_key("2001:db8:1:2::1".parse().unwrap());
+        let b = address_key("2001:db8:1:2:ffff::9".parse().unwrap());
+        assert_eq!(a, b);
+        assert_ne!(a, address_key("2001:db8:1:3::1".parse().unwrap()));
+        assert_eq!(
+            address_key("::ffff:192.0.2.9".parse().unwrap()),
+            "192.0.2.9"
+        );
+        // Many addresses together fill all but the room kept for this user.
+        let open = Arc::new(Slots::default());
+        let mut others = Vec::new();
+        for i in 0.. {
+            let from = format!("198.51.100.{i}");
+            match open.take(Some(&from)) {
+                Some(slot) => others.push(slot),
+                None => break,
+            }
+        }
+        assert_eq!(others.len(), MAX_OPEN - KEPT_FOR_ME);
+        let mine: Vec<Slot> = std::iter::from_fn(|| open.take(None))
+            .take(MAX_OPEN)
+            .collect();
+        assert_eq!(
+            mine.len(),
+            KEPT_FOR_ME,
+            "this user's own connections get the room kept"
+        );
+        assert!(open.take(None).is_none() && open.take(Some("203.0.113.1")).is_none());
+        drop(others);
+        drop(mine);
+        assert_eq!(open.open(), 0);
+    }
+
+    /// Many sign-ins that arrive together are counted before any is checked: no more are checked than the limit, and
+    /// a right one is not counted against its address.
+    #[test]
+    fn sign_ins_that_arrive_together_are_checked_no_more_than_the_limit() {
+        let gate = Arc::new(Gate::new(None));
+        let hash = password::hash("the page password").unwrap();
+        let t0 = 1_000_000;
+        let answers: Vec<u16> = (0..20)
+            .map(|_| {
+                let (gate, hash) = (gate.clone(), hash.clone());
+                std::thread::spawn(move || {
+                    gate.sign_in("guess", &hash, "192.0.2.5", t0).unwrap_err().0
+                })
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        assert_eq!(
+            answers.iter().filter(|a| **a == 401).count(),
+            TRIES_PER_MINUTE
+        );
+        assert_eq!(
+            answers.iter().filter(|a| **a == 429).count(),
+            20 - TRIES_PER_MINUTE
+        );
+        let other = Gate::new(None);
+        for i in 0..TRIES_PER_MINUTE + 2 {
+            assert!(other
+                .sign_in("the page password", &hash, "192.0.2.6", t0 + i as i64)
+                .is_ok());
+        }
+    }
+
+    /// A request whose head comes a byte now and then is let go after HEAD_SECS, not held for as long as it trickles.
+    #[test]
+    fn a_request_that_comes_too_slowly_is_let_go() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = std::thread::spawn(move || {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            for _ in 0..(HEAD_SECS + 5) {
+                if c.write_all(b"G").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+        let started = Instant::now();
+        let got = read_request(&mut stream, &|_, _| MAX_BODY);
+        assert_eq!(got.err().map(|e| e.0), Some(408));
+        assert!(started.elapsed() < Duration::from_secs(HEAD_SECS + 2));
+        drop(stream);
+        client.join().unwrap();
+    }
+
+    /// A body too large for a hook is read and dropped so that its sender reads the answer, but only for BODY_SECS
+    /// in all: a sender that trickles it is not waited for.
+    #[test]
+    fn a_body_too_large_for_a_hook_that_comes_slowly_is_let_go() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let client = std::thread::spawn(move || {
+            let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+            let _ = c.write_all(b"POST /hooks/any HTTP/1.1\r\nContent-Length: 1000000\r\n\r\n");
+            for _ in 0..(BODY_SECS + 5) {
+                if c.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        let started = Instant::now();
+        let got = read_request(&mut stream, &|_, _| MAX_BODY_SIGNED_OUT);
+        assert_eq!(
+            got.err().map(|e| (e.0, e.2)),
+            Some((413, Some("any".into())))
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(BODY_SECS + 2),
+            "{:?}",
+            started.elapsed()
+        );
+        drop(stream);
+        client.join().unwrap();
     }
 
     #[test]

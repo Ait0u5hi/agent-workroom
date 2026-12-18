@@ -302,6 +302,13 @@ def messages(base, others):
 
     # A word that is not one of its own is refused, from the page and from `workroom config set`, as the other
     # settings with words to choose are: nothing is written, and agents reach as before.
+    # A token in a message goes no further: not to the database, the record or the agent it is for.
+    fake = "sk-ant-api03-" + "Ab1_Cd2-Ef" * 4
+    turn(sec, f'wr send_message {{"to": {qa}, "text": "the key is {fake}"}}')
+    kept = json.dumps(h.ok("GET", f"/api/tasks/{qa}/messages")) + json.dumps(h.entries())
+    check(fake not in kept and "the key is [a sign-in token was here and was removed]" in kept,
+          "a token in an agent's message is taken out before it is kept, recorded or given", kept[-300:])
+
     status, said = h.call("POST", "/api/settings", {"key": "messages.reach", "value": "everyone"})
     cli = subprocess.run([WORKROOM, "config", "set", "messages.reach", "everyone"], env=h.env, capture_output=True, text=True, timeout=30)
     rows = {r["key"]: r for r in h.ok("GET", "/api/settings")["settings"]}

@@ -21,8 +21,23 @@ pub fn names_sign_in(input: &serde_json::Value) -> bool {
 pub const TOKEN_REMOVED: &str = "[a sign-in token was here and was removed]";
 
 /// The public beginnings of the sign-in tokens of the agent programs Workroom knows: Anthropic's, Google's OAuth
-/// access tokens, and GitHub's OAuth, app and fine-grained personal tokens.
-const TOKEN_HEADS: [&str; 6] = ["sk-ant-", "ya29.", "gho_", "ghu_", "ghp_", "github_pat_"];
+/// access tokens, and GitHub's OAuth, app and fine-grained personal tokens; and of the keys most often near them:
+/// OpenAI's project keys, GitHub's server and refresh tokens, GitLab's, Slack's and Google's API keys.
+const TOKEN_HEADS: [&str; 13] = [
+    "sk-ant-",
+    "ya29.",
+    "gho_",
+    "ghu_",
+    "ghp_",
+    "github_pat_",
+    "ghs_",
+    "ghr_",
+    "sk-proj-",
+    "glpat-",
+    "xoxb-",
+    "xoxp-",
+    "AIza",
+];
 
 /// Where token-shaped text starts and ends: one of [`TOKEN_HEADS`] and at least 20 more characters of the kind
 /// tokens are made of. This program never reads a sign-in file, so this goes by the public shape of the vendors'
@@ -128,6 +143,11 @@ mod tests {
             format!("ya29.{}", "a0Ad_x-Yz9".repeat(4)),
             format!("gho_{}", "AbCdEf1234".repeat(3)),
             format!("github_pat_{}", "11AAB_cd".repeat(5)),
+            format!("ghs_{}", "AbCdEf1234".repeat(3)),
+            format!("sk-proj-{}", "AbCdEf1234".repeat(3)),
+            format!("glpat-{}", "AbCdEf1234".repeat(2)),
+            format!("xoxb-{}", "1234-AbCd-".repeat(3)),
+            format!("AIza{}", "SyAbCdEf12".repeat(3)),
         ] {
             let line = format!("token {fake}. Done");
             let clean = redact(&line);

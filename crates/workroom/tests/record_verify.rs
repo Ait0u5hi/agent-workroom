@@ -116,3 +116,17 @@ fn a_cut_tail_is_reported() {
     assert!(r.stdout.contains(want), "wanted {want:?} in:\n{}", r.stdout);
     assert_eq!(r.code, 3);
 }
+
+#[test]
+fn a_record_without_its_database_is_intact_by_the_chain_alone_and_says_so() {
+    let home = demo_home("w-nodb");
+    std::fs::remove_file(home.join("workroom.db")).unwrap();
+    let r = verify(&home);
+    assert!(
+        r.stdout.contains("RESULT: INTACT, BY THE CHAIN ALONE")
+            && r.stdout.contains("no anchor copy")
+            && !r.stdout.contains("matches the anchor copy"),
+        "{}",
+        r.stdout
+    );
+}
