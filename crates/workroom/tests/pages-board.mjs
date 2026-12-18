@@ -151,6 +151,8 @@ try {
   const left = await b.text(`${PANEL} header`);
   ok(/Finish to merge/.test(left) && !/Needs you/.test(left) && /Done in its workflow \(Done\): finish it to merge its work into main/.test(left) && /Finish: merge into main/.test(await b.text("#cp-finish")),
     "done in its workflow, the panel says Finish is left, not that it needs you, and offers Finish", left);
+  ok(/Done in its workflow \(Done\): finish it to merge its work into main\.$/.test(await b.text("#cp-finish-why")) && await b.evaluate(`document.querySelectorAll('#cp-why, #cp-finish-why').length === 1`),
+    "the panel's Finish line is the one the item's page and the Overview say, once", await b.text("#cp-finish-why"));
   ok(/Finish to merge/.test(await b.text(`[data-card="${gate}"]`)) && !/Needs you/.test(await b.text(`[data-card="${gate}"]`)), "so does its card on the board", await b.text(`[data-card="${gate}"]`));
   await w.shot?.("board-panel-finish.png");
 

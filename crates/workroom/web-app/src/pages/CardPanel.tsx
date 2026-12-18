@@ -16,7 +16,7 @@ import { queryClient } from "../lib/query";
 import { useLiveReread } from "../lib/soon";
 import { go } from "../lib/route";
 import { ago, hm } from "../lib/time";
-import { agentName } from "../lib/words";
+import { agentName, finishWords } from "../lib/words";
 import { cost } from "../lib/figures";
 import { CATEGORY_DOT } from "../lib/workflows";
 import { Choices } from "../task/FlowBar";
@@ -115,8 +115,8 @@ export function CardPanel({ card, state, agent, steps, builtin, onClose }: {
                 <p role="status" className="rounded-xl bg-wb-s-amber/10 px-3 py-2 text-sm" id="cp-why">{card.status.why}</p>
               )}
               {state === "finish" && (
-                <p role="status" className="rounded-xl bg-wb-s-green-bg px-3 py-2 text-sm" id="cp-why">
-                  {`Done in its workflow (${card.status.step.name || card.step}): finish it to merge its work into ${base || "the base branch"}. No step merges; Finish is yours.`}
+                <p role="status" className="rounded-xl bg-wb-s-green-bg px-3 py-2 text-sm" id="cp-finish-why">
+                  {finishWords({ ended_in: v?.task?.ended_in ?? { name: card.status.step.name || card.step } }, base)}
                 </p>
               )}
               {offered.length > 0 && (

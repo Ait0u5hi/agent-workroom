@@ -561,15 +561,19 @@ impl Engine {
                 f["running"] = Value::Null;
             }
         });
+        // A finished item stays finished: a turn that changed nothing after a reopening ends it merged, back in its
+        // final step, and nothing that follows a turn runs on it.
         let listens = self.row("tasks", task_id).ok().is_some_and(|t| {
-            self.version(t["workflow_sha"].as_str().unwrap_or(""))
-                .ok()
-                .and_then(|p| step_of(&p, t["step"].as_str().unwrap_or("")).cloned())
-                .is_some_and(|s| {
-                    s["on"]["turn_end"]
-                        .as_array()
-                        .is_some_and(|a| !a.is_empty())
-                })
+            t["state"] != "merged"
+                && self
+                    .version(t["workflow_sha"].as_str().unwrap_or(""))
+                    .ok()
+                    .and_then(|p| step_of(&p, t["step"].as_str().unwrap_or("")).cloned())
+                    .is_some_and(|s| {
+                        s["on"]["turn_end"]
+                            .as_array()
+                            .is_some_and(|a| !a.is_empty())
+                    })
         });
         let turn = self.row("turns", turn_id).unwrap_or(Value::Null);
         let state = turn["state"].as_str().unwrap_or("");

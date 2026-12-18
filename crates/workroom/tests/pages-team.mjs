@@ -136,6 +136,19 @@ try {
   ok(!allowed.agents.some((a) => a.waits_for_person) && !(await b.evaluate(`!!document.querySelector('#room-asks')`)) && /Nobody is answering/.test(await b.text("#room-status")),
     "Allow in the room answers the request: the agent goes on, and the request leaves the room", await b.text("#room-status"));
 
+  // A request to start work on a plan is the same card in the room as in the agent's own chat: what it asks in words,
+  // Start work and Keep planning, and no "always allow".
+  await b.type("#room-text", "@planner\nplannone");
+  await b.click("#room-send");
+  await waitFor(async () => (await room(id)).agents.find((a) => a.id === "planner")?.waits_for_person, "the planner to ask to start");
+  await b.until(`!!document.querySelector('#room-asks [data-asks=planner] .plan-start')`, "the plan card in the room", 15000).catch(() => {});
+  const planCard = await b.evaluate(`document.querySelector('#room-asks [data-asks=planner] .plan')?.innerText ?? ''`);
+  ok(/wants to start work on this plan/.test(planCard) && /No plan text was sent/.test(planCard) && !/ExitPlanMode/.test(planCard)
+    && await b.evaluate(`!document.querySelector('#room-asks [data-asks=planner] .perm-more')`),
+    "a request to start work on a plan is shown in the room as the plan card, not as a tool's permission", planCard);
+  await b.click("#room-asks [data-asks=planner] .plan-start");
+  await waitFor(async () => { const v = await room(id); return settled(v) && v.lines.some((l) => l.who === "agent" && /the plan was approved/.test(l.text)) ? v : null; }, "the planner to go on after Start work");
+
   // ----------------------------------------------------------------------------- the agents' chats are the room's
   const st = await get("/api/state");
   const chats = st.tasks.filter((t) => t.room === String(id)).map((t) => t.id);

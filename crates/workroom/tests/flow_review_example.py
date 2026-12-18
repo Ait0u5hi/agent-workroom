@@ -135,6 +135,23 @@ def review_example(base, others):
         check(log.startswith("Add the notes file (Building, turn ") and 'More work on "Approved", after it was merged.' in log,
               "the reopened item's new commit is named after the message that reopened it, not the item's old title", log)
 
+        # Finished again, a message that changes nothing leaves it finished: the builder takes the message, and then
+        # the item is back in the step the message took it from, as a move in the record, and no review follows.
+        h.ok("POST", f"/api/tasks/{a}/outcome", {"word": "approve"})
+        merged = h.finish(a)
+        n_moves, n_starts = len(h.entries("task.move", task=a)), len(h.acted(a, "start_agent"))
+        h.ok("POST", f"/api/tasks/{a}/prompt", {"text": "say there is nothing to change"})
+        v = h.wait(a, lambda v: v["task"]["state"] == "merged" and len(v["turns"]) == 6 and rested(v), secs=60)
+        time.sleep(0.5)
+        v = h.task(a)
+        mv = [(e["detail"]["from"], e["detail"]["to"], e["detail"].get("by", "")) for e in h.entries("task.move", task=a)][n_moves:]
+        check(merged[0] == 200 and v["task"]["state"] == "merged" and v["task"]["step"] == "finished"
+              and mv == [("finished", "build", "reopen"), ("build", "finished", "unchanged")] and [e["detail"]["agent"] for e in h.acted(a, "start_agent")][n_starts:] == ["builder"]
+              and any("Back in Done from Building" in e["data"].get("text", "") for e in v["events"] if e["kind"] == "note"),
+              "a message to a finished item of a workflow that changes nothing leaves it finished, back in its final step, and the steps after its work do not run",
+              json.dumps({"state": v["task"]["state"], "step": v["task"]["step"], "moves": mv, "merged": merged[0], "starts": [e["detail"]["agent"] for e in h.acted(a, "start_agent")][n_starts:],
+                          "notes": [e["data"].get("text", "")[:80] for e in v["events"] if e["kind"] == "note"][-4:]})[:900])
+
         # A review that reports no word leaves the item in the reading step: there a message goes to the step's
         # agent, the reviewer, and its turn only reads, as the view says.
         (root / "prompts" / "review.md").write_text("say the reviewer is not sure\n")

@@ -237,3 +237,12 @@ export function QuestionCard({ p }: { p: any }) {
     </div>
   );
 }
+
+// The card for one request that waits for the person, by what the agent asks: a question, to start work on its
+// plan, or to use a tool. The task's chat and a team chat show the same cards.
+// `v` is the view of the task that asks.
+export function AskCard({ p, v, projectName, speaker }: { p: any; v: any; projectName: string; speaker?: string | null }) {
+  if (p.tool === "AskUserQuestion") return <QuestionCard p={p} />;
+  if (p.tool === PLAN_TOOL) return <PlanCard p={p} place={placeOf(v)} reads={askedReading(v, p)} />;
+  return <PermissionCard p={p} projectName={projectName} speaker={speaker} place={placeOf(v)} />;
+}

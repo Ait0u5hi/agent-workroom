@@ -4,6 +4,14 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Giving a project another schedule word in its settings asks first, as the Schedules page does, since the word it
+  carries now is taken away.
+- A board card's panel says an item is done in its workflow in the same words as the item's page and the Overview.
+- A finished item on a workflow of your own that you message, whose turn then changes nothing, stays finished and
+  goes back to its final step; before, it stayed in the step where work is done, and that step's next actions
+  could run on it.
+- The first-project check tells you about build output your ignore rules miss even when other build output is
+  committed already (a committed `__pycache__/` no longer hides an unignored `node_modules/`).
 - A task's Runtime in its details counts up with the working line under the conversation, by the same clock, instead
   of keeping the time it had when the panel was last drawn. The details' Network takes the whole row and keeps each
   address whole, so a host and its port are no longer split across lines.

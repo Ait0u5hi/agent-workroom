@@ -927,8 +927,8 @@ impl Engine {
         )
     }
 
-    /// The steps an item came to, oldest first, as its conversation says each move.
-    fn steps_been(&self, task_id: i64) -> Vec<String> {
+    /// The moves an item made, oldest first, as its conversation says each: `from`, `to` and `by`.
+    fn moves_of(&self, task_id: i64) -> Vec<Value> {
         self.db(|c| {
             db::rows(
                 c,
@@ -939,8 +939,17 @@ impl Engine {
         .unwrap_or_default()
         .iter()
         .filter_map(|r| serde_json::from_str::<Value>(r["data"].as_str()?).ok())
-        .filter_map(|d| d["moved"]["to"].as_str().map(str::to_string))
+        .map(|d| d["moved"].clone())
+        .filter(Value::is_object)
         .collect()
+    }
+
+    /// The steps an item came to, oldest first, as its conversation says each move.
+    fn steps_been(&self, task_id: i64) -> Vec<String> {
+        self.moves_of(task_id)
+            .iter()
+            .filter_map(|m| m["to"].as_str().map(str::to_string))
+            .collect()
     }
 
     /// A message reopens an item that stands in a final step of a workflow of the person's own: it goes back to the
@@ -1009,6 +1018,65 @@ impl Engine {
                 "moved": {"from": from, "to": to, "by": "reopen"}}),
         );
         Ok(Some(name(&step)))
+    }
+
+    /// A reopened item whose turn changed nothing is finished still (`nothing_since_merge`): it goes back to the final
+    /// step its reopening took it from, as a move in the record (`"by": "unchanged"`), so that its step says what its
+    /// state does. Nothing when its last move was not that reopening, or when that step is not a final one.
+    pub(super) fn back_to_final(&self, task_id: i64) -> R<()> {
+        let task = self.row("tasks", task_id)?;
+        if !Self::on_own_workflow(&task) {
+            return Ok(());
+        }
+        let Some(last) = self.moves_of(task_id).pop() else {
+            return Ok(());
+        };
+        let text = |k: &str| task[k].as_str().unwrap_or("").to_string();
+        let (workflow, sha, now) = (text("workflow"), text("workflow_sha"), text("step"));
+        let to = last["from"].as_str().unwrap_or("").to_string();
+        if last["by"] != "reopen" || last["to"] != now.as_str() {
+            return Ok(());
+        }
+        let parsed = self.version(&sha)?;
+        let Some(step) = step_of(&parsed, &to).filter(|s| s["final"] == json!(true)) else {
+            return Ok(());
+        };
+        let name = |s: Option<&Value>| {
+            s.and_then(|s| {
+                s["name"]
+                    .as_str()
+                    .filter(|n| !n.is_empty())
+                    .or(s["id"].as_str())
+            })
+            .unwrap_or("")
+            .to_string()
+        };
+        let mut visits = visits_of(&task);
+        let count = visits[to.as_str()].as_i64().unwrap_or(0) + 1;
+        visits[to.as_str()] = json!(count);
+        self.rec(
+            "person",
+            "task.move",
+            &subject(task_id),
+            json!({"from": now, "to": to, "by": "unchanged", "workflow": workflow, "workflow_sha": sha,
+                "visits": count, "category": step["category"], "head": actions::head_of_task(&task)}),
+        )
+        .map_err(|e| no(500, format!("the move could not be written to the record ({e})")))?;
+        self.db(|c| {
+            db::exec(
+                c,
+                "UPDATE tasks SET step = ?1, visits = ?2 WHERE id = ?3",
+                params![to, visits.to_string(), task_id],
+            )
+        })?;
+        self.emit(
+            task_id,
+            0,
+            "note",
+            json!({"text": format!("Back in {} from {}: nothing changed since it was finished.", name(Some(step)), name(step_of(&parsed, &now))),
+                "moved": {"from": now, "to": to, "by": "unchanged"}}),
+        );
+        Ok(())
     }
 
     /// A project's board: the steps of one workflow in the board's order, each with the project's tasks that are

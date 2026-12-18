@@ -14,7 +14,7 @@ import { isChatProject } from "@/lib/chats";
 import { setOrg, useOrg } from "@/lib/org";
 import { go } from "@/lib/route";
 import { cn } from "@/lib/utils";
-import { useWorkflows, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
+import { intakeReplaceAsk, useWorkflows, useWorkflowsLive, workflowPlace } from "@/lib/workflows";
 import { toast } from "@/shell/toast";
 import { openSettings } from "@/views/Settings";
 import { Page } from "./Page";
@@ -109,10 +109,7 @@ export default function TriggersPage() {
     const now = await api<{ intake?: string | null }>("GET", `/api/projects/${id}/settings`).catch(() => null);
     const had = now?.intake ?? null;
     if (had && had !== s.project) {
-      const yes = await confirm({
-        name: "intake-replace", yes: `Give it ${s.project}`, title: `${p.name} carries the word ${had} now`,
-        body: `A project carries one word. Giving it ${s.project} takes ${had} away, so a schedule that names ${had} makes nothing until another project carries it.`,
-      });
+      const yes = await confirm(intakeReplaceAsk(p.name, had, s.project));
       if (!yes) return;
     }
     // No toast: the row itself changes, and says where its items are made now.
