@@ -16,7 +16,18 @@ def team_chat(base, others):
         h.ok("POST", "/api/orgs/default/agents", {"name": name, "kind": "claude", "instructions": f"{name.lower()}-rule"})
 
     def room_wait(rid, want, secs=40):
-        return until(lambda: [v for v in [h.ok("GET", f"/api/rooms/{rid}")] if want(v)], f"team chat {rid}", secs)[0]
+        seen = []
+
+        def look():
+            seen[:] = [h.ok("GET", f"/api/rooms/{rid}")]
+            return [v for v in seen if want(v)]
+        try:
+            return until(look, f"team chat {rid}", secs)[0]
+        except AssertionError as e:
+            # What the room said last, and where it stands, name what it waits for.
+            v = seen[0] if seen else {}
+            raise AssertionError(f"{e}; room said {said(v)[-3:] if v else None}, answering {v.get('answering')}, "
+                                 f"next {v.get('next')}") from None
 
     def said(v):
         return [(l["who"], l.get("name"), l["text"]) for l in v["lines"]]

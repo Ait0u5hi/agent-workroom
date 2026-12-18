@@ -170,6 +170,17 @@ def wr(name, arguments):
 
 store = os.path.join(os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude"), "fake-sessions")
 os.makedirs(store, exist_ok=True)
+
+
+def keep(state):
+    """The conversation's file is replaced whole, as the real program's is never left half written: a stand-in killed
+    while it wrote (a flow check stops Workroom right after a turn starts) must not leave an empty file that the next
+    turn cannot resume."""
+    path = os.path.join(store, state["id"] + ".json")
+    with open(path + f".{os.getpid()}.tmp", "w") as f:
+        json.dump(state, f)
+    os.replace(path + f".{os.getpid()}.tmp", path)
+
 resume = opt("--resume")
 if resume:
     path = os.path.join(store, resume + ".json")
@@ -267,7 +278,7 @@ while True:
 content = first["message"]["content"]
 prompt = "".join(part.get("text", "") for part in content if part.get("type") == "text")
 state["turns"] += 1
-json.dump(state, open(os.path.join(store, sid + ".json"), "w"))
+keep(state)
 out({"type": "system", "subtype": "init", "cwd": os.getcwd(), "session_id": sid, "tools": ["Read", "Write", "Bash", "AskUserQuestion"],
      "model": opt("--model") or "stand-in", "permissionMode": opt("--permission-mode") or "default", "claude_code_version": "stand-in"})
 last = f"turn {state['turns']} of this conversation" + (" (resumed)" if resume else "")
@@ -607,7 +618,7 @@ for n in range(len(late) + 1):
         state["turns"] += 1
         last = f"next: {late[n - 1]}"; say(last)
     state["cost"] = round(state.get("cost", 0.001 * (state["turns"] - 1)) + (0.001 if n else turn_cost), 6)
-    json.dump(state, open(os.path.join(store, sid + ".json"), "w"))
+    keep(state)
     out({"type": "result", "subtype": "success", "is_error": False, "result": last, "session_id": sid,
      "total_cost_usd": state["cost"], "queued_turn_count": len(late) - n,
      "usage": {"input_tokens": 12, "cache_creation_input_tokens": 500, "cache_read_input_tokens": 2188, "output_tokens": 300},
