@@ -244,6 +244,10 @@ export function buildConversation(events: Ev[], roles: Record<string, string>, s
           const always = d.decision === "allow_always" ? ` · from now on${d.prefix ? ` for "${d.prefix}"` : ""} ${SCOPE_WORDS[d.scope] ?? SCOPE_WORDS.task}` : "";
           setState(s, you ? "allowed" : "", you ? `you allowed it${always}` : "", you ? "" : `Went ahead: ${d.message ?? "a rule allowed it"}`);
         }
+      } else if (k === "note" && d.warn) {
+        // A note the person should read (the base is behind its remote, say): a line of its own, never folded into
+        // the setup group, whose line shows only the latest note.
+        alone({ t: "event", key: `e${e.id}`, kind: k, cls: "warn", text: d.text ?? "" });
       } else if (k === "note") {
         const b = block("setup", e) as Block & { t: "setup" };
         b.rows.push({ key: `e${e.id}`, text: d.text ?? "", error: !!d.error, lines: d.lines ?? [] });

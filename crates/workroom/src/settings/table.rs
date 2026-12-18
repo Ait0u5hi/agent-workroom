@@ -236,7 +236,18 @@ pub const SECTIONS: [(&str, &str); 5] = [
 
 /// The labels and help of the words of a [`Shape::Word`] setting, as the page offers them.
 pub(super) type Labels = &'static [(&'static str, &'static str, &'static str)];
-pub(super) const CHOICE_LABELS: [(&str, Labels); 3] = [
+pub(super) const CHOICE_LABELS: [(&str, Labels); 4] = [
+    (
+        BASE_CHECK_REMOTE,
+        &[
+            (
+                "on",
+                "On",
+                "Fetch the base's remote branch when a task starts, and say if the base is behind it",
+            ),
+            ("off", "Off", "Fetch nothing; say nothing"),
+        ],
+    ),
     (
         INTAKE_SCHEDULES,
         &[
@@ -280,7 +291,7 @@ pub(super) const CHOICE_LABELS: [(&str, Labels); 3] = [
 pub(super) const ALLOW_ASK_DENY: &[&str] = &["allow", "ask", "deny"];
 
 /// Every setting, in the order `workroom config list`, the page and the README show them.
-pub const SETTINGS: [Setting; 22] = [
+pub const SETTINGS: [Setting; 23] = [
     Setting::new(
         "home",
         "WORKROOM_HOME",
@@ -483,6 +494,19 @@ pub const SETTINGS: [Setting; 22] = [
     )
     .empty_is_default(),
     Setting::new(
+        BASE_CHECK_REMOTE,
+        "WORKROOM_BASE_CHECK_REMOTE",
+        Shape::Word(&["on", "off"]),
+        "whether a task's first turn and Update from the base fetch the one remote branch the project's base branch follows (origin's main for main, say) and say in the task when the base is behind it; only that branch's remote-tracking ref is written, never a branch of yours: on or off (default on)",
+    )
+    .default("on")
+    .page(
+        "advanced",
+        "Look at the base's remote",
+        "When a task starts, Workroom fetches the remote branch its project's base follows and says in the task if the base is behind it. Your own branches are never changed. Off: nothing is fetched.",
+    )
+    .empty_is_default(),
+    Setting::new(
         "rules.edits",
         "WORKROOM_RULES_EDITS",
         Shape::Rule(ALLOW_ASK_DENY),
@@ -632,7 +656,7 @@ pub const PROJECT_KEYS: [&str; 8] = keys_where(Flag::Project, false);
 pub(super) const FOLLOW_THE_KIND: [&str; 4] = keys_where(Flag::FollowsKind, true);
 
 /// Settings whose empty value means the default, not none.
-pub(super) const EMPTY_IS_DEFAULT: [&str; 15] = keys_where(Flag::EmptyIsDefault, false);
+pub(super) const EMPTY_IS_DEFAULT: [&str; 16] = keys_where(Flag::EmptyIsDefault, false);
 
 /// Is `v` a value the setting can have? Only what can be told from the value alone: a folder, a kind, a rule, a
 /// list of places is checked where it is used, in [`check_all`].

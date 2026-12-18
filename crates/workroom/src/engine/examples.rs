@@ -23,33 +23,52 @@ struct Example {
     takes_check: bool,
 }
 
-const EXAMPLES: &[Example] = &[Example {
-    id: "build-and-review",
-    name: "Build and review",
-    about: "An agent builds, a second agent reviews the change, then you decide",
-    workflow: include_str!("../../../../docs/examples/workflows/build-and-review.yaml"),
-    prompts: &[
-        (
-            "prompts/build.md",
-            include_str!("../../../../docs/examples/workflows/prompts/build.md"),
-        ),
-        (
-            "prompts/review.md",
-            include_str!("../../../../docs/examples/workflows/prompts/review.md"),
-        ),
-    ],
-    agents: &[
-        (
-            "builder",
-            include_str!("../../../../docs/examples/workflows/agents/builder.md"),
-        ),
-        (
-            "reviewer",
-            include_str!("../../../../docs/examples/workflows/agents/reviewer.md"),
-        ),
-    ],
-    takes_check: true,
-}];
+const EXAMPLES: &[Example] = &[
+    Example {
+        id: "build-and-review",
+        name: "Build and review",
+        about: "An agent builds, a second agent reviews the change, then you decide",
+        workflow: include_str!("../../../../docs/examples/workflows/build-and-review.yaml"),
+        prompts: &[
+            (
+                "prompts/build.md",
+                include_str!("../../../../docs/examples/workflows/prompts/build.md"),
+            ),
+            (
+                "prompts/review.md",
+                include_str!("../../../../docs/examples/workflows/prompts/review.md"),
+            ),
+        ],
+        agents: &[
+            (
+                "builder",
+                include_str!("../../../../docs/examples/workflows/agents/builder.md"),
+            ),
+            (
+                "reviewer",
+                include_str!("../../../../docs/examples/workflows/agents/reviewer.md"),
+            ),
+        ],
+        takes_check: true,
+    },
+    Example {
+        id: "bug-review",
+        name: "Bug review",
+        about:
+            "An agent that only reads lists what is wrong in the project as it is, then you decide",
+        workflow: include_str!("../../../../docs/examples/workflows/bug-review.yaml"),
+        prompts: &[(
+            "prompts/bug-review.md",
+            include_str!("../../../../docs/examples/workflows/prompts/bug-review.md"),
+        )],
+        agents: &[(
+            "bug-reviewer",
+            include_str!("../../../../docs/examples/workflows/agents/bug-reviewer.md"),
+        )],
+        // It has no build: nothing for a check to run on before its review.
+        takes_check: false,
+    },
+];
 
 fn example_of(id: &str) -> R<&'static Example> {
     EXAMPLES
@@ -407,6 +426,67 @@ mod tests {
                 assert_eq!(agent_files::id_from(&a.name), *id, "the agent's file name");
             }
         }
+    }
+
+    #[test]
+    fn the_examples_are_build_and_review_and_bug_review() {
+        let offered: Vec<(&str, &str, bool)> = EXAMPLES
+            .iter()
+            .map(|e| (e.id, e.name, e.takes_check))
+            .collect();
+        assert_eq!(
+            offered,
+            [
+                ("build-and-review", "Build and review", true),
+                ("bug-review", "Bug review", false)
+            ]
+        );
+        // Bug review: one agent, which only reads, and its list waits for the person.
+        let e = example_of("bug-review").unwrap();
+        let p = workflows::parse(e.id, e.workflow).unwrap();
+        let agents: Vec<_> = p
+            .workflow
+            .steps
+            .iter()
+            .filter(|s| !s.agent.is_empty())
+            .collect();
+        assert_eq!(agents.len(), 1);
+        let review = agents[0];
+        assert_eq!(
+            (
+                review.agent.as_str(),
+                review.prompt.as_str(),
+                review.access.as_str()
+            ),
+            ("bug-reviewer", "prompts/bug-review.md", "read")
+        );
+        let to = review
+            .outcomes
+            .iter()
+            .find(|(w, _)| w == "done")
+            .map(|(_, to)| to.clone())
+            .unwrap();
+        let after = p.workflow.steps.iter().find(|s| s.id == to).unwrap();
+        assert_eq!(
+            after.category, "waiting",
+            "the findings wait for the person"
+        );
+        let prompt = e.prompts[0].1;
+        for said in [
+            "remote",
+            "How sure you are",
+            "duplicate",
+            "Do not file issues",
+            "top 5",
+            "Check every finding",
+        ] {
+            assert!(prompt.contains(said), "the prompt says {said:?}");
+        }
+        assert_eq!(
+            with_check(e.workflow, "make test").unwrap_err().status,
+            500,
+            "it has no build to check"
+        );
     }
 
     #[test]
