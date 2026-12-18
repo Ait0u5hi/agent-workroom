@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Giving a project another schedule word in its settings asks first, as the Schedules page does, since the word it
+  carries now is taken away.
+- A board card's panel says an item is done in its workflow in the same words as the item's page and the Overview.
 - A team chat shows an agent's request to start work on its plan as the task's chat does: the plan, Start work and
   Keep planning, instead of a request to use a tool named ExitPlanMode.
 - A finished item on a workflow of your own that you message, whose turn then changes nothing, stays finished and
