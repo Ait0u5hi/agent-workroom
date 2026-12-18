@@ -16,6 +16,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - An ACP agent's turn (Antigravity, Copilot) now refreshes what the agent offers to tasks that have not run: the New
   task form and their reply boxes get its models, thinking levels and commands, and lose the "Authentication required"
   left from the ask at start. An update of one part (only its commands) no longer empties the others.
+- A sandbox whose network bridge does not come up (its `socat` ended, or the port did not answer within a second) now
+  stops the command with exit 70 and says why, instead of starting it with no way out to the places it may reach.
+- `scripts/check_licences.py` reads `cargo metadata` offline first, so `make licences` runs without a network when
+  the registry is cached, and asks online only when the cache lacks something.
+- A scan for repositories no longer takes a `.git` link to a folder elsewhere for a repository; the folders note says
+  what is followed (a listing follows a link to a folder, a scan never does).
 - Security: words of your own that start an ACP agent (`agent.args`), which can turn off the program's own sandbox or
   questions, are named in "Before you start", and a change to them asks again.
 - Security: "always allow" given for a program alone (`make`, `git`) no longer covers an option before what it
