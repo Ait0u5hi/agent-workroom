@@ -4,10 +4,11 @@
 //! which Workroom makes again. Nor the keys (`keys/`, and the hooks' in `hooks/`): each is promised to be in one file
 //! and no other place (`keys.rs`, `hooks.rs`), so after going back to a backup they are set again.
 //!
-//! A backup is a folder `backups/YYYYMMDD-HHMMSS` (UTC) in the data folder, readable by its owner only. The database
-//! is written with SQLite's `VACUUM INTO`, a consistent copy of a database in use, and the record is copied while the
-//! record's lock keeps every append out, so the two agree: the backup folder is a data folder of its own, and
-//! `workroom record verify --home` that folder checks it. It is written as `.partial-NAME` and renamed when whole, so
+//! A backup is a folder `backups/YYYYMMDD-HHMMSS` (UTC) in the data folder, readable by its owner only. The record is
+//! copied while the record's lock keeps every append out, and where its anchor copy stood is read then; the database
+//! is copied after, without the lock, with SQLite's `VACUUM INTO` (a consistent copy of a database in use), and the
+//! anchor rows of entries appended meanwhile are taken out of the copy. So the two agree: the backup folder is a data
+//! folder of its own, and `workroom record verify --home` that folder checks it. It is written as `.partial-NAME` and renamed when whole, so
 //! a backup that is there is whole. The newest `backup.keep` are kept (7 by default; 0 makes none).
 //!
 //! What it does not do: keep a copy anywhere else. A backup on the same disk guards against a mistake, a bad upgrade
@@ -108,6 +109,39 @@ fn copy_entry(path: &Path, target: &Path, skip: &[PathBuf], most: u64) -> Result
     Ok(meta.len())
 }
 
+/// The anchor copy's last entry number, and the entry being written (number, hash, line) if any.
+type Anchored = (i64, Option<(i64, String, String)>);
+
+/// Where the anchor copy stands now; none when the database has no anchor copy.
+fn anchored_now(conn: &rusqlite::Connection) -> Result<Option<Anchored>, String> {
+    use rusqlite::OptionalExtension;
+    let err = |e: rusqlite::Error| format!("the database could not be read: {e}");
+    let has: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('ledger_index', 'ledger_intent')",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if has < 2 {
+        return Ok(None);
+    }
+    let upto: i64 = conn
+        .query_row("SELECT COALESCE(MAX(seq), 0) FROM ledger_index", [], |r| {
+            r.get(0)
+        })
+        .map_err(err)?;
+    let intent = conn
+        .query_row(
+            "SELECT seq, hash, line FROM ledger_intent WHERE one = 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    Ok(Some((upto, intent)))
+}
+
 /// What the settings folder holds beside its settings file: the default organization's `org.md`, the other
 /// organizations, named agents, workflows and prompts. When the settings folder is the data folder itself, only these
 /// and the settings file are copied.
@@ -159,6 +193,17 @@ only): if they were lost too, set the accounts' keys and the webhooks' keys agai
 /// Make a backup of the data folder `home`, with the folder of the settings file `settings` when there is one, and
 /// keep the newest `keep`.
 pub fn make(home: &Path, settings: Option<&Path>, keep: usize, now: i64) -> Result<Made, String> {
+    make_with(home, settings, keep, now, &mut || {})
+}
+
+/// `make`, calling `between` once the record is copied (for a test of what is held meanwhile).
+fn make_with(
+    home: &Path,
+    settings: Option<&Path>,
+    keep: usize,
+    now: i64,
+    between: &mut dyn FnMut(),
+) -> Result<Made, String> {
     let home = &fs::canonicalize(home).unwrap_or_else(|_| home.to_path_buf());
     let root = home.join(FOLDER);
     private_dir(&root)?;
@@ -173,22 +218,20 @@ pub fn make(home: &Path, settings: Option<&Path>, keep: usize, now: i64) -> Resu
         let record = home.join("record");
         let db = crate::paths::db_file(home);
         let into = crate::paths::db_file(&partial);
-        let mut bytes = {
-            // No entry is appended meanwhile, so the record and its anchor copy are of one moment.
+        let conn = rusqlite::Connection::open_with_flags(
+            &db,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .map_err(|e| format!("the database could not be opened: {e}"))?;
+        conn.busy_timeout(std::time::Duration::from_secs(30))
+            .map_err(|e| e.to_string())?;
+        // Under the record's lock, so that no append is half done: the record's bytes, and where its anchor copy
+        // stands (its last entry and the entry being written, if a stop left one). The lock is held for a file copy
+        // and two reads that never wait for a writer (WAL), not for the database's copy, so appends are not held up.
+        let (mut bytes, anchored) = {
             let _held = ledger::record::read_lock(&crate::paths::record_file(home));
-            let conn = rusqlite::Connection::open_with_flags(
-                &db,
-                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
-                    | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
-            )
-            .map_err(|e| format!("the database could not be opened: {e}"))?;
-            conn.busy_timeout(std::time::Duration::from_secs(30))
-                .map_err(|e| e.to_string())?;
-            conn.execute("VACUUM INTO ?1", [into.to_string_lossy()])
-                .map_err(|e| format!("the database could not be copied: {e}"))?;
-            fs::set_permissions(&into, fs::Permissions::from_mode(0o600))
-                .map_err(|e| e.to_string())?;
-            let mut bytes = fs::metadata(&into).map(|m| m.len()).unwrap_or(0);
+            let anchored = anchored_now(&conn)?;
+            let mut bytes = 0;
             if record.is_dir() {
                 bytes += copy_tree(
                     &record,
@@ -197,8 +240,34 @@ pub fn make(home: &Path, settings: Option<&Path>, keep: usize, now: i64) -> Resu
                     u64::MAX,
                 )?;
             }
-            bytes
+            (bytes, anchored)
         };
+        between();
+        conn.execute("VACUUM INTO ?1", [into.to_string_lossy()])
+            .map_err(|e| format!("the database could not be copied: {e}"))?;
+        drop(conn);
+        // The copy is of a later moment than the record's. Its anchor rows up to the record's last are the same as
+        // they were then: rows are only ever added, each for the next number, never changed or taken away. Rows past
+        // it are of entries appended since, which the copied record does not hold, so they go; and the entry being
+        // written is put back as it was.
+        if let Some((upto, intent)) = anchored {
+            let c = rusqlite::Connection::open(&into)
+                .map_err(|e| format!("the database's copy could not be opened: {e}"))?;
+            c.execute("DELETE FROM ledger_index WHERE seq > ?1", [upto])
+                .and_then(|_| c.execute("DELETE FROM ledger_intent", []))
+                .and_then(|_| match &intent {
+                    Some((seq, hash, line)) => c.execute(
+                        "INSERT INTO ledger_intent (one, seq, hash, line) VALUES (1, ?1, ?2, ?3)",
+                        (seq, hash, line),
+                    ),
+                    None => Ok(0),
+                })
+                .map_err(|e| {
+                    format!("the database's copy could not be made to match the record: {e}")
+                })?;
+        }
+        fs::set_permissions(&into, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+        bytes += fs::metadata(&into).map(|m| m.len()).unwrap_or(0);
         if let Some(s) = settings {
             bytes += copy_settings(s, home, &partial.join("settings"))?;
         }
@@ -274,6 +343,58 @@ mod tests {
         }
         out.sort();
         out
+    }
+
+    #[test]
+    fn appends_go_on_while_the_database_is_copied_and_the_backup_still_agrees() {
+        let t = testdir::TestDir::new("wr-backup", "lock-order");
+        let home = data_folder(t.path());
+        let file = crate::paths::record_file(&home);
+        let mut s = store::Store::open(&crate::paths::db_file(&home)).unwrap();
+        let r = ledger::Record::new(&file);
+        let entry = |action| ledger::NewEntry {
+            org: "local",
+            actor: "test",
+            action,
+            subject: "s",
+            detail: ledger::json::Map::new(),
+        };
+        for a in ["one", "two"] {
+            r.append(entry(a), &mut s).unwrap();
+        }
+        let mut free = false;
+        let made = make_with(
+            &home,
+            None,
+            7,
+            crate::cron::utc(2026, 12, 17, 9, 5),
+            &mut || {
+                // The record is copied: an append is not kept waiting for the database's copy.
+                let lock = fs::File::open(home.join("record/ledger.ndjson.lock")).unwrap();
+                free =
+                    rustix::fs::flock(&lock, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+                        .is_ok();
+                drop(lock);
+                if free {
+                    r.append(entry("three"), &mut s).unwrap();
+                }
+            },
+        )
+        .unwrap();
+        assert!(
+            free,
+            "the record's lock was held after the record was copied"
+        );
+        // The backup's anchor copy holds the entries its record holds, and not the one appended after.
+        let b = home.join(FOLDER).join(&made.name);
+        let anchors = store::Store::open_read_only(&crate::paths::db_file(&b))
+            .unwrap()
+            .anchors()
+            .unwrap();
+        let report =
+            ledger::report::verify(&crate::paths::record_file(&b), Some(&anchors)).unwrap();
+        assert!(report.ok, "{:?}", report.problems);
+        assert_eq!(anchors.len(), 2);
     }
 
     #[test]

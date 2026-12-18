@@ -120,9 +120,10 @@ to name. This is what databases and other logs do with a record cut short at the
 logs, etcd, Kafka, Redis, immudb), with the bytes kept as etcd keeps them. It does not guard against someone who can
 change both the file and the database: the anchor copy never did.
 
-Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the database with
-SQLite's `VACUUM INTO` and the record copied while the record's lock keeps appends out, so the two are of one moment,
-with the settings folder; keys stay out, as each is promised to be in one file only. The settings folder and the data
+Once a day (`backup.rs`, from the clock thread) Workroom backs up what it could not make again: the record copied while
+the record's lock keeps appends out, and the database after, without the lock, with SQLite's `VACUUM INTO`; the anchor
+rows of entries appended meanwhile are taken out of the copy (rows are only ever added), so the two agree as of one
+moment, and appends are not held up for the database's copy. With them goes the settings folder; keys stay out, as each is promised to be in one file only. The settings folder and the data
 folder are compared by their real paths, so a settings folder that holds the data folder leaves it out however it is
 named (a relative `WORKROOM_CONFIG`, a link), and when the settings file is in the data folder itself only it and the
 organizations, named agents, workflows and prompts beside it are copied. A backup is written as `.partial-NAME` and
