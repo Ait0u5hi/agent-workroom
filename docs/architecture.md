@@ -300,6 +300,13 @@ agents, has the organization's id as `detail.org`; an agent at work outside the 
 machine. (Each entry's own top-level `org`, which the record has had from its first entry, is still `local` for
 every entry of this machine: it names the installation, not one of the person's organizations.)
 
+A goal (`goals.rs`, `engine/goals.rs`, [goals.md](goals.md)) is a file in an organization's `goals/` folder: what work
+across its projects is for. It holds the same closed kind of header (`schema_version`, `name`, `about`, `status`) and
+notes, and nothing of the machine. A task is put in a goal of its own organization by the person (made in it, or
+moved), or by being made by an item that is in one; it keeps the goal's id, name and notes in its row, and its agent
+is told them after the organization's. A goal gives a task nothing more to reach or do, except with
+`messages.reach` `goal` (below), which "Before you start" names.
+
 A workflow (`workflows/`, `engine/workflows.rs`, [workflows.md](workflows.md)) is one YAML file in the
 `workflows/` folder of an organization: the steps a task goes through, written by the person. Workroom has no steps
 of its own to add; with no file a task is on the built-in workflow `simple`, whose steps follow the task's state as
@@ -546,8 +553,13 @@ session with that server. What is promised:
 - **Every message is in the record**: `message.send` by the sending agent, with its text and SHA-256;
   `message.deliver` for each giving; `message.release` and `message.drop` by the person; and a turn a message
   started as `prompt.send` by `workroom`, with the message as `principal`.
-- **"Before you start" names it.** The setting's line is part of the consent text when it is `project` or `family`,
-  so turning it on or widening it asks again; `off` asks nothing.
+- **Another project only through a goal.** With `messages.reach` `goal`, an agent's peers are the items of its own
+  project and those of its task's goal in the organization's other projects; an item of another project in no goal,
+  in another goal or in another organization is never one, and a message to it is refused as to any item that is
+  not a peer. The goal is the one the task keeps in its row, put there by the person (or inherited from the item
+  that made it), never one an agent names. A test in `crates/workroom/tests/flow_goals.py` holds it.
+- **"Before you start" names it.** The setting's line is part of the consent text when it is `project`, `goal` or
+  `family`, so turning it on or widening it asks again; `off` asks nothing.
 - **What this does not hold.** What agents say is not checked: an agent can pass on anything it read to another
   item's agent, which may act on it within its own rules. A session with messages on has the bridge and the proxy
   even with no place on its list; the proxy then refuses every tunnel and every plain request but Workroom's own
