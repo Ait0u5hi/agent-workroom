@@ -258,7 +258,7 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
 }
 
 /// The live stream: every event after `after`, then each new one as it happens, as server-sent events.
-pub(super) fn events(engine: &Arc<Engine>, req: &Request, stream: &mut TcpStream) {
+pub(super) fn events(engine: &Arc<Engine>, req: &Request, stream: &mut Conn) {
     // Subscribe first, then read what is stored: an event that lands in between arrives twice and is dropped
     // by its number; none is missed.
     let live = engine.subscribe();
@@ -276,7 +276,7 @@ pub(super) fn events(engine: &Arc<Engine>, req: &Request, stream: &mut TcpStream
         return;
     }
     let mut last = after;
-    let put = |stream: &mut TcpStream, id: i64, text: &str| -> bool {
+    let put = |stream: &mut Conn, id: i64, text: &str| -> bool {
         stream
             .write_all(format!("id: {id}\ndata: {text}\n\n").as_bytes())
             .and_then(|_| stream.flush())

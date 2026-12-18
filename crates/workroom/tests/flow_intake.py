@@ -206,7 +206,7 @@ def intake(base, others):
         # A Workroom that other machines reach, with a page password: the hook is open to them, the rest is not.
         cfg2 = base / "in-settings-2" / "config.toml"
         cfg2.parent.mkdir()
-        h2 = Workroom(base / "h-in-2", {"WORKROOM_CONFIG": str(cfg2)})
+        h2 = Workroom(base / "h-in-2", {"WORKROOM_CONFIG": str(cfg2), "WORKROOM_HTTPS": "off"})
         subprocess.run([WORKROOM, "consent", "accept", CONSENT, "--home", str(h2.home)], env=h2.env, check=True, capture_output=True)
         subprocess.run([WORKROOM, "password", "set"], env=h2.env, input="a page password for intake\n", capture_output=True, text=True, check=True)
         h2.proc = subprocess.Popen([WORKROOM, "start", "--home", str(h2.home), "--host", "0.0.0.0", "--port", "0"], env=h2.env,
