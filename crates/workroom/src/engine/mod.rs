@@ -1555,7 +1555,7 @@ impl Engine {
         // Where the base branch is now, for an open task: it may have moved on since the task started, and a finish
         // merges onto where it is then, not onto `base`.
         let mut base_tip = String::new();
-        let (d, head, dir) = if wt.is_dir() {
+        let (d, head, dir) = if wt.is_dir() && worktree::is_worktree(wt) {
             let d = worktree::diff(wt, base, MAX_PATCH).map_err(|e| no(500, e))?;
             if !TaskState::is_closed(&task) {
                 let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;

@@ -421,6 +421,36 @@ fn forget_missing(repo: &Path, which: impl Fn(&Path) -> bool) -> usize {
     gone
 }
 
+/// Take a task's worktree out of the repository at once, leaving its files to be deleted later: the folder is
+/// renamed to `aside` (a name beside it, on the same file system), and git forgets the worktree, as `git worktree
+/// remove` would. Deleting a worktree of many files (a `target` or `node_modules` folder of gigabytes) takes long;
+/// this takes no longer than a rename. The branch stays.
+pub fn worktree_set_aside(repo: &Path, worktree: &Path, aside: &Path) -> Result<(), String> {
+    std::fs::rename(worktree, aside).map_err(|e| {
+        format!(
+            "{} could not be moved aside: {e}",
+            worktree.to_string_lossy()
+        )
+    })?;
+    forget_missing(repo, |folder| folder == worktree);
+    Ok(())
+}
+
+/// Whether `dir` is a working git worktree, at its top: not a folder whose `.git` is gone or points nowhere (one a
+/// removal left half done, say), nor a folder inside another repository.
+pub fn is_worktree(dir: &Path) -> bool {
+    if !dir.join(".git").exists() {
+        return false;
+    }
+    match (
+        one_line(dir, &["rev-parse", "--show-toplevel"]),
+        dir.canonicalize(),
+    ) {
+        (Ok(top), Ok(here)) => Path::new(&top).canonicalize().is_ok_and(|t| t == here),
+        _ => false,
+    }
+}
+
 /// Delete a task's branch, but only where nothing is lost by it: the base branch holds its last commit, and no
 /// worktree has it checked out. Says whether it was deleted. A branch that is not there is not deleted again.
 pub fn remove_branch_if_held(repo: &Path, branch: &str, base: &str) -> Result<bool, String> {
@@ -1474,11 +1504,44 @@ mod tests {
         assert!(has(&kept) && has(&locked) && has(&persons), "{now:?}");
         // The branch of the one forgotten is free again: a worktree can have it.
         worktree_readd(&dir, &gone, "task/t1", "main").unwrap();
-        assert!(gone.join(".git").is_file());
+        assert!(is_worktree(&gone));
         assert!(
             listed(&dir).iter().any(|l| Path::new(l) == persons),
             "readd prunes only beside it"
         );
+    }
+
+    /// A worktree set aside is out of the repository at once (its branch free, git lists it no more), while its
+    /// files are still there under the other name, to be deleted after.
+    #[test]
+    fn a_worktree_set_aside_is_forgotten_and_its_files_kept_aside() {
+        let (temp, dir, wt) = repo("setaside");
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::create_dir_all(wt.join("node_modules/x")).unwrap();
+        std::fs::write(wt.join("node_modules/x/i.js"), "1").unwrap();
+        let aside = temp.join(".t1.removing-1");
+        worktree_set_aside(&dir, &wt, &aside).unwrap();
+        assert!(!wt.exists());
+        assert!(aside.join("node_modules/x/i.js").is_file());
+        assert!(!listed(&dir).iter().any(|l| Path::new(l) == wt));
+        assert!(!is_worktree(&aside), "its .git points nowhere now");
+        worktree_readd(&dir, &wt, "task/t1", "main").unwrap();
+        assert!(is_worktree(&wt));
+    }
+
+    /// A folder that a removal left half done (its `.git` gone, or pointing nowhere) is no worktree; neither is a
+    /// folder inside the project.
+    #[test]
+    fn a_half_removed_folder_is_not_a_worktree() {
+        let (_temp, dir, wt) = repo("halfgone");
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        assert!(is_worktree(&wt) && is_worktree(&dir));
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        assert!(!is_worktree(&dir.join("sub")));
+        std::fs::write(wt.join(".git"), "gitdir: /nowhere/at/all\n").unwrap();
+        assert!(!is_worktree(&wt));
+        std::fs::remove_file(wt.join(".git")).unwrap();
+        assert!(!is_worktree(&wt));
     }
 
     /// Ignored files are in no commit: one a person copied in (`.env`) is named, build output and the folders the

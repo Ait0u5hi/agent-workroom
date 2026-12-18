@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Merge, Discard and the daily tidy take a task's worktree out at once and delete its files afterwards, so a
+  worktree of gigabytes of build output no longer holds up every turn start, reopen and merge meanwhile. A message
+  to a task whose worktree folder a removal left half done makes the worktree again instead of failing each time.
 - The tidy of merged tasks loses nothing it did not mean to: a worktree that holds a file the ignore rules leave
   out of every commit (a `.env` copied in by hand) stays, and the task names the file; build output and the folders
   the project's check carries in do not keep it. The daily look forgets only the missing worktrees in Workroom's

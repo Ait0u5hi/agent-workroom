@@ -822,6 +822,16 @@ impl Engine {
         }
         // Sandboxes made before this hold the files as they were.
         self.drop_task_lives(task_id);
+        // A folder that is there but no working worktree (a removal left it half done: its `.git` is gone or points
+        // nowhere) is as good as none: it is moved aside and deleted, and the worktree made again in its place.
+        if wt.is_dir() && !worktree::is_worktree(&wt) {
+            self.remove_worktree(&repo, &wt).map_err(|e| {
+                no(
+                    409,
+                    format!("the task's worktree is broken and could not be moved aside: {e}"),
+                )
+            })?;
+        }
         let brought_back = !wt.is_dir();
         if brought_back {
             worktree::worktree_readd(&repo, &wt, &branch, &base).map_err(|e| {
@@ -959,7 +969,7 @@ impl Engine {
                 // What Workroom brought back and could not commit is kept on the branch.
                 let _ = self.commit_rest(task_id, 0, wt, "work not yet committed, at discard");
             }
-            worktree::worktree_remove(Path::new(project["path"].as_str().unwrap_or("")), wt)
+            self.remove_worktree(Path::new(project["path"].as_str().unwrap_or("")), wt)
                 .map_err(|e| no(409, format!("the worktree could not be removed: {e}")))?;
             removed = true;
         }
