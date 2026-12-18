@@ -432,6 +432,7 @@ impl Engine {
         // names it, and "Before you start" asks again before an agent starts.
         let offer = body["offer"] == json!(true);
         if offer {
+            kinds_by_environment(&before, &id)?;
             if let Some(kinds) = kinds_with(before.file_value("agent.kinds"), &id, true) {
                 after.put("agent.kinds", kinds.as_deref());
             }
@@ -594,10 +595,13 @@ impl Engine {
         if !offer && now.default == id {
             return Err(no(409, default_named(id)));
         }
-        let named = Settings::load()
-            .map_err(unusable)?
-            .file_value("agent.kinds");
-        let Some(value) = kinds_with(named, id, offer) else {
+        // Read and written under the one lock of the settings file: a second quick change starts from the first's
+        // list, so neither is lost.
+        let changed = self.change_setting_from("agent.kinds", |s| {
+            kinds_by_environment(s, id)?;
+            Ok(kinds_with(s.file_value("agent.kinds"), id, offer))
+        })?;
+        let Some(mut v) = changed else {
             let mut v = self.settings_view()?;
             v["said"] = json!(if offer {
                 format!("{id} is offered already.")
@@ -606,7 +610,6 @@ impl Engine {
             });
             return Ok(v);
         };
-        let mut v = self.change_setting("agent.kinds", value.as_deref())?;
         let first = if offer {
             format!("{id} is offered for new tasks.")
         } else {
@@ -834,6 +837,23 @@ fn text_of(body: &Value, was: Option<&AccountText>) -> AccountText {
             None => pick("context_tokens", was.map(|w| &w.context_tokens)),
         },
     }
+}
+
+/// Refused when agent.kinds comes from the environment (WORKROOM_AGENT_KINDS): the file's list, the one the page
+/// changes, is not the one read, so offering an account there, or taking it out, would change nothing while the
+/// page said it did.
+fn kinds_by_environment(s: &Settings, id: &str) -> R<()> {
+    if let Some((_, settings::Source::Environment)) = s.get("agent.kinds") {
+        return Err(no(
+            409,
+            format!(
+                "agent.kinds is set by the environment variable WORKROOM_AGENT_KINDS, which wins over the settings \
+                 file and which Workroom does not change: to offer {id} or not, change that variable and start \
+                 Workroom again"
+            ),
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

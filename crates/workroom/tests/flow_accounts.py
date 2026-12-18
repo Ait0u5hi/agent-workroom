@@ -1,6 +1,6 @@
 """The flow check's `accounts` part, in a Workroom of its own: `flow.py WORKROOM --only accounts` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, shutil, signal, subprocess, time
+import json, os, shutil, signal, subprocess, threading, time
 from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, until, Workroom, WORKROOM
 
 
@@ -183,6 +183,27 @@ def accounts(base, others):
         check(first is not None and first.get("protocol") != "acp" and (then or {}).get("protocol") == "acp" and gone is None,
               "an account made another program is asked again what it offers, and a removed one's offer is forgotten",
               str(first)[:200] + str(then)[:200] + str(gone)[:200])
+
+        # Quick switches at once each count: every one reads agent.kinds where it writes it, under the one lock.
+        quick = [f"q{n}" for n in range(6)]
+        for q in quick:
+            h.ok("POST", "/api/accounts", {"id": q, "kind": "claude", "login_dir": f"~/logins/{q}"})
+        def at_once(offer):
+            got = []
+            threads = [threading.Thread(target=lambda q=q: got.append(h.call("POST", f"/api/accounts/{q}/offer", {"offer": offer})))
+                       for q in quick]
+            for t in threads: t.start()
+            for t in threads: t.join()
+            named = h.ok("GET", "/api/settings")
+            kinds = next((r["value"] or "" for r in named["settings"] if r["key"] == "agent.kinds"), "")
+            return [g[0] for g in got], sorted(w.strip() for w in kinds.split(",") if w.strip())
+        statuses, kinds = at_once(True)
+        statuses2, kinds2 = at_once(False)
+        check(statuses == [200] * 6 and kinds == sorted(["b"] + quick) and statuses2 == [200] * 6 and kinds2 == ["b"],
+              "six accounts offered at once are all offered, and all taken out again at once: no switch is lost",
+              f"{statuses} {kinds} {statuses2} {kinds2}")
+        for q in quick:
+            h.ok("POST", f"/api/accounts/{q}/remove")
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
 
         # Changed, then removed: the task made for it does not run, with the default login or any other.
@@ -218,6 +239,13 @@ def accounts(base, others):
         status, said = he.call("POST", "/api/accounts/z/remove")
         check(status == 409 and "WORKROOM_AGENT_KINDS" in said.get("error", "") and cfg.read_text() == kept,
               "an account that agent.kinds names in the environment is not removed, and the answer says where it is named", str(said))
+        # Nor is one offered or no longer offered in the file alone, which the environment's list wins over: the page
+        # would say it changed while nothing did.
+        outcomes = [he.call("POST", "/api/accounts/z/offer", {"offer": False}),
+                    he.call("POST", "/api/accounts", {"id": "w", "kind": "claude", "login_dir": "~/logins/w", "offer": True})]
+        check(all(status == 409 and "WORKROOM_AGENT_KINDS" in said.get("error", "") for status, said in outcomes) and cfg.read_text() == kept,
+              "with agent.kinds set in the environment, an account is not offered or taken out in the file, and nothing is written",
+              str(outcomes)[:500])
         he.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the account checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

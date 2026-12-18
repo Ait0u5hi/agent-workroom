@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Offering accounts on the Accounts page several at once no longer loses a switch: each reads agent.kinds where
+  it writes it. With agent.kinds set by WORKROOM_AGENT_KINDS, offering an account or no longer offering it (on the
+  page, or when adding one) is refused and says where the list is, instead of changing only the file and saying it
+  was done.
 - A team chat no longer waits forever for an agent whose answer cannot come: a turn whose retry after a lost sign-in
   cannot start, or that Workroom gave up, is said to have ended without an answer, and the next in line goes on. A
   turn stopped from the agent's own chat is no answer and asks no teammate. An agent whose own chat was discarded
