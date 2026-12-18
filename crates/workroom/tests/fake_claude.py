@@ -66,6 +66,8 @@ What it does is written in the prompt, one command a line; other lines are ignor
                            (`bounce` and the number answered), so two stand-ins answer each other until stopped
   blocks                   say what the person's message held besides text (images, with their type and size) and how
                            many text parts, and the model, effort and permission mode it was started with
+  attached                 say the files the message says were attached, and for each saved in the working folder
+                           the path, whether it is there and how many bytes it has, as the real program would read it
 Before the message it answers an `initialize` control request, as the real program does, with a short list of models
 (Default, Opus, Sonnet, Haiku) and commands (compact, init, and a project's `fix-tests`), and nothing about an account.
 It keeps a count of its turns in its settings folder (CLAUDE_CONFIG_DIR), so `--resume ID` continues that count, and
@@ -501,6 +503,19 @@ for raw in prompt.split("\n"):
         last = (f"text parts: {texts}; images: {', '.join(images) or 'none'}; model {opt('--model') or '-'}, effort {opt('--effort') or '-'}, "
                 f"mode {opt('--permission-mode') or 'default'}")
         say(last)
+    elif verb == "attached":
+        found = []
+        for line in prompt.split("\n"):
+            if not line.startswith("[File attached by the person: "):
+                continue
+            name = line[len("[File attached by the person: "):].split(",")[0].split("]")[0].rstrip(".")
+            if " saved in your working folder at " in line:
+                path = line.split(" saved in your working folder at ", 1)[1].split(" (", 1)[0]
+                full = os.path.join(os.getcwd(), path)
+                found.append(f"{name} at {path}: " + (f"{os.path.getsize(full)} bytes" if os.path.isfile(full) else "missing"))
+            else:
+                found.append(f"{name} in the message")
+        last = "attached: " + ("; ".join(found) or "none"); say(last)
     elif verb == "argv":
         last = "args: " + " ".join(args); say(last)
     elif verb == "mcp":

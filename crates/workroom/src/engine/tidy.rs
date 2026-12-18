@@ -188,7 +188,7 @@ impl Engine {
                 Ok(0) if worktree::merge_head(wt).is_some() => {
                     t.kept = Some("a merge is in progress in it".to_string());
                 }
-                Ok(0) => match worktree::ignored_work(wt, &self.carried_folders(task)) {
+                Ok(0) => match worktree::ignored_work(wt, &self.kept_out_by_workroom(task)) {
                     Ok(left) if !left.is_empty() => t.kept = Some(ignored_words(&left)),
                     Ok(_) => match self.remove_worktree(repo, wt) {
                         Ok(()) => t.worktree_removed = true,
@@ -219,6 +219,14 @@ impl Engine {
             t.branch_removed = worktree::remove_branch_if_held(repo, branch, base).unwrap_or(false);
         }
         t
+    }
+
+    /// The ignored folders that do not keep a merged task's worktree: those its check carries in, and the one
+    /// files attached to messages are saved in (copies of what the person sent).
+    fn kept_out_by_workroom(&self, task: &Value) -> Vec<String> {
+        let mut folders = self.carried_folders(task);
+        folders.push(composer::SAVED_DIR.join("/"));
+        folders
     }
 
     /// The folders the task's project's check carries in from the worktree (installed packages): what the check

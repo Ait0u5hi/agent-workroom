@@ -368,10 +368,14 @@ impl Engine {
                 let stored = composer::Extra::stored_in(row);
                 extra.images = stored.images;
                 extra.files = stored.files;
+                extra.docs = stored.docs;
                 row["text"].as_str().unwrap_or(text).to_string()
             }
             None => text.to_string(),
         };
+        // Attached files that are neither text nor pictures go into the work copy the agent sees, now that the turn
+        // is there: the message names where.
+        self.save_attached(task_id, sid, &live, &mut extra);
         let text = text.as_str();
         if let Some(sw) = switch.as_mut() {
             sw.told_before(

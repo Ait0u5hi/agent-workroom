@@ -1,5 +1,6 @@
 // The conversation as the person reads it: the blocks buildConversation makes, drawn with the page's own classes.
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { chipLetters } from "../chat/attach";
 import { useEffect, useState } from "react";
 import { hm } from "../lib/time";
 import { agentName } from "../lib/words";
@@ -38,12 +39,19 @@ function Chip({ ic, name, title }: { ic: string; name: string; title: string }) 
   return <span className="cm-chip" title={title}><span className="ic">{ic}</span><span className="nm">{name}</span></span>;
 }
 
+// A file or picture that went with a message: one saved in the work copy says where.
+export function AttachedChip({ a }: { a: any }) {
+  const size = `${Math.max(1, Math.round((a.size ?? 0) / 1024))} KB`;
+  return <Chip ic={/^image\/(png|jpeg|gif|webp)$/.test(a.type) ? "img" : chipLetters(String(a.name))} name={a.name}
+    title={a.path ? `${a.name} · ${size} · saved in the work copy at ${a.path}` : a.not_saved ? `${a.name} · ${size} · not saved: ${a.not_saved}` : `${a.name} · ${size}`} />;
+}
+
 function ItemView({ item }: { item: Item }) {
   switch (item.t) {
     case "steps": return <Steps steps={item.steps} />;
     case "you": {
       const sent = [
-        ...item.attachments.map((a: any) => <Chip key={`a-${a.name}`} ic={/^image\//.test(a.type) ? "img" : (String(a.name).split(".").pop() ?? "").slice(0, 3)} name={a.name} title={`${a.name} · ${Math.max(1, Math.round((a.size ?? 0) / 1024))} KB`} />),
+        ...item.attachments.map((a: any, i: number) => <AttachedChip key={`a-${i}-${a.name}`} a={a} />),
         ...item.mentions.map((m) => <Chip key={`m-${m}`} ic="@" name={m} title="Pointed at in the work copy" />)];
       return <div data-kind="prompt">
         {sent.length ? <div className="sent-with">{sent}</div> : null}

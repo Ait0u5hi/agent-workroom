@@ -84,6 +84,9 @@ CREATE INDEX IF NOT EXISTS checks_task ON checks (task_id, id);
 CREATE TABLE IF NOT EXISTS queued (id INTEGER PRIMARY KEY, task_id INTEGER NOT NULL, text TEXT NOT NULL,
   extra TEXT NOT NULL DEFAULT '', now INTEGER NOT NULL DEFAULT 0, created_ts INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS queued_task ON queued (task_id, id);
+-- the files and images attached to a task's own prompt when it was made, kept as a waiting message keeps its own
+-- (`extra`): they go with the prompt whenever an agent is told the task's text in a new conversation
+CREATE TABLE IF NOT EXISTS task_attachments (task_id INTEGER PRIMARY KEY, extra TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS workflow_versions (sha TEXT PRIMARY KEY, workflow TEXT NOT NULL, text TEXT NOT NULL,
   parsed TEXT NOT NULL, created_ts INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS workflow_files (org TEXT NOT NULL, id TEXT NOT NULL, sha TEXT NOT NULL, seen_ts INTEGER NOT NULL,

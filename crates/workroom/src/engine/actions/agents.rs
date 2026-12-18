@@ -410,7 +410,8 @@ impl Engine {
             self.fresh_conversation(task_id, sid)?;
         }
         let session = self.row("sessions", sid).map_err(|r| r.text)?;
-        if session["agent_session"].as_str().unwrap_or("").is_empty() {
+        let told_item = session["agent_session"].as_str().unwrap_or("").is_empty();
+        if told_item {
             parts.push(format!("The item: {}\n\n{}", text("title"), text("prompt")));
         }
         if let Some(came) = chain.came.take() {
@@ -497,6 +498,10 @@ impl Engine {
         if let Some((comment, with)) = chain.comment.take() {
             parts.push(format!("The person wrote:\n\n{comment}"));
             extra = with;
+        }
+        // The item's text goes with what the person attached to it when it was made.
+        if told_item {
+            extra.add(self.task_attached(task_id));
         }
         if parts.is_empty() {
             parts.push(format!("Go on with the item: {}", text("title")));

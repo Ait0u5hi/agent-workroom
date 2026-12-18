@@ -4,6 +4,9 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- New task takes attachments as the reply box does (Attach files, a paste, a drop), and they go with the task's
+  prompt. A file that is neither text nor a picture (a PDF, a spreadsheet) is no longer refused: it is saved in the
+  agent's work copy as `.workroom/attachments/NAME`, kept out of commits, and the message tells the agent its path.
 - Review & finish previews a changed file as what it is: Markdown drawn (HTML in it stays text, as in the
   conversation), a CSV or TSV file as a table with its new rows marked, a picture as it was and as it is. Changes shows
   its diff, as before. `GET /api/tasks/N/file?path=P&side=old|new` reads a file from the commits the diff compares.
