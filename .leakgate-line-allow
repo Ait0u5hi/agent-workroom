@@ -48,7 +48,7 @@ a22076690e056f56a429d627f0c31ad69b0094bd7f10893052f3b31b8f3c1799 docs/intake.md 
 1cfd4f34e41abff8d4070aee8845392ad779c57f743385d8f6ddbfdf5f9e1046 docs/intake.md [credential] a documented placeholder, no secret
 384d17b1d79699b14c3b5573bf11ff5f4b2cf41ca7f0bd52bf8238e7edcc517d crates/workroom/web/ui-licences.txt [user-at-host] an author's address in a third-party licence, copied verbatim by make web
 18e8b54234c5962909f1d0894ee72c617c2c587837ea410fa97e4065ca4a69bd crates/workroom/src/api.rs [credential] a call that makes a random nonce, no key (rustfmt moves a trailing marker off this line)
-9205f860e1a405e977e386c6feaaa370703a85e036f080a4adb9db93aae56dc3 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
+a2c083d49baa61f8dfa0792b4496329abf328df2526d0b83dba38eb6f9471f48 crates/workroom/web/ui.js [user-at-host] a third-party autolink regex (mailto/xmpp) in the built bundle, no address
 dde7f18800e79ea8dd58b12d22b5264535d5963de6f1371e96dfb82cb97fd85c crates/proxy/src/keyed.rs [credential] a code name that looks like a key assignment, no secret
 00877934ad1c71ea2a0d45eb88ae93bee81523a6455e503e626cef7efb98a39e crates/proxy/src/tests/keyed.rs [credential] a test header with a made-up stand-in key, no secret
 f0eca32f1edd02ad4909554c5cd27d53bbf41663179cab25132c207119681805 crates/proxy/src/tests/keyed.rs [credential] a test header with a made-up stand-in key, no secret
@@ -58,3 +58,6 @@ f7a5d75d0def0caeba3ea3e6da333920305b4cb28db392f089a1628049655df1 crates/proxy/sr
 18e8b54234c5962909f1d0894ee72c617c2c587837ea410fa97e4065ca4a69bd crates/workroom/src/api/http.rs [credential] a call that makes a random nonce, no key (rustfmt moves a trailing marker off this line)
 9759e8b4be7098eb14a4aa71a587395494fc0575bc06f14dd36b6b7bfcdac988 crates/workroom/src/budgets/tests.rs [credential] a code name that looks like a key assignment, no secret
 ff55c612e18f5e777a66d2765a7f8a79ef3825bf5aacacc6ad7cb0e0c37f4441 crates/workroom/src/sandbox_tools.rs [home-dir] a made-up test path under /tmp, no real home
+0bea938569464eeea84ff274f705efaa96705b676348bf61b9d02a94821d40dd crates/workroom/src/engine/copilot_login.rs [credential] a test sign-in file with a made-up stand-in token, no secret
+0b5432856f97bcae25f73a92bb75ce2945a32ee0508e14a161ae21f7015776d5 crates/workroom/src/engine/copilot_login.rs [credential] a test sign-in file with a made-up stand-in token, no secret
+1364bf283062e0cd2c02da0f81ae6659f93332d57f771f32fbea3ca77009f790 crates/workroom/tests/pages-accounts.mjs [credential] a test sign-in file with a made-up stand-in token, no secret
