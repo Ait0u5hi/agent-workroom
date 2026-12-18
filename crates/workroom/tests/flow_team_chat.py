@@ -98,6 +98,10 @@ def team_chat(base, others):
     check(status == 400 and "nobody in this team chat is @gamma" in got.get("error", "") and "@alpha, @beta" in got["error"]
           and status2 == 400 and status3 == 400 and len(h.ok("GET", f"/api/rooms/{rid}")["lines"]) == n,
           "a message to an agent who is not in the room, an empty one and a too long one are refused", str(got))
+    status, got = h.call("POST", f"/api/rooms/{rid}/say", {"text": "@alpha and @nobdy, then @Other: say hi"})
+    check(status == 400 and "nobody in this team chat is @nobdy or @other" in got.get("error", "")
+          and len(h.ok("GET", f"/api/rooms/{rid}")["lines"]) == n,
+          "a message to a member and to handles nobody has is refused, and the refusal names every unknown handle", str(got))
 
     # The person stops a round: the answer being written is stopped, and nobody else is asked.
     h.ok("POST", f"/api/rooms/{rid}/say", {"text": "sleep 30"})

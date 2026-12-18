@@ -4,6 +4,10 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- A team chat message is refused when any @handle in it names nobody in the team chat, and the refusal names each
+  one (`@writer and @nobdy` no longer goes to the writer alone). An @word that goes on as a path or a dotted name
+  (`@types/node`, `@example.org`), or that is in `code`, is no handle and is sent as it is. `@qa-` names an agent
+  whose id ends in a dash.
 - A team chat's Stop that cannot be written to the record now stops nothing and says so, instead of clearing the
   room while the agent went on answering. A team chat that fails part way while it is made leaves nothing behind,
   whichever step failed, so trying again makes it once.

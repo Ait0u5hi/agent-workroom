@@ -9,7 +9,11 @@ do with each other's words is up to them and to you.
 
 1. You write a message. It goes to the agents it @mentions by their handle (`@writer`, the id of the agent's file),
    in the order it names them. A message that names nobody goes to every agent, in the order you picked them when
-   you made the team chat. An @handle that nobody in the team chat has is refused, and nothing is said.
+   you made the team chat. A message with an @handle that nobody in the team chat has is refused, and nothing is
+   said; the refusal names every such handle. An @word reads as a handle when an agent's id could be it (lowercase
+   letters, digits and `-`); one that goes on as a path or a dotted name (`@types/node`, `@example.org`), and
+   anything in `code` between backticks, is no handle and is sent as it is. `@writer-` names the agent `writer-`
+   when there is one, else `writer`.
 2. The first agent in line answers. It is told who is in the team chat, everything said since it last spoke (by you
    and by its teammates; the newest 24,000 characters when that is more), and that it can ask a teammate by
    @mentioning it. Its answer goes into the team chat.

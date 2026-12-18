@@ -28,31 +28,78 @@ const MAX_CATCH_UP: usize = 24_000;
 /// One room is moved on by one thread at a time: the person's message, a turn's end and a stop.
 static TURNING: Mutex<()> = Mutex::new(());
 
-/// The @handles a text names, in the order it names them, each once: `@` then letters, digits, `-` and `_`, not
-/// after a letter or digit (so an address `a@b.c` names nobody).
-pub(super) fn mentions(text: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
+/// An @word of a text: `@` then letters, digits, `-` and `_`, not after a letter or digit (so an address `a@b.c`
+/// names nobody), and not in `code` (between backticks, a fenced block too). `path` says the word goes on as a path
+/// or a dotted name does (`@types/node`, `@example.org`).
+struct Mention {
+    handle: String,
+    path: bool,
+}
+
+fn mention_words(text: &str) -> Vec<Mention> {
+    let mut out = Vec::new();
     let chars: Vec<char> = text.chars().collect();
+    // The number of backticks that opened the code the text is in, if it is in code.
+    let mut code: Option<usize> = None;
     let mut i = 0;
     while i < chars.len() {
-        if chars[i] == '@' && (i == 0 || !chars[i - 1].is_alphanumeric()) {
+        if chars[i] == '`' {
+            let mut j = i;
+            while j < chars.len() && chars[j] == '`' {
+                j += 1;
+            }
+            code = match code {
+                None => Some(j - i),
+                Some(n) if n == j - i => None,
+                open => open,
+            };
+            i = j;
+        } else if code.is_none() && chars[i] == '@' && (i == 0 || !chars[i - 1].is_alphanumeric()) {
             let mut j = i + 1;
             while j < chars.len()
                 && (chars[j].is_alphanumeric() || chars[j] == '-' || chars[j] == '_')
             {
                 j += 1;
             }
-            let handle: String = chars[i + 1..j].iter().collect::<String>().to_lowercase();
-            let handle = handle.trim_end_matches(['-', '_']).to_string();
-            if !handle.is_empty() && !out.contains(&handle) {
-                out.push(handle);
-            }
+            let path = chars.get(j) == Some(&'/')
+                || (chars.get(j) == Some(&'.')
+                    && chars.get(j + 1).is_some_and(|c| c.is_alphanumeric()));
+            out.push(Mention {
+                handle: chars[i + 1..j].iter().collect::<String>().to_lowercase(),
+                path,
+            });
             i = j;
         } else {
             i += 1;
         }
     }
     out
+}
+
+/// Whom a text addresses among a room's agents (`ids`), in the order it names them, each once; and, each once, the
+/// @words no agent of the room has that read as a handle: an agent's id could be one (`@nobody`), and the word does
+/// not go on as a path or a dotted name (`@types/node`, `@example.org`). A word that ends in `-` or `_` names the
+/// agent whose id ends so (ids may end in `-`), else the agent without it (`@writer-` before a dash, say).
+pub(super) fn addressed(text: &str, ids: &[&str]) -> (Vec<String>, Vec<String>) {
+    let (mut to, mut unknown): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    for m in mention_words(text) {
+        let trimmed = m.handle.trim_end_matches(['-', '_']);
+        let known = [m.handle.as_str(), trimmed]
+            .into_iter()
+            .find(|h| !h.is_empty() && ids.contains(h));
+        match known {
+            Some(h) if !to.iter().any(|t| t == h) => to.push(h.to_string()),
+            Some(_) => {}
+            None if !m.path
+                && crate::agent_files::id_ok(trimmed)
+                && !unknown.iter().any(|u| u == trimmed) =>
+            {
+                unknown.push(trimmed.to_string())
+            }
+            None => {}
+        }
+    }
+    (to, unknown)
 }
 
 impl Engine {
@@ -341,7 +388,27 @@ impl Engine {
         }
         let members = self.room_members(id)?;
         self.room_row(id)?;
-        let named = mentions(&text);
+        let ids: Vec<&str> = members.iter().filter_map(|m| m["agent"].as_str()).collect();
+        let (named, unknown) = addressed(&text, &ids);
+        // Every @handle that names nobody is said, and the message waits: one sent to the others alone would leave
+        // out whom the person meant.
+        if !unknown.is_empty() {
+            return Err(no(
+                400,
+                format!(
+                    "nobody in this team chat is {}: its agents are {}. An @word that is no agent's handle goes in `backticks`.",
+                    unknown
+                        .iter()
+                        .map(|h| format!("@{h}"))
+                        .collect::<Vec<_>>()
+                        .join(" or "),
+                    ids.iter()
+                        .map(|h| format!("@{h}"))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ));
+        }
         let mut to: Vec<i64> = named
             .iter()
             .filter_map(|h| {
@@ -351,29 +418,7 @@ impl Engine {
             })
             .filter_map(|m| m["task_id"].as_i64())
             .collect();
-        let unknown: Vec<&String> = named
-            .iter()
-            .filter(|h| {
-                !members
-                    .iter()
-                    .any(|m| m["agent"].as_str() == Some(h.as_str()))
-            })
-            .collect();
         if to.is_empty() {
-            if !unknown.is_empty() {
-                return Err(no(
-                    400,
-                    format!(
-                        "nobody in this team chat is @{}: its agents are {}",
-                        unknown[0],
-                        members
-                            .iter()
-                            .map(|m| format!("@{}", m["agent"].as_str().unwrap_or("")))
-                            .collect::<Vec<_>>()
-                            .join(", ")
-                    ),
-                ));
-            }
             to = members
                 .iter()
                 .filter_map(|m| m["task_id"].as_i64())
@@ -673,7 +718,9 @@ impl Engine {
                     let _ = self.room_line(id, "agent", task_id, text, json!({"turn": turn_id}));
                     // Teammates it asks answer after the ones already in line, each once.
                     let mut queue = Self::room_queue(&room);
-                    for h in mentions(text) {
+                    let ids: Vec<&str> =
+                        members.iter().filter_map(|m| m["agent"].as_str()).collect();
+                    for h in addressed(text, &ids).0 {
                         if let Some(t) = members
                             .iter()
                             .find(|m| {
@@ -751,19 +798,64 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use super::mentions;
+    use super::addressed;
+
+    fn to(text: &str, ids: &[&str]) -> Vec<String> {
+        addressed(text, ids).0
+    }
+
+    fn unknown(text: &str, ids: &[&str]) -> Vec<String> {
+        addressed(text, ids).1
+    }
 
     #[test]
     fn mentions_are_handles_after_an_at_sign_in_order_each_once() {
+        let ids = ["builder", "reviewer", "qa-bot", "writer"];
         assert_eq!(
-            mentions("@builder and @Reviewer, then @builder again"),
+            to("@builder and @Reviewer, then @builder again", &ids),
             vec!["builder", "reviewer"]
         );
-        assert_eq!(mentions("mail me at a@b.example"), Vec::<String>::new());
+        assert_eq!(addressed("mail me at a@b.example", &ids), (vec![], vec![]));
         assert_eq!(
-            mentions("(@qa-bot): ok, @writer_2."),
-            vec!["qa-bot", "writer_2"]
+            to("(@qa-bot): ok, @writer_ and @writer.", &ids),
+            vec!["qa-bot", "writer"]
         );
-        assert_eq!(mentions("@ alone, @-, and trailing @x-"), vec!["x"]);
+        assert_eq!(addressed("@ alone, @-, and @_", &ids), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_trailing_dash_is_kept_when_an_agent_s_id_ends_so() {
+        assert_eq!(to("@qa- look", &["qa-", "qa"]), vec!["qa-"]);
+        assert_eq!(to("ask @qa- then", &["qa"]), vec!["qa"]);
+        assert_eq!(
+            addressed("@qa-", &["qa-"]),
+            (vec!["qa-".to_string()], vec![])
+        );
+    }
+
+    #[test]
+    fn every_handle_nobody_has_is_named_and_words_that_are_no_handle_are_not() {
+        let ids = ["writer", "alpha"];
+        assert_eq!(
+            addressed("@writer and @nobdy, then @other.", &ids),
+            (
+                vec!["writer".to_string()],
+                vec!["nobdy".to_string(), "other".to_string()]
+            )
+        );
+        // A package, a path or a dotted name is no handle; neither is a word with capitals only another script
+        // writes, or anything in code.
+        assert_eq!(
+            addressed("install @types/node and mail @example.org", &ids),
+            (vec![], vec![])
+        );
+        assert_eq!(
+            addressed("use `@dataclass` here, and\n```\n@decorator\n```\n", &ids),
+            (vec![], vec![])
+        );
+        assert_eq!(unknown("a bare @dataclass", &ids), vec!["dataclass"]);
+        assert_eq!(unknown("@élan", &ids), Vec::<String>::new());
+        // Code ends where its backticks close: a mention after it counts.
+        assert_eq!(to("`@x` then @alpha", &ids), vec!["alpha"]);
     }
 }
