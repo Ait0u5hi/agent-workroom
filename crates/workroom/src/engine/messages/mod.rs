@@ -11,9 +11,10 @@
 //! The same server gives an agent with no question tool of its own `ask_user` (`asking.rs`), messages on or off.
 //!
 //! **Who can be reached** (`messages.reach`): the agent of every other item of the same project (`project`, the
-//! default), of the item's family only (`family`: the item that made it, the items it made, and those made beside
-//! it), or none (`off`, and then no agent is given the tools). Never an item of another project, a quick chat, or an
-//! item that has ended (merged, discarded, or in a final step).
+//! default), those and the items of the same goal in the organization's other projects (`goal`), of the item's
+//! family only (`family`: the item that made it, the items it made, and those made beside it), or none (`off`, and
+//! then no agent is given the tools). Never an item of another project outside its goal, a quick chat, or an item
+//! that has ended (merged, discarded, or in a final step).
 //!
 //! **What a message does.** It goes to the agent of the step the recipient item is in, as a person's message does.
 //!
@@ -715,11 +716,18 @@ impl Engine {
         }
         let task = self.row("tasks", task_id)?;
         let project = task["project_id"].as_i64().unwrap_or(0);
+        // `goal` reaches past the project: the items of the same goal of the same organization, in any project.
+        let goal = match task["goal"].as_str() {
+            Some(g) if reach == "goal" && !g.is_empty() => g.to_string(),
+            _ => String::new(),
+        };
+        let org = self.org_of_task(task_id);
         let rows = self.db(|c| {
             db::rows(
                 c,
-                "SELECT * FROM tasks WHERE project_id = ?1 AND id != ?2 AND state NOT IN ('merged', 'discarded') ORDER BY id",
-                params![project, task_id],
+                "SELECT * FROM tasks WHERE (project_id = ?1 OR (?3 != '' AND goal = ?3)) AND id != ?2 \
+                 AND state NOT IN ('merged', 'discarded') ORDER BY id",
+                params![project, task_id, goal],
             )
         })?;
         let my_parent = task["parent_id"].as_i64().unwrap_or(0);
@@ -730,11 +738,21 @@ impl Engine {
             if self.ended(&t) || self.is_chat(id) || !self.may(id).1 {
                 continue;
             }
+            let elsewhere = t["project_id"].as_i64().unwrap_or(0) != project;
+            // An item of another project is reached only through the goal, and only in the same organization: two
+            // organizations' goals of one name are two goals.
+            if elsewhere && (goal.is_empty() || self.org_of_task(id) != org) {
+                continue;
+            }
             let kin = kin(task_id, my_parent, id, t["parent_id"].as_i64().unwrap_or(0));
             if reach == "family" && kin.is_none() {
                 continue;
             }
-            let relation = kin.unwrap_or("in your project");
+            let relation = match kin {
+                Some(k) => k,
+                None if elsewhere => "in your goal, in another project",
+                None => "in your project",
+            };
             out.push(json!({
                 "item": id,
                 "title": t["title"],

@@ -314,10 +314,10 @@ def messages(base, others):
     status, said = h.call("POST", "/api/settings", {"key": "messages.reach", "value": "everyone"})
     cli = subprocess.run([WORKROOM, "config", "set", "messages.reach", "everyone"], env=h.env, capture_output=True, text=True, timeout=30)
     rows = {r["key"]: r for r in h.ok("GET", "/api/settings")["settings"]}
-    check(status == 400 and "messages.reach is project, family or off" in said.get("error", "")
-          and cli.returncode != 0 and "messages.reach is project, family or off" in cli.stderr
+    check(status == 400 and "messages.reach is project, goal, family or off" in said.get("error", "")
+          and cli.returncode != 0 and "messages.reach is project, goal, family or off" in cli.stderr
           and rows["messages.reach"]["value"] == "project",
-          "a messages.reach that is not project, family or off is refused, from the page and from the terminal",
+          "a messages.reach that is not project, goal, family or off is refused, from the page and from the terminal",
           f"{status} {said} {cli.stderr[-200:]} {rows['messages.reach'].get('value')}")
 
     # Off: no server, no tools.

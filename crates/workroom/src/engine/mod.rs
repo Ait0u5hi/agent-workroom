@@ -53,6 +53,7 @@ mod composer;
 mod examples;
 mod gate;
 mod git_view;
+mod goals;
 mod health;
 mod intake;
 mod mcp;

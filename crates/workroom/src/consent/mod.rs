@@ -83,6 +83,12 @@ pub fn messages_line(reach: &str) -> Option<&'static str> {
              of any other item of its project, and a message that asks for an answer starts that agent's turn, with \
              nobody at the page; every message is in the record, and limits hold the rest for you",
         ),
+        "goal" => Some(
+            "Agents message each other (messages.reach = goal): an agent at work may send a message to the agent of \
+             any other item of its project, and of any item of its goal in another project of its organization, and \
+             a message that asks for an answer starts that agent's turn, with nobody at the page; every message is in \
+             the record, and limits hold the rest for you",
+        ),
         "family" => Some(
             "Agents message each other (messages.reach = family): an agent at work may send a message to the agent \
              of an item its own item made, was made by, or was made beside, and a message that asks for an answer \

@@ -4,6 +4,12 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Goals: what work across an organization's projects is for, one file each in its `goals/` folder (`name`, `about`,
+  `status` and notes; docs/goals.md). A task is put in a goal when it is made (`"goal"` in `POST /api/tasks`) or
+  later (`POST /api/tasks/N/goal`); an item a workflow made is in its maker's goal. Its agent is told the goal and its
+  notes as they were then. `GET /api/goals` lists every goal with how many of its tasks are open and finished. The new
+  `messages.reach` word `goal` lets an agent message the items of its goal in the organization's other projects too;
+  "Before you start" names it. The record has `goal.add`, `goal.change`, `goal.remove` and `task.goal`.
 - After Finish: a project's settings take one command of the person's own (a build and a restart, a deploy) that
   Workroom runs in the project folder, outside the sandbox, once a task of that project is finished. Finish's confirm
   names it before anything is merged; it is given `WORKROOM_TASK`, `WORKROOM_BRANCH`, `WORKROOM_BASE`,

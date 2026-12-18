@@ -164,6 +164,9 @@ impl Engine {
         if let Some(text) = self.org_note(ctx) {
             preamble.push_str(&text);
         }
+        if let Some(text) = self.goal_note(ctx) {
+            preamble.push_str(&text);
+        }
         if let Some(text) = self.named_agent_note(ctx) {
             preamble.push_str(&text);
         }
