@@ -352,6 +352,10 @@ impl Engine {
                     .as_str()
                     .and_then(|e| serde_json::from_str(e).ok())
                     .unwrap_or(json!({}));
+                // What was attached is shown by name and size, never its contents.
+                if let Some(e) = l["extra"].as_object_mut() {
+                    e.remove("attached");
+                }
                 let tid = l["task_id"].as_i64().unwrap_or(0);
                 if tid != 0 {
                     l["name"] = name_of(tid);
@@ -377,7 +381,9 @@ impl Engine {
     pub fn room_say(self: &Arc<Self>, id: i64, body: &Value) -> R<Value> {
         self.require_consent()?;
         let text = body["text"].as_str().unwrap_or("").trim().to_string();
-        if text.is_empty() {
+        // Files and pictures go with the message, as with a task's (`composer.rs`): to the agents it is for.
+        let extra = composer::attachments_of(body)?;
+        if text.is_empty() && !extra.attached() {
             return Err(no(400, "say something: {\"text\": \"...\"}"));
         }
         if text.chars().count() > MAX_SAY {
@@ -428,7 +434,7 @@ impl Engine {
             "person",
             "room.say",
             &format!("room/{id}"),
-            json!({"text": clip(&text, 4000), "to": to}),
+            json!({"text": clip(&text, 4000), "to": to, "attachments": extra.shown()}),
         )
         .map_err(|e| {
             no(
@@ -438,7 +444,12 @@ impl Engine {
         })?;
         {
             let _one = lock(&TURNING);
-            let line = self.room_line(id, "person", 0, &text, json!({"to": to}))?;
+            let mut said = json!({"to": to});
+            if extra.attached() {
+                said["attachments"] = extra.shown();
+                said["attached"] = extra.stored();
+            }
+            let line = self.room_line(id, "person", 0, &text, said)?;
             let room = self.room_row(id)?;
             let mut queue = Self::room_queue(&room);
             for t in &to {
@@ -523,8 +534,8 @@ impl Engine {
         let left = room["turns_left"].as_i64().unwrap_or(0);
         if queue.is_empty() || left <= 0 {
             if !queue.is_empty() {
-                let _ = self.room_line(id, "workroom", 0,
-                    &format!("Stopped after {MAX_ROUND_TURNS} answers to one message. Write again to go on."), json!({"kind": "capped"}));
+                // The line is emptied first: a page that reads the room between the two sees no round that says it
+                // stopped while agents still wait in line.
                 let _ = self.db(|c| {
                     db::exec(
                         c,
@@ -532,6 +543,8 @@ impl Engine {
                         params![id],
                     )
                 });
+                let _ = self.room_line(id, "workroom", 0,
+                    &format!("Stopped after {MAX_ROUND_TURNS} answers to one message. Write again to go on."), json!({"kind": "capped"}));
                 self.room_changed(id);
             }
             return;
@@ -591,11 +604,12 @@ impl Engine {
             });
             return;
         };
-        let told = self.room_catch_up(id, &room, me, &members);
+        let (told, extra) = self.room_catch_up(id, &room, me, &members);
         let by = format!("room:{id}");
-        let started = self
-            .worktree_and_session(next, "person")
-            .and_then(|sid| self.begin_turn(sid, &told, &by).map(|turn| (sid, turn)));
+        let started = self.worktree_and_session(next, "person").and_then(|sid| {
+            self.begin_turn_with(sid, &told, &by, extra)
+                .map(|turn| (sid, turn))
+        });
         match started {
             Ok((_, turn)) => {
                 let seen = self
@@ -645,8 +659,14 @@ impl Engine {
     }
 
     /// What an agent is told when its turn comes: who is in the room, what was said since it last spoke, and how
-    /// to hand a question on.
-    fn room_catch_up(&self, id: i64, room: &Value, me: &Value, members: &[Value]) -> String {
+    /// to hand a question on; and the files and pictures the person sent it since then, which go with the turn.
+    fn room_catch_up(
+        &self,
+        id: i64,
+        room: &Value,
+        me: &Value,
+        members: &[Value],
+    ) -> (String, composer::Extra) {
         let seen = me["seen"].as_i64().unwrap_or(0);
         let lines = self
             .db(|c| {
@@ -661,13 +681,43 @@ impl Engine {
         // A word drawn for this telling marks whose each line is. An agent writes its own line's text and cannot know
         // the word, so it cannot end its words early and go on as the person, or as a teammate.
         let mark = super::messages::fresh_mark(&me["task_id"].to_string());
+        // The person's files, from the lines that were for this agent; the newest are kept when there are more than
+        // one message takes.
+        let mut extra = composer::Extra::default();
+        for l in &lines {
+            let e: Value = l["extra"]
+                .as_str()
+                .and_then(|e| serde_json::from_str(e).ok())
+                .unwrap_or(Value::Null);
+            let for_me = e["to"]
+                .as_array()
+                .is_some_and(|to| to.contains(&me["task_id"]));
+            if l["who"] == "person" && for_me && e.get("attached").is_some() {
+                extra.add(composer::Extra::from_stored(&e["attached"]));
+            }
+        }
+        extra.keep_newest(composer::MAX_ATTACHMENTS);
         let said: Vec<String> = lines
             .iter()
             .filter(|l| l["task_id"] != me["task_id"])
             .map(|l| {
                 let text = l["text"].as_str().unwrap_or("");
                 if l["who"] == "person" {
-                    room_told(None, text, &mark)
+                    // The names of what came with the line, so a line of a picture alone still says something.
+                    let names: Vec<String> = l["extra"]
+                        .as_str()
+                        .and_then(|e| serde_json::from_str::<Value>(e).ok())
+                        .and_then(|e| e["attachments"].as_array().cloned())
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|a| a["name"].as_str().map(str::to_string))
+                        .collect();
+                    if names.is_empty() {
+                        room_told(None, text, &mark)
+                    } else {
+                        let with = format!("{text}\n(Attached: {})", names.join(", "));
+                        room_told(None, with.trim_start(), &mark)
+                    }
                 } else {
                     let who = members
                         .iter()
@@ -722,7 +772,7 @@ impl Engine {
              their handle; they answer after you. If you have nothing to add, say so in a few words.",
             me["name"].as_str().unwrap_or("")
         ));
-        out
+        (out, extra)
     }
 
     /// A turn of a room's agent has ended: its answer goes into the room, the teammates it @mentions are asked next,

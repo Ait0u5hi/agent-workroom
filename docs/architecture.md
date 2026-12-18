@@ -95,6 +95,20 @@ copy of your files. What it wrote comes back through one checked path, and you r
    not run: that is not a failure.
    The check runs on a task's work only, never on a branch of your own, and nothing is merged or refused because of
    its result.
+   By default the agent program ends with its turn, so nothing of the agent runs between turns. With
+   `agent.warm_minutes` set ([agents.md](agents.md#keeping-agents-ready-between-turns)), a program whose turn went
+   well is kept for the next turn of the same session instead, held still: before the work copy is read back, every
+   process of the sandbox is stopped with `SIGSTOP`, which no process can catch or ignore (`fence/src/pause.rs`).
+   Behind bubblewrap the process tree is the whole sandbox (a process namespace of its own, and no namespace can be
+   made inside it), so nothing there writes the work copy while it is read back, reaches the network, or runs at all
+   until the next turn lets it go on. The rules are asked at every request as in any turn, and the sign-in is taken
+   out between turns as it is after any turn (an ACP agent is not shown it again: its conversation is open). The
+   program goes on only for a turn started with every same word, rules, model, thinking level and mode, in the same
+   conversation, in the same sandbox; anything else ends it and starts one afresh. It also ends with its sandbox
+   (a change of the settings it was made from, the branch moved by anything but the agent's own commit, `Update from
+   main`, Finish, discard, a restart), when the turn that kept it failed after all, after the minutes set unused, and
+   when more than four are kept (`engine/warm.rs`). A unit test in `fence/src/pause.rs` and
+   `crates/workroom/tests/flow_warm_turns.py` hold that a held sandbox writes nothing.
 7. You read the diff, and merge it or discard it. Workroom runs no review of its own: an agent that reviews is a step
    of a workflow the person writes ([workflows.md](workflows.md)), an agent like any other, with no boundary of its
    own.

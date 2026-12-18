@@ -353,29 +353,27 @@ impl Engine {
                 .filter(|s| !s.is_empty() && !chat),
         )?;
         let id = self.db(|c| {
-            db::insert(
-                c,
+            let tx = c.unchecked_transaction().map_err(|e| format!("database: {e}"))?;
+            let id = db::insert(
+                &tx,
                 "INSERT INTO tasks (project_id, title, prompt, state, model, effort, mode, kind, named_agent, agent_name, agent_notes, org, org_name, org_notes, created_ts, \
                  workflow, workflow_sha, step, visits, parent_id, source, agent_tools, agent_messages, goal, goal_name, goal_notes) \
                  VALUES (?1, ?2, ?3, 'new', ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
                 params![project_id, title, prompt, model, effort, mode, kind, named_id, agent_name, agent_notes, org.id, org.name, org.notes, now(),
                     placed.id, placed.sha, placed.step, placed.visits, made.as_ref().map_or(0, |m| m.parent),
                     made.as_ref().map_or("", |m| m.source), agent_tools, agent_messages, goal_id, goal_name, goal_notes],
-            )
-        })?;
-        if attached.attached() {
-            let stored = attached.stored().to_string();
-            if let Err(e) = self.db(|c| {
+            )?;
+            if attached.attached() {
+                let stored = attached.stored().to_string();
                 db::exec(
-                    c,
+                    &tx,
                     "INSERT INTO task_attachments (task_id, extra) VALUES (?1, ?2)",
                     params![id, stored],
-                )
-            }) {
-                let _ = self.db(|c| db::exec(c, "DELETE FROM tasks WHERE id = ?1", params![id]));
-                return Err(e);
+                )?;
             }
-        }
+            tx.commit().map_err(|e| format!("database: {e}"))?;
+            Ok(id)
+        })?;
         let mut detail = json!({"project": project_id, "title": title, "prompt": clip(&prompt, 4000), "model": model, "effort": effort, "mode": mode, "kind": agent.kind.word(), "account": agent.id});
         if attached.attached() {
             // Their names and sizes; never their contents.
@@ -863,11 +861,19 @@ impl Engine {
                     self.emit(task_id, 0, "note", note);
                 }
                 // Off the update's path, whatever it brought: a note follows when the base is behind its remote.
-                None => self.look_at_base_remote(task_id, 0, base_remote::Look::Update),
+                None => self.look_at_base_remote(
+                    task_id,
+                    0,
+                    if matches!(outcome, worktree::Updated::UpToDate) {
+                        base_remote::Look::UpdateUpToDate
+                    } else {
+                        base_remote::Look::Update
+                    },
+                ),
             }
             match outcome {
                 worktree::Updated::UpToDate => {
-                    self.emit(task_id, 0, "note", json!({"text": format!("The task's branch already has everything from {base}.")}));
+                    self.emit(task_id, 0, "note", json!({"text": format!("The task's branch already has everything from this project's {base}.")}));
                     return self.task_view(task_id);
                 }
                 worktree::Updated::Merged(sha) => {
@@ -1129,6 +1135,8 @@ impl Engine {
     pub(super) fn drop_live(&self, sid: i64, empty: bool) {
         let live = lock(&self.live).remove(&sid);
         if let Some(live) = live {
+            // A program kept ready for its next turn ends with its sandbox.
+            warm::end_kept(&live);
             lock(&live.fence).stop();
         }
         if empty {

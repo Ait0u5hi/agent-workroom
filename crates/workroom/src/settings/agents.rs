@@ -444,6 +444,8 @@ pub struct Agents {
     pub messages_reach: &'static str,
     /// `agent.quiet_minutes`, in seconds: how long a turn may go without a line from its agent; 0 for never.
     pub quiet_secs: u64,
+    /// `agent.warm_minutes`, in seconds: how long an agent's program is kept ready after its turn; 0 for not at all.
+    pub warm_secs: u64,
     /// `backup.keep`: how many daily backups are kept; 0 makes none.
     pub backup_keep: usize,
     /// The accounts an item moves along when its account reaches its usage limit ([`FALLBACK`]).
@@ -497,6 +499,7 @@ impl Agents {
             hooks_run: settings.hooks_run(),
             messages_reach: settings.messages_reach(),
             quiet_secs: settings.quiet_secs(),
+            warm_secs: settings.warm_secs(),
             backup_keep: settings.backup_keep(),
             fallback: settings.fallback(),
             orgs,

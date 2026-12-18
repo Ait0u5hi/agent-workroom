@@ -29,6 +29,8 @@ pub(super) enum Look {
     Start,
     /// Update from the base just brought the base into the task's branch.
     Update,
+    /// Update from the base found the task already had the project's local base.
+    UpdateUpToDate,
 }
 
 /// The note a task gets when its project's `base` is `n` commits behind `branch` of `remote`.
@@ -39,10 +41,13 @@ fn behind_words(look: Look, base: &str, remote: &str, branch: &str, n: u64) -> S
     );
     match look {
         Look::Start => format!(
-            "{head} The work starts from the older copy; update the project's {base} to start from the newest."
+            "{head} The work starts from the older copy; Update {base} moves the project's {base} forward and updates this task too."
         ),
         Look::Update => format!(
-            "{head} The update brought in the older copy; update the project's {base}, then update the task again for the newest."
+            "{head} The update brought in the older copy; Update {base} moves the project's {base} forward and updates this task too."
+        ),
+        Look::UpdateUpToDate => format!(
+            "{head} This task already matches this project's older {base}; Update {base} moves the project's {base} forward and updates this task too."
         ),
     }
 }
@@ -372,9 +377,17 @@ mod tests {
         assert_eq!(
             behind_words(Look::Start, "main", "origin", "main", 753),
             "This project's main is 753 changes behind origin's main (fetched just now). The work starts from the \
-             older copy; update the project's main to start from the newest."
+             older copy; Update main moves the project's main forward and updates this task too."
         );
-        assert!(behind_words(Look::Update, "dev", "up", "release/2", 1)
-            .starts_with("This project's dev is 1 change behind up's release/2 (fetched just now). The update"));
+        assert_eq!(
+            behind_words(Look::Update, "dev", "up", "release/2", 1),
+            "This project's dev is 1 change behind up's release/2 (fetched just now). The update brought in the \
+             older copy; Update dev moves the project's dev forward and updates this task too."
+        );
+        assert_eq!(
+            behind_words(Look::UpdateUpToDate, "main", "origin", "main", 9),
+            "This project's main is 9 changes behind origin's main (fetched just now). This task already matches \
+             this project's older main; Update main moves the project's main forward and updates this task too."
+        );
     }
 }

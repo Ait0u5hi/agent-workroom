@@ -3,21 +3,21 @@
 // opens the dialog on the person's projects with what was said in the chat.
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useRef, useState, type DragEvent } from "react";
+import { useEffect, useRef, useState } from "react";
 import { act, api } from "../lib/api";
 import { queryClient } from "../lib/query";
 import { loadState, useAppState } from "../lib/appState";
 import { byId, hide, show, useOpen } from "../lib/overlay";
-import { Bot, Cpu, FolderGit2, MessageSquare, Paperclip, ShieldCheck, Target, Users } from "lucide-react";
+import { Bot, Camera, Cpu, FolderGit2, MessageSquare, Paperclip, ShieldCheck, Target, Users } from "lucide-react";
 import { Choose, type Option } from "../lib/Choose";
 import { go } from "../lib/route";
 import { useAllGoals } from "../lib/goals";
 import { modelsOf } from "../task/chatView";
-import { attachWords, chipLetters, filesIn, MAX_ATTACH, readAttachment, wireOf, type Picked } from "../chat/attach";
+import { attachWords } from "../chat/attach";
+import { Chips, useHeld } from "../chat/AttachChips";
+import { pasteKeys, shortcutWords } from "../chat/screenshot";
 import { joinSpoken, stopDictation } from "../chat/dictation";
 import { MIC_ROUND, MicButton } from "../chat/MicButton";
-import { toast } from "../shell/toast";
-import { newId } from "@/components/workbench/id";
 
 // The choices on file edits for a new task, as the person's rules leave them.
 export const editsOptions = (rule: string): Option[] => (rule === "allow" ? [["accept-edits", "Allowed by your rules", "Your rules let agents change files without asking"]]
@@ -173,8 +173,6 @@ export function NewTask({ el }: { el: HTMLElement }) {
   const [goal, setGoal] = useState("");
   const [carry, setCarry] = useState<Carry | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
-  // Files and pictures attached to the prompt, read as the reply box reads them (chat/attach.ts).
-  const [files, setFiles] = useState<{ key: string; p: Picked }[]>([]);
   const picker = useRef<HTMLInputElement>(null);
   const projects: any[] = st?.projects ?? [];
   const options: Option[] = [...(carry ? [] : [CHAT_OPTION]), ...projectOptions(projects)];
@@ -208,7 +206,7 @@ export function NewTask({ el }: { el: HTMLElement }) {
     const take = () => {
       if (asked.project) setProject(asked.project);
       if (asked.n !== seen.current) {
-        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry ?? null); setMissing(null); setFiles([]);
+        seen.current = asked.n; setMode(""); setNamed(""); setGoal(asked.goal ?? ""); setCarry(asked.carry ?? null); setMissing(null); held.clear();
         // A chat carried into a task keeps the agent it ran as, where the project offers it.
         if (asked.carry) { setPrompt(asked.carry.prompt); setTitle(asked.carry.title); setKind(asked.carry.kind ?? ""); }
       }
@@ -220,21 +218,8 @@ export function NewTask({ el }: { el: HTMLElement }) {
   }, []);
   const modeNow = modeOf(edits, mode);
   const images = takesImages(st, chosen, namedNow ? (namedNow.account || namedNow.kind) : kind);
-  // From the file chooser, a paste or a drop: each is read, and what cannot go is said in a toast.
-  const take = async (list: File[]) => {
-    for (const file of list) {
-      let p: Picked;
-      try { p = await readAttachment(file, images); } catch (e) { toast((e as Error).message, true); continue; }
-      // The key is made here, not in the updater: the browser has no randomUUID on a plain-http address that is not
-      // localhost, and StrictMode runs an updater twice. newId works in every context.
-      const key = newId();
-      setFiles((now) => {
-        if (now.length >= MAX_ATTACH) { toast(`A task's prompt takes at most ${MAX_ATTACH} files and pictures.`, true); return now; }
-        return [...now, { key, p }];
-      });
-    }
-  };
-  const dropping = (e: DragEvent) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } };
+  // Files and pictures attached to the prompt: from the file chooser, a paste, a drop or a screenshot.
+  const held = useHeld("A task's prompt");
   const create = async () => {
     stopDictation();
     // Refused here, before anything is made: the field is focused at its end, where the words go.
@@ -247,10 +232,10 @@ export function NewTask({ el }: { el: HTMLElement }) {
     }
     const body = chat ? { title: title.trim(), prompt, ...agentModelBody(st, chosen, kind, model), mode: modeNow }
       : { ...taskBody(st, chosen, { prompt, title, kind, model, mode: modeNow }), from_chat: carry?.from, ...(namedNow ? { agent: namedNow.id, kind: namedNow.kind } : {}), ...(goalNow ? { goal: goalNow } : {}) };
-    const attachments = files.length ? { attachments: files.map((f) => wireOf(f.p)) } : {};
+    const attachments = held.files.length ? { attachments: held.wire() } : {};
     const t = await act(() => api("POST", chat ? "/api/chats" : "/api/tasks", { ...body, ...attachments }), null);
     if (!t) return;
-    setTitle(""); setPrompt(""); setCarry(null); setFiles([]); hide("task-dialog");
+    setTitle(""); setPrompt(""); setCarry(null); held.clear(); hide("task-dialog");
     await loadState().catch(() => {});
     go(`task-${t.id}`);
   };
@@ -260,27 +245,20 @@ export function NewTask({ el }: { el: HTMLElement }) {
       <p id="task-dialog-help" className="dim small">{carry ? "Pick the project. The prompt holds what was said in the chat: say what to do now at its end."
         : chat ? "Ask an agent anything, with no project. It works in a scratch folder of its own, in the sandbox. A chat that turns into work can become a task on a project later."
         : "A task is a prompt plus a project. You watch it, answer what it asks, then read the change."}</p>
-      <div id="task-form" className="stack" onDragOver={dropping} onDrop={(e) => { const list = filesIn(e.dataTransfer); if (!list.length) return; e.preventDefault(); void take(list); }}>
+      <div id="task-form" className="stack" onDragOver={held.onDragOver} onDrop={held.onDrop}>
         <label className="field">{chat ? "What do you want to ask?" : "What should the agent do?"}<textarea id="task-prompt" placeholder={chat ? "Ask or describe anything" : "Describe the work"} value={prompt}
           aria-invalid={missing ? true : undefined} aria-describedby={missing ? "task-prompt-missing" : undefined} onChange={(e) => { setPrompt(e.target.value); setMissing(null); }}
-          onPaste={(e) => { const list = filesIn(e.clipboardData); if (!list.length) return; e.preventDefault(); void take(list); }} /></label>
+          onPaste={held.onPaste} /></label>
         {missing ? <p id="task-prompt-missing" role="alert" className="text-xs font-medium text-destructive">{missing}</p> : null}
         <input ref={picker} id="task-file" type="file" multiple hidden tabIndex={-1} aria-label="Files or pictures to attach"
-          onChange={(e) => { const list = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; void take(list); }} />
+          onChange={(e) => { const list = [...(e.currentTarget.files ?? [])]; e.currentTarget.value = ""; void held.take(list); }} />
         <div className="row">
           <button id="task-attach" type="button" title={attachWords(images)} onClick={() => picker.current?.click()}><Paperclip className="size-4" aria-hidden="true" />Attach files</button>
+          <button id="task-shot" type="button" title={`Take a screenshot of a window or screen and attach it. Or: ${shortcutWords()}.`} onClick={() => void held.screenshot()}><Camera className="size-4" aria-hidden="true" />Screenshot</button>
           <MicButton id="task-mic" side="bottom" align="start" className={`${MIC_ROUND} border border-border`} onWords={(t) => { setPrompt((p) => joinSpoken(p, t)); setMissing(null); }} />
-          <span className="dim small">{files.length ? attachWords(images) : "You can also paste or drop files here."}</span>
+          <span className="dim small">{held.files.length ? attachWords(images) : `You can also paste a screenshot (${pasteKeys()}) or drop files here.`}</span>
         </div>
-        <div id="task-chips" className="cm-chips" hidden={!files.length}>
-          {files.map(({ key, p }) => (
-            <span key={key} className="cm-chip" title={p.name}>
-              {p.url ? <img src={p.url} alt="" /> : <span className="ic">{chipLetters(p.name)}</span>}
-              <span className="nm">{p.name}</span>
-              <button type="button" aria-label={`Take ${p.name} off the prompt`} onClick={() => setFiles((now) => now.filter((f) => f.key !== key))}>×</button>
-            </span>
-          ))}
-        </div>
+        <Chips id="task-chips" files={held.files} onRemove={held.remove} off="the prompt" />
         <label className="field">{chat ? "Title (optional)" : "Title"}<input id="task-title" type="text" placeholder="A few words for the list" autoComplete="off" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <div className="row chips">
           <Choose id="task-project" name="task-project" label="Project" icon={chat ? MessageSquare : FolderGit2} value={chosen} onChange={setProject} options={options} />

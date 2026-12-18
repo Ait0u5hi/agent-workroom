@@ -14,8 +14,8 @@ mkdirSync(join(app, "node_modules/.cache"), { recursive: true });
 const out = mkdtempSync(join(app, "node_modules/.cache/web-lib-"));
 // `stubs`: for a file that imports other files of the page, what each of them is here instead ({ "./appState":
 // "export const getAppState = () => null;" }): the file is judged alone.
-async function load(name, stubs = {}) {
-  const source = readFileSync(join(app, "src/lib", `${name}.ts`), "utf8");
+async function load(name, stubs = {}, dir = "src/lib") {
+  const source = readFileSync(join(app, dir, `${name}.ts`), "utf8");
   let js = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;
   for (const [from, text] of Object.entries(stubs)) {
     const stub = `${name}-stub-${from.replace(/\W/g, "")}.mjs`;
@@ -133,6 +133,20 @@ try {
     const missing = [...used].filter((c) => !css.includes(`.${esc(c)}`));
     assert.ok(used.size > 10, `only ${used.size} found`);
     assert.deepEqual(missing, []);
+  });
+  const wbId = await load("id", {}, "src/components/workbench");
+  check("newId returns unique ids even when crypto.randomUUID is absent (plain-HTTP LAN origins)", () => {
+    const prev = globalThis.crypto?.randomUUID;
+    const desc = Object.getOwnPropertyDescriptor(globalThis.crypto, "randomUUID");
+    try {
+      Object.defineProperty(globalThis.crypto, "randomUUID", { value: undefined, configurable: true });
+      const a = wbId.newId();
+      const b = wbId.newId();
+      assert.ok(a && b && a !== b, `${a} vs ${b}`);
+    } finally {
+      if (desc) Object.defineProperty(globalThis.crypto, "randomUUID", desc);
+      else if (prev) Object.defineProperty(globalThis.crypto, "randomUUID", { value: prev, configurable: true });
+    }
   });
 } finally {
   rmSync(out, { recursive: true, force: true });
