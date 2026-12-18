@@ -118,6 +118,11 @@ pub(super) fn kept_then_again(
     value
 }
 
+/// Lets every kept answer go: a program was signed in, updated or installed from the page.
+pub(super) fn forget() {
+    kept().clear();
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

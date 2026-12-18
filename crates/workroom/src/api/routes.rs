@@ -213,6 +213,14 @@ pub(super) fn route(engine: &Arc<Engine>, req: &Request) -> R<Value> {
         ("POST", ["api", "accounts", id]) => engine.change_account(id, &body),
         ("POST", ["api", "accounts", id, "remove"]) => engine.remove_account(id),
         ("POST", ["api", "accounts", id, "offer"]) => engine.offer_account(id, &body),
+        // A program's own sign-in, update or install, run in a terminal of Workroom's own and shown on the page.
+        ("POST", ["api", "accounts", id, "run"]) => engine.start_program_run(id, &body),
+        ("GET", ["api", "program-runs"]) => engine.program_runs_view(),
+        ("GET", ["api", "program-runs", id]) => engine.program_run_view(id_of(id)? as u64),
+        ("POST", ["api", "program-runs", id, "input"]) => {
+            engine.program_run_input(id_of(id)? as u64, &body)
+        }
+        ("POST", ["api", "program-runs", id, "stop"]) => engine.program_run_stop(id_of(id)? as u64),
         // Budgets: limits of the person's own in the settings file, and what the meter holds.
         ("GET", ["api", "budgets"]) => engine.budgets_view(),
         ("POST", ["api", "budgets"]) => engine.add_budget(&body),

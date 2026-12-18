@@ -155,9 +155,9 @@ leads: a project of the settings file or one Workroom knows, and the other way r
 an account's login folder is not added as a project (nor started with git, whose first commit would take the sign-in); nor is one that holds a sign-in file set by hand (`agent.login_file`) or a kind's default one. It is not the kind's default folder, which is the kind's own account already, and two accounts cannot name the
 same login. It need not be there yet: the program makes it when you sign in.
 
-**Signing in is yours.** Workroom shows the command with the account's folder in it; you run it in your own terminal
-on the machine Workroom runs on. Workroom never opens, copies, collects or passes on a sign-in, for an account as for
-the default login. Whether an account is signed in is asked as the Agents page asks it (below), with the account's
+**Signing in is yours.** Accounts' "Sign in here" runs the program's own sign-in for that account in a terminal of
+Workroom's (below); or run the command it shows, with the account's folder in it, in your own terminal on the machine
+Workroom runs on. Workroom never copies, collects or passes on a sign-in, for an account as for the default login. Whether an account is signed in is asked as the Agents page asks it (below), with the account's
 variable set for that one command: `claude auth status` for Claude Code, and for Copilot CLI the shape of the
 account's own `config.json` (below).
 
@@ -434,9 +434,31 @@ A change is saved only when the whole file passes the checks it is read with; a 
 the file: `set key` and its other names are refused, pointing at `workroom config account ID key` (above). A new
 account is made in a text editor (`workroom config path` says where the file is), over the API, or in the page's
 Accounts view, which lists every account with its sign-in, key or server and what it reports, adds, changes and
-removes them through the same requests, shows a sign-in's command to run in your own terminal (it asks for no
-password), and sets or removes a key in a password field (the key is not shown again). A running Workroom reads
-the file again when it changes.
+removes them through the same requests, signs a login in (below) or shows its command to run in your own terminal (it
+asks for no password), and sets or removes a key in a password field (the key is not shown again). A running
+Workroom reads the file again when it changes.
+
+**Sign in, update and install from the page.** A login's row has "Sign in here" while it is not signed in, and
+"Sign in again" and "Update" in its menu; a program that is not on this machine has "Install", where its maker gives
+a one-line installer, or a link to its maker's page. Each runs the program's own command, from a fixed list
+(`POST /api/accounts/ID/run` with `what` = `sign_in`, `update` or `install`), never words from the page:
+
+| Program | Sign in | Update | Install |
+|---|---|---|---|
+| Claude Code | `claude auth login` | `claude update` | `curl -fsSL https://claude.ai/install.sh \| bash` |
+| Antigravity CLI | `agy login --no-browser` | `agy update` | none: a link to its install page |
+| Copilot CLI | `copilot login --device-code` | `copilot update` | `curl -fsSL https://gh.io/copilot-install \| bash` |
+
+It runs on the machine Workroom runs on, outside the sandbox, as you, with Workroom's environment and the account's
+folder variable, in a terminal of its own with no display, so it signs in as over SSH: it prints a link and a code,
+and you open the link in your own browser. A dialog shows what it prints (the terminal's colour codes taken out, the
+link as a button) and a line to type back what it asks: the code the browser shows (Claude Code, Antigravity CLI), or
+Copilot's "Store token in plaintext config file? (y/N)" on a machine with no keyring. Stop ends it; it is stopped
+after 15 minutes. What it prints stays in Workroom's memory (the last 400 lines, for an hour), never in the record or a
+file; the record has `account.program_run` (what ran, for which account) and `account.program_run_end` (its exit
+code). `GET /api/program-runs` and `/api/program-runs/ID` show runs, `POST /api/program-runs/ID/input` (`text`) types
+a line, `POST /api/program-runs/ID/stop` stops one. One run of an account's sign-in (or update) at a time: asking again
+while it runs gives the same run.
 
 Not there yet: a key in the system's
 keyring, a provider whose API is not Anthropic's, an account as the agent a whole project runs (`agent.kind` names a kind), and

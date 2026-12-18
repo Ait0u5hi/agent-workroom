@@ -249,6 +249,68 @@ fn a_browser_signs_in_with_the_password_and_its_session_ends_when_the_password_c
     assert!(!gate.signed_in(&with, &hash, t0), "signed out");
 }
 
+/// A restart (an update, a deploy) does not sign a browser out: the session is kept beside the password, as the
+/// SHA-256 of its token and never the token, readable by its owner alone. Signing out, or a changed password, still
+/// ends it after a restart.
+#[test]
+fn a_sign_in_outlives_a_restart_and_the_kept_file_holds_no_token() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("workroom-gate-keep-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let settings_file = dir.join("config.toml");
+    let hash = password::hash("the page password").unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
+    let token = Gate::new(Some(settings_file.clone()))
+        .sign_in("the page password", &hash, "192.0.2.1", now)
+        .unwrap();
+    let kept = password::sessions_file_for(Some(&settings_file)).unwrap();
+    let text = std::fs::read_to_string(&kept).unwrap();
+    assert_eq!(text.lines().count(), 1);
+    assert!(
+        !text.contains(&token),
+        "the token itself is never written down"
+    );
+    assert_eq!(
+        std::fs::metadata(&kept).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+
+    let with = Request::with_cookie(&token);
+    let restarted = Gate::new(Some(settings_file.clone()));
+    assert!(
+        restarted.signed_in(&with, &hash, now),
+        "still signed in after a restart"
+    );
+    let other = password::hash("a new page password").unwrap();
+    assert!(
+        !restarted.signed_in(&with, &other, now),
+        "a changed password still ends it"
+    );
+    assert!(
+        !restarted.signed_in(&with, &hash, now + SESSION_SECS),
+        "it still lasts a week"
+    );
+
+    restarted.sign_out(&with);
+    assert!(
+        !Gate::new(Some(settings_file.clone())).signed_in(&with, &hash, now),
+        "signing out is kept too"
+    );
+
+    // A line that does not read, or a session that has ended, is passed over.
+    std::fs::write(
+        &kept,
+        format!("not a line\n{} 5 {}\n", "ab".repeat(32), "cd".repeat(32)),
+    )
+    .unwrap();
+    assert!(!Gate::new(Some(settings_file)).signed_in(&with, &hash, now));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 #[test]
 fn wrong_passwords_are_checked_only_so_often() {
     let gate = Gate::new(None);
