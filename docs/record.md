@@ -59,6 +59,8 @@ prints it as it is. Another document that names an action names one of these.
 | `settings.mcp.remove` | removed the tool {id} | Workroom |
 | `settings.mcp.grants_dropped` | took out the "always allow" answers of the tool {id}, changed in the settings file | Workroom |
 | `account.key.set` | kept a key for the account {account} | Workroom |
+| `account.program_run` | ran {command} for the account {account} from the page | Workroom |
+| `account.program_run_end` | the {what} run of the account {account} ended (exit code {exit_code}) | Workroom |
 | `account.key.remove` | removed the key of the account {account} | Workroom |
 | `account.rest` | the account {account} reached its usage limit and rests | Workroom |
 | `named_agent.add` | added the agent {name} | Workroom |

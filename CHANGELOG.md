@@ -13,6 +13,17 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
   settings, conversation), with its sandbox (`Update from main`, Finish, discard, a restart, the branch moved by hand),
   when its turn failed after all, after the minutes set unused, and past four kept at once. The record has
   `agent.kept_ready`, and `turn.end` says `kept_ready`.
+- A page sign-in now outlives a restart of Workroom (an update or a deploy): sessions are kept in `page-sessions`,
+  beside the password and readable by its owner alone, as a SHA-256 of each token, never the token. Before, every
+  restart signed every browser on another machine out. This reverses "a session ends when the program stops".
+  Setting or clearing the password still signs every browser out.
+- Sign in, update and install agent programs from Accounts. "Sign in here" runs the program's own sign-in (`claude
+  auth login`, `agy login --no-browser`, `copilot login --device-code`) in a terminal Workroom runs on its machine: a
+  dialog shows the link and code it prints, and takes what it asks back (a code to paste, Copilot's yes to keep the
+  token in its file). A login's menu has Update (the program's own updater), and a program not on the machine has
+  Install (its maker's one-line installer) or a link to its maker's page. Only these fixed commands run; what they
+  print is kept in memory, not in the record, which has that a run started and how it ended.
+
 - A command for after Finish that did not end well has Run it again in the task's conversation: once the cause is
   fixed, the project's command runs again on the merge of the task's last Finish, without finishing anything again.
   Agents are now told that git reads the task's history read-only there (and not to commit, branch or push), and what

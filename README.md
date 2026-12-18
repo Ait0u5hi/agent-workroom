@@ -180,7 +180,9 @@ Open it on your phone or laptop, choose a password, and that browser is signed i
 sign-in page; your own browser on the machine still does not. `workroom password set` chooses or changes it from the
 terminal instead, `workroom password clear` removes it and signs every browser out, and `workroom password status` says
 whether one is set. `workroom config set host 0.0.0.0` keeps the address for every start. The password is kept as a
-hash in `page-password`, beside the settings file.
+hash in `page-password`, beside the settings file. A sign-in lasts a week and outlives a restart of Workroom (an update
+or a deploy): `page-sessions`, beside it, keeps a SHA-256 of each session's token, never the token itself. Setting or
+clearing the password signs every browser out.
 
 Wrong passwords are counted for each address they come from: five in a minute or 30 in an hour, and that address
 waits; 300 an hour from all addresses together, and every sign-in waits. Until a browser has signed in, a request may

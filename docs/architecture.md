@@ -277,8 +277,11 @@ An account (`agent/src/accounts.rs`, `engine/accounts.rs`) is an agent program w
 written in the settings file; each kind's default login is one without being written. An account of an open ACP agent
 (`acp`) is a named profile of a program Workroom does not know: its program, words, network list and sign-in file are
 its own, and it is given nothing that the settings set for `agent.kind = "acp"`. Workroom keeps to four things
-about them. It never opens, copies, collects or passes on a sign-in: a person signs an account in with the program's
-own command in their own terminal, and to ask "am I signed in?" Workroom sets the account's folder
+about them. It never copies, collects or passes on a sign-in: a person signs an account in with the program's
+own command, in their own terminal or in one Workroom runs for them from Accounts (`engine/program_runs.rs`: the
+program's fixed sign-in, update or install words only, on this machine, outside the sandbox, with no display so it
+prints a link and a code; what it prints is kept in memory, not in the record or a file), and to ask "am I signed
+in?" Workroom sets the account's folder
 (`CLAUDE_CONFIG_DIR`, `COPILOT_HOME`) for that one run of the program. A task runs as the account it was made for or
 not at all: its sandbox is shown that account's sign-in file, in the same place and behind the same wall as the default
 login's, and a task whose account is gone does not start with another login. Every agent, whichever account it runs
