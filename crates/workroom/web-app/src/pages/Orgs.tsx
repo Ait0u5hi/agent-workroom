@@ -1,7 +1,7 @@
 // Organizations: folders of agents, their standing notes and workflows of your own. Each is a card with what it holds
 // and what is wrong with its files; one is open at a time (the side column's switcher), and each project is in one.
 // Workroom decides nothing about the work an organization does: the words here say what it is for, never how to work.
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { AlertTriangle, ArrowRight, Bot, Building2, FolderGit2, FolderPlus, Pencil, Plus, Trash2, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -14,11 +14,13 @@ import { logAction } from "@/components/workbench/log";
 import { cn } from "@/lib/utils";
 import { Field, FormDialog, NAME_FIRST, TextInput } from "@/components/app/form";
 import { act, api } from "../lib/api";
-import { useAppState } from "../lib/appState";
+import { reloadSoon, useAppState } from "../lib/appState";
 import { isChatProject } from "../lib/chats";
 import { setOrg, useOrg, useOrgs, type Org } from "../lib/org";
 import { queryClient } from "../lib/query";
 import { go, place } from "../lib/route";
+import { againWorkflows, type Listed } from "../lib/workflows";
+import { toast } from "../shell/toast";
 import { openProjectDialog } from "../views/AddProject";
 import { Page } from "./Page";
 
@@ -142,19 +144,73 @@ function OrgDialog({ draft, onClose }: { draft: Draft | null; onClose: () => voi
   );
 }
 
+// A project that names a workflow for its new tasks cannot take it along to another organization: the program refuses
+// a move to one that has no such workflow, as no task of it could be made there. The move asks which of that
+// organization's workflows its new tasks get, or none (that organization's default), and names it around the move: the
+// workflow is unset, the project moved, then the one picked named (the one it had is named again if the move is refused).
+type Moving = { id: number; name: string; to: string; toName: string; workflow: string };
+function MoveDialog({ moving, onClose }: { moving: Moving | null; onClose: () => void }) {
+  const q = useQuery<{ default: string; workflows: Listed[] }>({ queryKey: ["workflows", moving?.to ?? ""], enabled: !!moving,
+    queryFn: () => api("GET", `/api/orgs/${encodeURIComponent(moving?.to ?? "")}/workflows`) });
+  const list = (q.data?.workflows ?? []).filter((w) => w.ok);
+  const [pick, setPick] = useState("");
+  const [busy, setBusy] = useState(false);
+  // The same workflow, when the organization it goes to has one by that id; else none.
+  useEffect(() => setPick(list.some((w) => w.id === moving?.workflow) ? moving?.workflow ?? "" : ""), [moving, q.data]); // eslint-disable-line react-hooks/exhaustive-deps
+  const named = (id: string) => list.find((w) => w.id === id)?.name ?? id;
+  const options = [
+    { value: "", label: "None", description: q.data ? `${moving?.toName}'s default: ${named(q.data.default)}` : `${moving?.toName}'s default` },
+    ...list.filter((w) => !w.default).map((w) => ({ value: w.id, label: w.name ?? w.id, description: w.about || `${w.steps ?? 0} steps` })),
+  ];
+  const settings = (body: unknown) => api("POST", `/api/projects/${moving?.id}/settings`, body);
+  const move = async () => {
+    if (!moving || busy) return;
+    setBusy(true);
+    try {
+      await settings({ key: "workflow", unset: true });
+      try { await settings({ key: "org", value: moving.to }); } catch (e) {
+        await settings({ key: "workflow", value: moving.workflow }).catch(() => {});
+        throw e;
+      }
+      if (pick) await settings({ key: "workflow", value: pick });
+      toast(`Its next tasks are made in ${moving.toName}, with ${pick ? named(pick) : `its default workflow`}.`);
+      onClose();
+    } catch (e) { toast((e as Error).message, true); } finally {
+      setBusy(false);
+      again();
+      againWorkflows();
+      reloadSoon();
+    }
+  };
+  return (
+    <FormDialog id="org-move" submitId="org-move-go" open={moving !== null} onOpenChange={(o) => !o && onClose()} onSubmit={() => void move()} busy={busy} busyText="Moving…"
+      title={`Move ${moving?.name ?? ""} to ${moving?.toName ?? ""}`} submit="Move it"
+      description={`Its new tasks get the workflow ${moving?.workflow ?? ""}, which is not ${moving?.toName ?? ""}'s to give. Pick one of ${moving?.toName ?? ""}'s workflows for them, or none for its default. Tasks made before keep the workflow and organization they were made with.`}>
+      {q.isPending ? <LoadingRows rows={1} label="Reading its workflows" />
+        : q.error ? <ErrorState title="Its workflows could not be read" body={(q.error as Error).message} onRetry={() => void q.refetch()} />
+        : <Picker name="org-move-workflow" label="Workflow for its new tasks" options={options} value={pick} onChange={setPick} />}
+    </FormDialog>
+  );
+}
+
 // Which organization each project is in: one menu per project.
 function ProjectsIn({ orgs }: { orgs: OrgRow[] }) {
   const st = useAppState();
   const projects: { id: number; name: string; path: string; kind: string; org?: string }[] = (st?.projects ?? []).filter((p: { id: number }) => !isChatProject(st, p.id));
   const options = orgs.filter((o) => o.ok).map((o) => ({ value: o.id, label: o.name ?? o.id, description: o.about || undefined, icon: Building2 }));
   const orgOf = (id: number) => orgs.find((o) => o.projects.includes(id))?.id ?? "default";
+  const [moving, setMoving] = useState<Moving | null>(null);
   const move = async (id: number, org: string) => {
     if (org === orgOf(id)) return;
     const name = orgs.find((o) => o.id === org)?.name ?? org;
+    // A workflow the project names goes with it only where that organization has it: the move asks which instead.
+    const own = await api("GET", `/api/projects/${id}/settings`).then((s) => (s.workflow as string | null) ?? "").catch(() => "");
+    if (own) return setMoving({ id, name: projects.find((p) => p.id === id)?.name ?? "", to: org, toName: name, workflow: own });
     if (await act(() => api("POST", `/api/projects/${id}/settings`, { key: "org", value: org }), `Its next tasks are made in ${name}.`)) again();
   };
   return (
     <section id="org-projects" className="flex flex-col gap-3">
+      <MoveDialog moving={moving} onClose={() => setMoving(null)} />
       <div>
         <h2 className="text-balance font-display text-xl font-bold tracking-tight">Projects</h2>
         <p className="max-w-prose text-sm text-muted-foreground">

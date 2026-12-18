@@ -23,6 +23,92 @@ use crate::checks::{check, Check, Status};
 pub const FAIL_SPACE: u64 = 512 << 20;
 /// The clock thread looks every few seconds; one that has not looked for this long is stuck.
 pub const CLOCK_LATE_SECS: i64 = 120;
+/// While a look is under way, a part of it may take long (the daily tidy of many merged worktrees): one that has
+/// not got on for this long is stuck.
+pub const CLOCK_BUSY_SECS: i64 = 30 * 60;
+/// This many failed looks in a row (a part of a look stopped with an error each time) is a thread that does not do
+/// its work: `fail`. Fewer is `warn`: the next look may go through.
+pub const CLOCK_FAILED_LOOKS: i64 = 3;
+
+/// What the thread that looks at the clock (`intake.rs`) has done lately, for `clock:looked`.
+#[derive(Default)]
+pub(super) struct ClockSeen {
+    /// When it last got on: the thread was started, or a look began, or a part of one ended, or a look went through.
+    /// 0 before any of these.
+    stamped: AtomicI64,
+    /// When the look under way began; 0 between looks.
+    look_began: AtomicI64,
+    /// How many looks in a row stopped with an error.
+    failed: AtomicI64,
+}
+
+impl ClockSeen {
+    pub(super) fn stamp(&self, now: i64) {
+        self.stamped.store(now, Ordering::Relaxed);
+    }
+
+    pub(super) fn begin(&self, now: i64) {
+        self.look_began.store(now, Ordering::Relaxed);
+        self.stamp(now);
+    }
+
+    /// A look ended: through, or stopped with an error. One that failed does not count as getting on.
+    pub(super) fn end(&self, now: i64, ok: bool) {
+        self.look_began.store(0, Ordering::Relaxed);
+        if ok {
+            self.failed.store(0, Ordering::Relaxed);
+            self.stamp(now);
+        } else {
+            self.failed.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The check, and how many seconds since the thread last got on. `started` stands in for a thread that has not
+    /// been started yet.
+    pub(super) fn check(&self, now: i64, started: i64) -> (Check, i64) {
+        const CLOCK: &str = "clock:looked";
+        const WHO: &str = "the thread that starts schedules and resumes work after a usage limit";
+        let stamped = self.stamped.load(Ordering::Relaxed);
+        let late = now - if stamped == 0 { started } else { stamped };
+        let failed = self.failed.load(Ordering::Relaxed);
+        let began = self.look_began.load(Ordering::Relaxed);
+        let c = if failed > 0 {
+            check(
+                CLOCK,
+                if failed >= CLOCK_FAILED_LOOKS { Status::Fail } else { Status::Warn },
+                format!(
+                    "{WHO} failed its last {failed} look(s): a part of each stopped with an error (Workroom's log says which)"
+                ),
+                vec![],
+            )
+        } else if began != 0 && late <= CLOCK_BUSY_SECS {
+            check(
+                CLOCK,
+                Status::Pass,
+                format!(
+                    "{WHO} is in a look that began {} s ago, and got on {late} s ago",
+                    now - began
+                ),
+                vec![],
+            )
+        } else if late > CLOCK_LATE_SECS {
+            check(
+                CLOCK,
+                Status::Fail,
+                format!("{WHO} has not looked for {late} s"),
+                vec![],
+            )
+        } else {
+            check(
+                CLOCK,
+                Status::Pass,
+                format!("{WHO} looked {late} s ago"),
+                vec![],
+            )
+        };
+        (c, late)
+    }
+}
 /// Backups are made daily; when the newest is older than two days, one was missed.
 pub const BACKUP_LATE_SECS: i64 = 2 * 24 * 3600;
 
@@ -156,24 +242,7 @@ impl Engine {
         };
         add(disk, free.map_or(Value::Null, |n| json!(n)), "bytes");
 
-        const CLOCK: &str = "clock:looked";
-        let ticked = self.ticked.load(Ordering::Relaxed);
-        let late = now - if ticked == 0 { started } else { ticked };
-        let clock = if late > CLOCK_LATE_SECS {
-            check(
-                CLOCK,
-                Status::Fail,
-                format!("the thread that starts schedules and resumes work after a usage limit has not looked for {late} s"),
-                vec![],
-            )
-        } else {
-            check(
-                CLOCK,
-                Status::Pass,
-                format!("the thread that starts schedules and resumes work after a usage limit looked {late} s ago"),
-                vec![],
-            )
-        };
+        let (clock, late) = self.clock_seen.check(now, started);
         add(clock, json!(late), "s");
 
         const BACKUP: &str = "backup:recent";
@@ -253,5 +322,79 @@ impl Engine {
             "running_turns": running,
             "checks": checks,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A look that stops with an error every time is not a thread that looks: whatever it stamped before the error,
+    /// the check says so, `warn` at first and `fail` once it keeps failing; a look that goes through clears it.
+    #[test]
+    fn a_look_that_keeps_failing_is_not_a_pass() {
+        let seen = ClockSeen::default();
+        seen.stamp(1000);
+        for i in 0..CLOCK_FAILED_LOOKS {
+            let t = 1001 + i;
+            seen.begin(t);
+            seen.stamp(t);
+            seen.end(t, false);
+            let (c, late) = seen.check(t, 900);
+            assert_eq!(late, 0);
+            let want = if i + 1 >= CLOCK_FAILED_LOOKS {
+                Status::Fail
+            } else {
+                Status::Warn
+            };
+            assert_eq!(c.status, want, "{}", c.words);
+            assert!(c.words.contains("failed its last"), "{}", c.words);
+        }
+        seen.begin(2000);
+        seen.end(2001, true);
+        assert_eq!(seen.check(2002, 900).0.status, Status::Pass);
+    }
+
+    /// A look that is slow but gets on (each part stamps when it ends) passes past `CLOCK_LATE_SECS`, up to
+    /// `CLOCK_BUSY_SECS` since it last got on; between looks the short limit holds.
+    #[test]
+    fn a_slow_look_that_gets_on_is_not_stuck() {
+        let seen = ClockSeen::default();
+        seen.begin(1000);
+        let (c, late) = seen.check(1000 + CLOCK_LATE_SECS + 60, 0);
+        assert_eq!(
+            (c.status, late),
+            (Status::Pass, CLOCK_LATE_SECS + 60),
+            "{}",
+            c.words
+        );
+        assert!(c.words.contains("is in a look that began"), "{}", c.words);
+        seen.stamp(1500);
+        assert_eq!(seen.check(1500 + CLOCK_BUSY_SECS, 0).0.status, Status::Pass);
+        assert_eq!(seen.check(1501 + CLOCK_BUSY_SECS, 0).0.status, Status::Fail);
+        seen.end(5000, true);
+        assert_eq!(seen.check(5000 + CLOCK_LATE_SECS, 0).0.status, Status::Pass);
+        assert_eq!(seen.check(5001 + CLOCK_LATE_SECS, 0).0.status, Status::Fail);
+    }
+
+    /// The time until the first look counts from the thread's start, which a slow start of the engine (recovering
+    /// turns, workflows, rooms) comes before.
+    #[test]
+    fn a_slow_start_is_not_a_late_clock() {
+        let seen = ClockSeen::default();
+        let engine_began = 1000;
+        assert_eq!(
+            seen.check(engine_began + CLOCK_LATE_SECS + 30, engine_began)
+                .0
+                .status,
+            Status::Fail
+        );
+        seen.stamp(engine_began + CLOCK_LATE_SECS + 20);
+        assert_eq!(
+            seen.check(engine_began + CLOCK_LATE_SECS + 30, engine_began)
+                .0
+                .status,
+            Status::Pass
+        );
     }
 }

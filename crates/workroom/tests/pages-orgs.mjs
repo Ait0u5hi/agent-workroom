@@ -2,7 +2,8 @@
 // back, and an agent of it made, changed and removed there, each checked against what the API then holds; then both
 // pages at a phone's width.
 //   node pages-orgs.mjs WORKROOM [PICTURE-FOLDER]
-import { startWorkroom, sleep } from "./kitpage.mjs";
+import fs from "node:fs";
+import { git, startWorkroom, sleep } from "./kitpage.mjs";
 
 const w = await startWorkroom("pages-orgs");
 const { b, ok, get, post, answer, fits, pick } = w;
@@ -40,12 +41,25 @@ try {
   await b.until(`fetch('/api/orgs').then((r) => r.json()).then((v) => v.orgs.find((o) => o.id === '${ORG}')?.about === 'Keeps the notes of every visit')`, "the edit to be saved");
   ok(true, "Edit changes its line about it");
 
-  // Put the project in it, from the project's menu.
+  // Put the project in it, from the project's menu. The project names a workflow of the built-in organization for its
+  // new tasks, which the new one has not got: the move asks which of the new one's workflows they get, or none (its
+  // default), instead of being refused with a command to type.
   const pid = w.project.id;
+  await post("/api/orgs/default/workflows", { text: ["schema: 1", "id: check-by-me", "name: Check by me", "start: todo", "", "steps:",
+    "  - id: todo", "    name: To do", "    category: backlog", "  - id: done", "    name: Done", "    category: done", ""].join("\n") });
+  await post(`/api/projects/${pid}/settings`, { key: "workflow", value: "check-by-me" });
   await b.wait(`[data-project="${pid}"] .project-org button`, 5000);
   await pick(`[data-project="${pid}"] .project-org`, "Field notes desk");
+  await b.wait("#org-move-go", 10000); await b.until("/None/.test(document.querySelector('#org-move')?.innerText ?? '')", "its workflows", 10000).catch(() => {});
+  const asked = await b.text("#org-move");
+  ok(/Move .* to Field notes desk/.test(asked) && /check-by-me/.test(asked) && /None/.test(asked) && (await get("/api/state")).projects.find((p) => p.id === pid)?.org !== ORG,
+    "moving a project that names a workflow asks which of the new organization's workflows it gets first, and moves nothing yet", asked);
+  await b.click("#org-move-go");
   await b.until(`fetch('/api/state').then((r) => r.json()).then((s) => s.projects.find((p) => p.id === ${pid})?.org === '${ORG}')`, "the project to be in it");
-  ok((await orgOf(ORG)).projects.includes(pid), "a project's menu puts it in the organization", JSON.stringify(await orgOf(ORG)));
+  await b.gone("#org-move", 10000).catch(() => {});
+  const moved = await get(`/api/projects/${pid}/settings`);
+  ok((await orgOf(ORG)).projects.includes(pid) && moved.workflow === null && moved.org === ORG && !(await b.evaluate("!!document.querySelector('#org-move')")),
+    "Move it puts the project in the organization, its new tasks on that organization's default workflow", JSON.stringify({ org: moved.org, workflow: moved.workflow, now: moved.workflow_now }));
 
   // Open switches to it and goes to its agents.
   await b.click(`[data-org=${ORG}] .org-open`);
@@ -192,6 +206,32 @@ try {
   ok((await b.text(`${card} .ag-start-error`)) === "Hermes Agent could not start: a file it needs is missing"
     && await b.evaluate(`!document.querySelector('${card} .ag-start-output').open && /No such file or directory/.test(document.querySelector('${card} .ag-start-output pre').textContent)`),
     "a program that cannot start shows a short plain reason, with what it printed folded away", await b.text(card));
+
+  // A browser that has chosen no organization opens where the work is, worked out once for the visit: a turn that
+  // ends in another organization's project meanwhile does not move the page, nor close a new agent half written.
+  const repo2 = `${w.base}/repo2`;
+  fs.mkdirSync(repo2); git(repo2, "init", "-q", "-b", "main"); fs.writeFileSync(`${repo2}/README.md`, "# two\n"); git(repo2, "add", "-A"); git(repo2, "commit", "-q", "-m", "first");
+  const p2 = (await post("/api/projects", { path: repo2, start_tracking: false })).id;
+  const turnIn = async (project, title) => {
+    const t = (await post("/api/tasks", { project_id: project, title, prompt: "say done" })).id;
+    await post(`/api/tasks/${t}/start`);
+    for (let i = 0; i < 200 && (await get(`/api/tasks/${t}`)).task.state !== "idle"; i++) await sleep(150);
+  };
+  await turnIn(pid, "Note the visit");
+  await b.goto(w.url);
+  await b.evaluate("localStorage.removeItem('workroom.org')");
+  await b.reload();
+  await b.evaluate("location.hash = '#agents'");
+  await b.until("/Field notes desk/.test(document.querySelector('#org-switch')?.innerText ?? '')", "the organization where the work is", 15000).catch(() => {});
+  ok(/Field notes desk/.test(await b.text("#org-switch")), "with none chosen, the page opens on the organization of the project worked on last", await b.text("#org-switch"));
+  await b.click("#ag-new"); await b.wait("#ag-form", 5000);
+  await b.type("#ag-name", "Half written");
+  await turnIn(p2, "Tidy the other readme");
+  await sleep(1500);
+  ok(await b.evaluate("document.querySelector('#ag-form #ag-name')?.value === 'Half written'") && /Field notes desk/.test(await b.text("#org-switch")),
+    "a turn ending in another organization's project leaves the organization and the half-written agent as they were", await b.text("#org-switch"));
+  await b.evaluate("[...document.querySelectorAll('#ag-form button')].find((x) => x.innerText.trim() === 'Cancel')?.click()");
+  await b.gone("#ag-form", 5000).catch(() => {});
 
   // Removing the organization while the project is in it is refused in words; once the project is back, it goes.
   await w.open("orgs"); await b.wait(`[data-org=${ORG}] .org-remove`, 10000);

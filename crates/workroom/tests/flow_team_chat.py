@@ -1,6 +1,6 @@
 """The flow check's `team_chat` part, in a Workroom of its own: `flow.py WORKROOM --only team_chat` runs it alone.
 What the parts share is in flowlib.py."""
-import re, time
+import re, shutil, sqlite3, time
 from flowlib import check, idle, until, Workroom
 
 
@@ -16,7 +16,18 @@ def team_chat(base, others):
         h.ok("POST", "/api/orgs/default/agents", {"name": name, "kind": "claude", "instructions": f"{name.lower()}-rule"})
 
     def room_wait(rid, want, secs=40):
-        return until(lambda: [v for v in [h.ok("GET", f"/api/rooms/{rid}")] if want(v)], f"team chat {rid}", secs)[0]
+        seen = []
+
+        def look():
+            seen[:] = [h.ok("GET", f"/api/rooms/{rid}")]
+            return [v for v in seen if want(v)]
+        try:
+            return until(look, f"team chat {rid}", secs)[0]
+        except AssertionError as e:
+            # What the room said last, and where it stands, name what it waits for.
+            v = seen[0] if seen else {}
+            raise AssertionError(f"{e}; room said {said(v)[-3:] if v else None}, answering {v.get('answering')}, "
+                                 f"next {v.get('next')}") from None
 
     def said(v):
         return [(l["who"], l.get("name"), l["text"]) for l in v["lines"]]
@@ -112,6 +123,10 @@ def team_chat(base, others):
     check(status == 400 and "nobody in this team chat is @gamma" in got.get("error", "") and "@alpha, @beta" in got["error"]
           and status2 == 400 and status3 == 400 and len(h.ok("GET", f"/api/rooms/{rid}")["lines"]) == n,
           "a message to an agent who is not in the room, an empty one and a too long one are refused", str(got))
+    status, got = h.call("POST", f"/api/rooms/{rid}/say", {"text": "@alpha and @nobdy, then @Other: say hi"})
+    check(status == 400 and "nobody in this team chat is @nobdy or @other" in got.get("error", "")
+          and len(h.ok("GET", f"/api/rooms/{rid}")["lines"]) == n,
+          "a message to a member and to handles nobody has is refused, and the refusal names every unknown handle", str(got))
 
     # The person stops a round: the answer being written is stopped, and nobody else is asked.
     h.ok("POST", f"/api/rooms/{rid}/say", {"text": "sleep 30"})
@@ -152,3 +167,91 @@ def team_chat(base, others):
           "an answer cut by a restart is marked lost in the room", str(said(v)[-3:]))
     h.ok("POST", f"/api/rooms/{rid}/stop")
     h.wait(chats["beta"], idle, secs=60)
+
+    # An answer stopped from the agent's own chat is no answer: the room says it ended without one, and the
+    # teammate it @mentions in what it wrote so far is not asked.
+    n = len(h.ok("GET", f"/api/rooms/{rid}")["lines"])
+    # (The person's @beta is in code, so the message is to Alpha alone; the stand-in's last words carry it bare.)
+    h.ok("POST", f"/api/rooms/{rid}/say", {"text": "@alpha\nsay over to `@beta\nsay partial, over to @beta`\nsleep 30"})
+    room_wait(rid, lambda v: v["answering"] == "Alpha" and h.task(chats["alpha"])["task"]["state"] == "working")
+    h.wait(chats["alpha"], lambda t: any("partial" in str(e["data"]) for e in t["events"] if e["kind"] != "prompt"))
+    h.ok("POST", f"/api/tasks/{chats['alpha']}/stop")
+    v = room_wait(rid, lambda v: len(v["lines"]) > n + 1 and settled(v))
+    new = said(v)[n:]
+    check(new[1:] == [("workroom", "Alpha", "Alpha's turn ended without an answer: stopped by a person"),
+                      ("workroom", None, "Settled: nobody else was asked.")] and idle(h.task(chats["beta"])),
+          "an answer stopped from the agent's own chat is not posted as an answer, and asks no teammate", str(new))
+
+    # A room that waits for an agent busy in its own chat goes on after a restart: that chat's turn is gone.
+    h.ok("POST", f"/api/tasks/{chats['alpha']}/prompt", {"text": "sleep 30"})
+    h.wait(chats["alpha"], lambda t: t["task"]["state"] == "working")
+    h.ok("POST", f"/api/rooms/{rid}/say", {"text": "@alpha\nsay back again"})
+    v = h.ok("GET", f"/api/rooms/{rid}")
+    check(v["answering"] is None and v["next"] == ["Alpha"], "the room waits for an agent busy in its own chat", str(v["next"]))
+    h.kill()
+    h.start()
+    v = room_wait(rid, lambda v: ("agent", "Alpha", "back again") in said(v) and settled(v))
+    check(("agent", "Alpha", "back again") in said(v), "after a restart the room goes on with the agent it waited for",
+          str(said(v)[-3:]))
+
+    # A room's agent whose turn fails, and whose retry cannot start (a budget of one turn an item is used up), is
+    # reported as not answering: the room does not wait for it.
+    h.ok("POST", "/api/budgets", {"id": "one-turn", "scope": "item", "measure": "turns", "limit": 1, "period": "day", "tz": "UTC"})
+    other = h.ok("POST", "/api/rooms", {"agents": ["alpha", "gamma"], "name": "Second"})
+    rid2 = other["room"]["id"]
+    chats2 = {a["id"]: a["task"] for a in other["agents"]}
+    h.ok("POST", f"/api/rooms/{rid2}/say", {"text": "@gamma\nauthfail"})
+    v = room_wait(rid2, lambda v: any(l["who"] == "workroom" for l in v["lines"]) and settled(v))
+    h.ok("POST", "/api/budgets/one-turn/remove")
+    lost = [l for l in v["lines"] if l["who"] == "workroom"]
+    check(lost[0]["text"].startswith("Gamma's turn ended without an answer: it could not be started again:")
+          and "one-turn" in lost[0]["text"] and lost[0]["extra"]["kind"] == "failed" and v["answering"] is None
+          and lost[-1]["text"] == "Settled: nobody else was asked.",
+          "an agent whose retry after a lost sign-in cannot start ends its turn in the room, which goes on", str(said(v)))
+
+    # A member whose own chat was discarded leaves the line: nothing is made for a turn it cannot take.
+    gamma = chats2["gamma"]
+    h.ok("POST", f"/api/tasks/{gamma}/discard")
+    before = (len(h.entries("task.start", task=gamma)), h.task(gamma)["task"]["worktree"])
+    n = len(v["lines"])
+    h.ok("POST", f"/api/rooms/{rid2}/say", {"text": "say both"})
+    v = room_wait(rid2, lambda v: len(v["lines"]) > n + 2 and settled(v))
+    new = said(v)[n:]
+    check(new == [("person", None, "say both"), ("agent", "Alpha", "both"),
+                  ("workroom", "Gamma", "Gamma's own chat was discarded, so it does not answer in this team chat any more."),
+                  ("workroom", None, "Settled: nobody else was asked.")]
+          and (len(h.entries("task.start", task=gamma)), h.task(gamma)["task"]["worktree"]) == before,
+          "a member whose chat was discarded is left out of the line, and no worktree, session or start is made for it",
+          str(new) + str(before))
+
+    # A stop that cannot be written to the record changes nothing: the answer goes on, and the room still says so.
+    h.ok("POST", f"/api/rooms/{rid}/say", {"text": "@alpha\nsleep 30"})
+    room_wait(rid, lambda v: v["answering"] == "Alpha" and h.task(chats["alpha"])["task"]["state"] == "working")
+    n = len(h.ok("GET", f"/api/rooms/{rid}")["lines"])
+    lock = home / "record" / "ledger.ndjson.lock"
+    lock.unlink(); lock.mkdir()
+    try:
+        status, got = h.call("POST", f"/api/rooms/{rid}/stop")
+    finally:
+        shutil.rmtree(lock)
+    v = h.ok("GET", f"/api/rooms/{rid}")
+    check(status == 500 and "nothing was stopped" in got.get("error", "") and v["answering"] == "Alpha" and len(v["lines"]) == n
+          and h.task(chats["alpha"])["task"]["state"] == "working",
+          "a stop the record cannot take stops nothing and says so", f"{status} {got} {said(v)[-2:]}")
+    h.ok("POST", f"/api/rooms/{rid}/stop")
+    h.wait(chats["alpha"], idle)
+
+    # A team chat that cannot be made in full leaves nothing behind, whichever step failed, and is made once later.
+    db = sqlite3.connect(home / "workroom.db")
+    db.execute("CREATE TRIGGER refuse_member BEFORE INSERT ON room_members BEGIN SELECT RAISE(ABORT, 'refused by the test'); END")
+    db.commit()
+    rooms = len(h.ok("GET", "/api/rooms")["rooms"])
+    try:
+        status, got = h.call("POST", "/api/rooms", {"agents": ["beta", "gamma"], "name": "Third"})
+    finally:
+        db.execute("DROP TRIGGER refuse_member"); db.commit(); db.close()
+    left = [t for t in h.ok("GET", "/api/state")["tasks"] if t["title"].endswith(" in Third") and t["state"] != "discarded"]
+    check(status == 500 and len(h.ok("GET", "/api/rooms")["rooms"]) == rooms and left == [],
+          "a team chat whose agents cannot be put in it is not left half made", f"{status} {got} {left}")
+    h.ok("POST", "/api/rooms", {"agents": ["beta", "gamma"], "name": "Third"})
+    check([r["name"] for r in h.ok("GET", "/api/rooms")["rooms"]].count("Third") == 1, "tried again, it is made once")

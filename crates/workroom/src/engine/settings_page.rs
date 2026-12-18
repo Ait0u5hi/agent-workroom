@@ -229,6 +229,20 @@ impl Engine {
     /// Set a setting in the file, or take it out of the file (`value` none). Refused before anything is written when
     /// the value would stop the next start, as `workroom config set` refuses it.
     pub fn change_setting(self: &Arc<Self>, key: &str, value: Option<&str>) -> R<Value> {
+        let value = value.map(str::to_string);
+        self.change_setting_from(key, |_| Ok(Some(value)))
+            .map(|v| v.unwrap_or_default())
+    }
+
+    /// The same, with the new value worked out from the file as it is under the lock that keeps two saves apart:
+    /// `value_of` gives `Some(new value)` (`Some(None)` takes the key out of the file), or `None` to change nothing,
+    /// which comes back as `None`. Two quick changes that each start from what the file holds (a list one name is
+    /// added to, say) so both count, the second on top of the first.
+    pub(super) fn change_setting_from(
+        self: &Arc<Self>,
+        key: &str,
+        value_of: impl FnOnce(&Settings) -> R<Option<Option<String>>>,
+    ) -> R<Option<Value>> {
         if settings::setting(key).is_none() {
             return Err(no(400, format!("there is no setting {key}")));
         }
@@ -241,6 +255,12 @@ impl Engine {
                 ),
             ));
         }
+        let _one = lock(&SAVING_SETTINGS);
+        let before = Settings::load().map_err(unusable)?;
+        let Some(value) = value_of(&before)? else {
+            return Ok(None);
+        };
+        let value = value.as_deref();
         if let Some(v) = value {
             if v.len() > MAX_VALUE || v.chars().any(char::is_control) {
                 return Err(no(
@@ -249,10 +269,8 @@ impl Engine {
                 ));
             }
         }
-        let _one = lock(&SAVING_SETTINGS);
-        let before = Settings::load().map_err(unusable)?;
         if before.file_value(key).as_deref() == value {
-            return self.settings_view();
+            return self.settings_view().map(Some);
         }
         let mut after = before.clone();
         after.put(key, value);
@@ -295,11 +313,17 @@ impl Engine {
         if row["by"].as_str() == Some("file") || row["by"].as_str() == Some("default") {
             said.push(used_from(key).into());
         }
+        if key == settings::FALLBACK && after.fallback_alone() {
+            said.push(
+                "One account alone moves nothing yet: name a second for an item to go on with."
+                    .into(),
+            );
+        }
         if !at_start(key) && view["consent_needed"] == true {
             said.push("Agents may now do more than \"Before you start\" said when you accepted it, so it asks you again before the next agent starts.".into());
         }
         view["said"] = json!(said.join(" "));
-        Ok(view)
+        Ok(Some(view))
     }
 
     /// A project's own settings: for each one a project can have, the project's value (if it has one) and the value

@@ -1,6 +1,6 @@
 """The flow check's `accounts` part, in a Workroom of its own: `flow.py WORKROOM --only accounts` runs it alone.
 What the parts share is in flowlib.py."""
-import json, os, shutil, signal, subprocess, time
+import json, os, shutil, signal, subprocess, threading, time
 from flowlib import check, FAKE_ACP, idle, new_repo, record_of, says, until, Workroom, WORKROOM
 
 
@@ -198,6 +198,27 @@ def accounts(base, others):
         check(first is not None and first.get("protocol") != "acp" and (then or {}).get("protocol") == "acp" and gone is None,
               "an account made another program is asked again what it offers, and a removed one's offer is forgotten",
               str(first)[:200] + str(then)[:200] + str(gone)[:200])
+
+        # Quick switches at once each count: every one reads agent.kinds where it writes it, under the one lock.
+        quick = [f"q{n}" for n in range(6)]
+        for q in quick:
+            h.ok("POST", "/api/accounts", {"id": q, "kind": "claude", "login_dir": f"~/logins/{q}"})
+        def at_once(offer):
+            got = []
+            threads = [threading.Thread(target=lambda q=q: got.append(h.call("POST", f"/api/accounts/{q}/offer", {"offer": offer})))
+                       for q in quick]
+            for t in threads: t.start()
+            for t in threads: t.join()
+            named = h.ok("GET", "/api/settings")
+            kinds = next((r["value"] or "" for r in named["settings"] if r["key"] == "agent.kinds"), "")
+            return [g[0] for g in got], sorted(w.strip() for w in kinds.split(",") if w.strip())
+        statuses, kinds = at_once(True)
+        statuses2, kinds2 = at_once(False)
+        check(statuses == [200] * 6 and kinds == sorted(["b"] + quick) and statuses2 == [200] * 6 and kinds2 == ["b"],
+              "six accounts offered at once are all offered, and all taken out again at once: no switch is lost",
+              f"{statuses} {kinds} {statuses2} {kinds2}")
+        for q in quick:
+            h.ok("POST", f"/api/accounts/{q}/remove")
         h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
 
         # Changed, then removed: the task made for it does not run, with the default login or any other.
@@ -212,6 +233,9 @@ def accounts(base, others):
         check("accounts" not in text and 'kinds = "b"' not in text and sorted(actions) == ["settings.account.add", "settings.account.change", "settings.account.remove"]
               and second.read_text() == "sign-in of b\n",
               "removing the account takes it out of the file and of agent.kinds, is in the record, and leaves its login folder alone", text)
+        reports = h.ok("GET", "/api/state")["agent_reports"]
+        check("b" not in reports and "claude" in reports,
+              "a removed account's models and modes are not offered from a report its task kept", str(sorted(reports)))
         outcomes = [h.call("POST", f"/api/tasks/{later}/start"), h.call("POST", f"/api/tasks/{tb['id']}/prompt", {"text": "signinwait 1 sign-in"})]
         time.sleep(1.0)
         after = h.task(tb["id"])
@@ -230,6 +254,19 @@ def accounts(base, others):
         check("sign-in read: default sign-in" in says(h.wait(t2, idle)), "the default login still runs")
         h.kill(signal.SIGTERM)
 
+        # A Workroom that knows a project holding an account's login folder (one added before the rule, or the file
+        # written by hand while it was stopped) still starts: the account is not used, and the settings say why.
+        kept = cfg.read_text()
+        cfg.write_text(kept + '\n[accounts.d]\nkind = "claude"\nlogin_dir = "~/site/.d"\n')
+        h.start()
+        listed = h.ok("GET", "/api/accounts")
+        status, said = h.call("POST", "/api/tasks", {"project_id": project, "title": "On d", "prompt": "argv", "kind": "d"})
+        check("meets the project" in (listed["problem"] or "") and "d" not in {a["id"] for a in listed["accounts"]} and status == 400,
+              "a start with an account whose login is in a project Workroom knows is not refused: the account is not used, and why is said",
+              f"{listed['problem']} {status} {said}")
+        h.kill(signal.SIGTERM)
+        cfg.write_text(kept)
+
         # agent.kinds in the environment wins over the file's: an account it names is not removed, with why.
         cfg.write_text(cfg.read_text() + '\n[accounts.z]\nkind = "claude"\nlogin_dir = "~/logins/z"\n')
         kept = cfg.read_text()
@@ -239,6 +276,47 @@ def accounts(base, others):
         status, said = he.call("POST", "/api/accounts/z/remove")
         check(status == 409 and "WORKROOM_AGENT_KINDS" in said.get("error", "") and cfg.read_text() == kept,
               "an account that agent.kinds names in the environment is not removed, and the answer says where it is named", str(said))
+        # Nor is one offered or no longer offered in the file alone, which the environment's list wins over: the page
+        # would say it changed while nothing did.
+        outcomes = [he.call("POST", "/api/accounts/z/offer", {"offer": False}),
+                    he.call("POST", "/api/accounts", {"id": "w", "kind": "claude", "login_dir": "~/logins/w", "offer": True})]
+        check(all(status == 409 and "WORKROOM_AGENT_KINDS" in said.get("error", "") for status, said in outcomes) and cfg.read_text() == kept,
+              "with agent.kinds set in the environment, an account is not offered or taken out in the file, and nothing is written",
+              str(outcomes)[:500])
         he.kill(signal.SIGTERM)
+
+        # An old word of a setting where Workroom starts (or in the file) does not stop the saving of any other one:
+        # it reads as its narrowest, and the settings say so.
+        hw = Workroom(base / "h-acct-word", {"WORKROOM_CONFIG": str(base / "word-settings" / "config.toml"),
+                                             "WORKROOM_MESSAGES_REACH": "everyone"})
+        hw.start(); others.append(hw)
+        status, said = hw.call("POST", "/api/settings", {"key": "port", "value": "7499"})
+        shown = hw.ok("GET", "/api/settings")
+        check(status == 200 and "messages.reach is project, family or off, not \"everyone\", so it reads as off" in (shown["problem"] or ""),
+              "a word a setting does not take, set where Workroom started, does not refuse the saving of another setting, and is said",
+              f"{status} {said} {shown['problem']}")
+        hw.kill(signal.SIGTERM)
+
+        # New work that nobody chose an agent for runs as agent.default; where that is not offered now (its program
+        # is gone), it is refused and says why, and is not run as the project's own login instead.
+        prog = base / "acct-progs" / "local-acp"
+        prog.parent.mkdir(parents=True); shutil.copy(FAKE_ACP, prog)
+        dcfg = base / "default-settings" / "config.toml"
+        dcfg.parent.mkdir(parents=True)
+        dcfg.write_text(f'[agent]\nkinds = "loc"\ndefault = "loc"\n\n[accounts.loc]\nkind = "acp"\nprogram = "{prog}"\n')
+        hd = Workroom(base / "h-acct-default", {"WORKROOM_CONFIG": str(dcfg)})
+        hd.start(); others.append(hd)
+        dproject = hd.ok("POST", "/api/projects", {"path": str(new_repo(base / "repo-acct-default"))})["id"]
+        first = hd.ok("POST", "/api/tasks", {"project_id": dproject, "title": "Runs as loc", "prompt": "say hi"})
+        prog.unlink()
+        dcfg.write_text(dcfg.read_text() + "\n")
+        time.sleep(0.2)
+        status, said = hd.call("POST", "/api/tasks", {"project_id": dproject, "title": "Nobody chose", "prompt": "say hi"})
+        titles = [t["title"] for t in hd.ok("GET", "/api/state")["tasks"]]
+        check(first["kind"] == "loc" and status == 409 and "loc (agent.default), which is not offered" in said.get("error", "")
+              and "Nobody chose" not in titles,
+              "new work nobody chose an agent for is refused while agent.default is not offered, not run as the project's own login",
+              f"{first.get('kind')} {status} {said}")
+        hd.kill(signal.SIGTERM)
     except Exception as e:
         check(False, "the account checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")

@@ -292,6 +292,17 @@ pub(super) struct AgentSwitch {
     pub told: String,
     recorded: Value,
     shown: String,
+    /// Another agent worked on the item before ([`switch_told`]).
+    earlier: bool,
+}
+
+impl AgentSwitch {
+    /// What the agent is told before `message` when that is what the turn sends after all: a waiting message is
+    /// sent as it is when it leaves the line, which the person may have changed since it was picked to go.
+    pub(super) fn told_before(&mut self, title: &str, prompt: &str, message: &str) {
+        self.told = switch_told(title, prompt, message, self.earlier);
+        self.recorded["told"] = json!(clip(&self.told, 6000));
+    }
 }
 
 /// What an agent that takes an item over is told before the turn's message, for its conversation is new: that
@@ -501,13 +512,15 @@ impl Engine {
         }
     }
 
-    /// A run has ended: let the task go, and see whether the items it made have all ended meanwhile, and whether
-    /// a message the person wrote while it ran can go now.
+    /// A run has ended: let the task go, and see whether the items it made have all ended meanwhile, whether a
+    /// message the person wrote while it ran can go now, and then whether another agent's message that asks
+    /// something can wake it: a wake is refused while the workflow acts on the item, and nothing else looks again.
     fn flow_done(self: &Arc<Self>, claim: Claim) {
         let task_id = claim.task_id;
         drop(claim);
         self.children_check(task_id);
         self.send_queued(task_id);
+        self.messages_after_turn(task_id);
     }
 
     // ------------------------------------------------------------------ the task's row
@@ -1092,6 +1105,34 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_an_agent_that_takes_an_item_over_is_told_follows_the_message_that_goes() {
+        // Picked to go as the item's prompt, which needs no telling; changed by the person before it left the line.
+        let mut sw = super::AgentSwitch {
+            told: super::switch_told(
+                "Fix it",
+                "Make the test pass.",
+                "Make the test pass.",
+                false,
+            ),
+            recorded: serde_json::json!({"told": ""}),
+            shown: String::new(),
+            earlier: false,
+        };
+        assert_eq!(sw.told, "");
+        sw.told_before("Fix it", "Make the test pass.", "Only the docs, after all.");
+        assert_eq!(sw.told, "The item: Fix it\n\nMake the test pass.");
+        assert_eq!(sw.recorded["told"], sw.told.as_str());
+        // After another agent's turn it says so whatever the message.
+        sw.earlier = true;
+        sw.told_before("Fix it", "Make the test pass.", "Make the test pass.");
+        assert!(
+            sw.told
+                .starts_with("Another agent worked on this item before you")
+                && sw.told.ends_with("The item: Fix it")
+        );
+    }
+
     #[test]
     fn an_agent_that_takes_an_item_over_is_told_what_is_so_and_nothing_twice() {
         use super::switch_told;

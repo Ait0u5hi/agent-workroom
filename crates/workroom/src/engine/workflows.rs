@@ -967,6 +967,9 @@ impl Engine {
         let Some(left) = step_of(&parsed, &from).filter(|s| s["final"] == json!(true)) else {
             return Ok(None);
         };
+        // A choice kept on the way into the final step ("The person chose approve: ...") was about the round that
+        // ended there: the next agent is not told it as if it were about the new work.
+        self.flow_keep(task_id, "choice", &json!({}));
         let name = |s: &Value| {
             s["name"]
                 .as_str()

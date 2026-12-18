@@ -1,7 +1,7 @@
 """The flow check's `workflow_examples` part, in a Workroom of its own: `flow.py WORKROOM --only workflow_examples` runs it alone.
 What the parts share is in flowlib.py."""
-import json
-from flowlib import check, new_repo, rested, Workroom
+import json, os
+from flowlib import check, FAKE, new_repo, rested, Workroom
 
 
 def workflow_examples(base, others):
@@ -12,7 +12,11 @@ def workflow_examples(base, others):
         cfg = base / "we-settings" / "config.toml"
         root = cfg.parent
         (root / "agents").mkdir(parents=True)
-        h = Workroom(base / "h-we", {"WORKROOM_CONFIG": str(cfg)}).start(); others.append(h)
+        # A `copilot` program on the PATH (the stand-in agent), so a project may run Copilot by its own settings.
+        bin_dir = base / "we-bin"
+        bin_dir.mkdir()
+        (bin_dir / "copilot").symlink_to(FAKE)
+        h = Workroom(base / "h-we", {"WORKROOM_CONFIG": str(cfg), "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}).start(); others.append(h)
         files = lambda: sorted(str(p.relative_to(root)) for p in root.rglob("*") if not p.is_dir() or p.is_symlink())
         add = lambda id: h.call("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": id, "name": id})
 
@@ -122,6 +126,21 @@ def workflow_examples(base, others):
         check(len(v["turns"]) == 1 and v["turns"][0]["commit_sha"] == "" and v["task"]["state"] == "idle" and v["task"]["merge_sha"] == "",
               "on Bug review the reviewer reads, changes nothing, and its list waits for the person", json.dumps(v["turns"])[:600])
         check(h.ok("GET", "/api/record/verify")["ok"], "the record still checks")
+
+        # The login the example's agents run as is one a task of this organization may choose: a project of
+        # another organization that runs its own login by its own settings does not offer it here.
+        h.ok("POST", "/api/orgs", {"id": "desk", "name": "Desk"})
+        other = new_repo(base / "repo-we-desk")
+        pd = h.ok("POST", "/api/projects", {"path": str(other)})["id"]
+        h.ok("POST", f"/api/projects/{pd}/settings", {"key": "org", "value": "desk"})
+        set_kind = h.call("POST", f"/api/projects/{pd}/settings", {"key": "agent.kind", "value": "copilot"})
+        kinds = next(x["kinds"] for x in h.ok("GET", "/api/state")["projects"] if x["id"] == pd)
+        here = h.call("POST", "/api/orgs/default/workflow-examples/build-and-review", {"id": "on-copilot", "name": "On Copilot", "account": "copilot"})
+        there = h.call("POST", "/api/orgs/desk/workflow-examples/build-and-review", {"id": "on-copilot", "name": "On Copilot", "account": "copilot"})
+        check(set_kind[0] == 200 and kinds[0]["word"] == "copilot" and here[0] == 400 and "not offered" in here[1].get("error", "")
+              and there[0] == 200,
+              "an example's agents run only as a login a task of its organization may choose, not one a project of another organization runs",
+              json.dumps([set_kind, kinds[:1], here, there[0]])[:700])
     except Exception as e:
         import traceback
         check(False, "the example workflow checks could not run to their end", f"{type(e).__name__}: {str(e)[:600]} {traceback.format_exc()[-900:]}")

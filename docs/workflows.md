@@ -101,6 +101,8 @@ steps:
     name: Checking
     category: active
     manual: false                  # nobody drags an item in here
+    max_visits: 3                  # as often as build: a build moved back by hand comes here once more
+    on_cap: needs-me
     on:
       enter:
         - run_command: { run: ["make", "test"], timeout: 600 }
@@ -166,7 +168,7 @@ What the example's review step is, and is not:
   it ("Command that tests the work"; `"check": "make test"` in `POST /api/orgs/ORG/workflow-examples/ID`): given
   one, the workflow it writes has a step `check` ("Checking") between `build` and `review` that runs it with
   `sh -c`, goes on to the review when it passes and back to the builder, who is then shown its output, when it
-  fails. Without one, put such a step in yourself, as in the workflow above. Review & finish shows the last
+  fails; like the build, it takes an item at most three times, and then the item comes to you. Without one, put such a step in yourself, as in the workflow above. Review & finish shows the last
   command a step ran on the item under "How it was tested", beside the project's own check.
 - **Its findings are its reply.** The builder's step says `show: [last_message]`, so when the reviewer ends with
   `changes` the builder is given what the reviewer wrote. No file in the work carries the findings, and none is
@@ -269,8 +271,8 @@ through it by hand. The built-in `simple` has no `on` anywhere, so a task on it 
 |---|---|
 | `enter` | the item comes into the step: you moved it, an action moved it, you chose an outcome, or it was made into the workflow's first step |
 | `turn_end` | a turn of the item's agent ended in this step, whoever started the turn. A turn that failed or that you stopped sets nothing off: the item waits for you, with the reason |
-| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the step's agent as a follow-up ([Who gets your message](#who-gets-your-message)). A message written while a turn runs waits and goes when the turn ends, by the same rule, or when the workflow's actions that follow the turn have ended. It does not go by itself into an item that then waits for you (a `wait_for_person`, or a stop): it stays in the line, shown, until you send it |
-| `children_done` | the items this one made have all ended: each is in a final step, or was merged or discarded. While a turn of the item's agent runs, the list waits, and runs when that turn has ended. An item that comes into the step after its items have all ended runs the list then |
+| `comment` | you wrote to the item while it is in this step. The step's list is what happens with your message, and only that; a step with no `comment` list passes your message to the step's agent as a follow-up ([Who gets your message](#who-gets-your-message)). A message written while a turn runs waits and goes when the turn ends, by the same rule, or when the workflow's actions that follow the turn have ended. It does not go by itself into an item that then waits for you (a `wait_for_person`, or a stop): it stays in the line, shown, until you send it. A message you send to an item that waits for you, in a step with no `comment` list, is your answer: the item waits for you no more, and what you queue during that turn goes when it ends |
+| `children_done` | the items this one made have all ended: each is in a final step, or was merged or discarded. While a turn of the item's agent runs, the list waits, and runs when that turn has ended. While the item waits for you (its workflow stopped, a step asked you, or it waits to be let in), the list waits too, and runs once you go on: a move, an outcome or a message of yours. An item that comes into the step after its items have all ended runs the list then |
 
 The actions of a list run in the order written, one list at a time for an item. While a list runs, the item is
 not moved, merged or discarded by hand (the answer is 409); stopping the item stops what runs.
@@ -771,7 +773,7 @@ out by the page. A step it names that the workflow does not have is passed over.
 | `POST /api/orgs/ORG/prompts` | `{"path": "prompts/NAME.md", "text": "..."}` writes one whole. A file that is there is changed only with `"base_sha"`, the `sha` it was read at, and refused when the file is not that version any more; with `"new": true`, refused when there is a file there |
 | `POST /api/orgs/ORG/prompts/remove` | `{"path": "prompts/NAME.md"}`. Refused while a step of the organization's workflows names it, and while an open item follows a version of a workflow whose step names it |
 | `GET /api/workflow-examples` | the examples a workflow can start from, each with the named agents and prompt files it names |
-| `POST /api/orgs/ORG/workflow-examples/EXAMPLE` | `{"id": "ID", "name": "NAME", "account": "LOGIN"}` (all optional): writes the example's named agents and prompt files where the organization has none of that name, then the workflow under that id and name. `account` is what the agents it makes run as: a kind's word for that kind's own login, or an account's id, and only one a task may choose now (the agent every project runs, or one `agent.kinds` offers); left out, they are Claude Code on its own login, as their files say. New workflow asks it, with the first ready login chosen. The answer lists each agent and prompt with `made` true or false. Refused when a workflow of that id is there, the login is not offered, the name is not one line, or the organization has an agent or a prompt of the example's name that a step could not use; written whole or not at all, so the files of one refused part way are taken back |
+| `POST /api/orgs/ORG/workflow-examples/EXAMPLE` | `{"id": "ID", "name": "NAME", "account": "LOGIN"}` (all optional): writes the example's named agents and prompt files where the organization has none of that name, then the workflow under that id and name. `account` is what the agents it makes run as: a kind's word for that kind's own login, or an account's id, and only one a task of the organization may choose now (the agent every project runs, one `agent.kinds` offers, or the one a project of this organization runs by its own settings); left out, they are Claude Code on its own login, as their files say. New workflow asks it, with the first ready login chosen. The answer lists each agent and prompt with `made` true or false. Refused when a workflow of that id is there, the login is not offered, the name is not one line, or the organization has an agent or a prompt of the example's name that a step could not use; written whole or not at all, so the files of one refused part way are taken back |
 | `POST /api/projects/N/settings` | `{"key": "workflow", "value": "ID"}`, or `{"key": "workflow", "unset": true}` for the organization's default; recorded as `project.workflow`. `GET /api/projects/N/settings` gives it as `workflow`, and the one new tasks get as `workflow_now` |
 | `POST /api/tasks/N/move` | `{"step": "ID"}`; `{"step": "ID", "again": true}` runs the step the task is in once more; `"message"` adds a note the next agent is told |
 | `POST /api/tasks/N/outcome` | `{"word": "WORD"}`: one of the words of the step the task is in |

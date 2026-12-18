@@ -13,7 +13,7 @@
 //! - What this is not: protection from the repository's own settings. A filter or merge driver that `.git/config` defines
 //!   does run, and a `.gitattributes` file an agent wrote can choose which files it runs on.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const GIT: &str = "/usr/bin/git";
@@ -230,6 +230,37 @@ pub fn uncommitted_work(dir: &Path) -> Result<usize, String> {
         .count())
 }
 
+/// The paths in a worktree that the ignore rules leave out of every commit and that are not build output (see
+/// [`BUILD_OUTPUT`]) nor below one of the folders of `also` (paths from the top, such as the folders a check carries
+/// in): a `.env` or a local settings file copied in by hand, say. [`uncommitted_work`] does not count them, yet they
+/// are in no commit, so a worktree that holds one is not done with. A folder an ignore rule names is one entry, and
+/// is not looked into.
+pub fn ignored_work(dir: &Path, also: &[String]) -> Result<Vec<String>, String> {
+    let out = git(
+        dir,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+            "--ignored=matching",
+        ],
+    )?;
+    let rust = dir.join("Cargo.toml").is_file();
+    Ok(out
+        .split('\0')
+        .filter_map(|e| e.strip_prefix("!! "))
+        .filter(|path| build_folder(path, rust).is_none())
+        .filter(|path| {
+            let p = path.trim_end_matches('/');
+            !also
+                .iter()
+                .any(|a| p == a || p.starts_with(&format!("{a}/")))
+        })
+        .map(str::to_string)
+        .collect())
+}
+
 /// The files a task's copy starts with, the ones in the commit at HEAD: how many, and their size in bytes.
 pub fn committed_size(dir: &Path) -> Result<(u64, u64), String> {
     let out = git(dir, &["ls-tree", "-r", "-l", "-z", "HEAD"])?;
@@ -350,9 +381,75 @@ pub fn worktree_remove(repo: &Path, worktree: &Path) -> Result<(), String> {
     git(repo, &["worktree", "remove", "--force", &wt]).map(|_| ())
 }
 
-/// Forget worktrees whose folder is gone (removed by hand, say), so their branches are free again.
-pub fn prune(repo: &Path) {
-    let _ = run(repo, &["worktree", "prune"]);
+/// Forget the worktrees of `repo` whose folder lies in `under` and is gone (removed by hand, or half removed: its
+/// `.git` file is gone), so their branches are free again. Only those: `git worktree prune` would forget every
+/// worktree of the repository whose folder cannot be found, a person's own on a disk that is not plugged in
+/// included. A locked worktree is kept, as git keeps it. Says how many were forgotten.
+pub fn prune_under(repo: &Path, under: &Path) -> usize {
+    forget_missing(repo, |folder| folder.starts_with(under) && folder != under)
+}
+
+/// Forget the worktrees whose folder (as git has it) `which` says, when their `.git` file is not there: what
+/// `git worktree prune` does for each, through the same files.
+fn forget_missing(repo: &Path, which: impl Fn(&Path) -> bool) -> usize {
+    let Ok(common) = one_line(repo, &["rev-parse", "--git-common-dir"]) else {
+        return 0;
+    };
+    let Ok(entries) = std::fs::read_dir(repo.join(common).join("worktrees")) else {
+        return 0;
+    };
+    let mut gone = 0;
+    for entry in entries.flatten() {
+        let admin = entry.path();
+        if std::fs::symlink_metadata(admin.join("locked")).is_ok() {
+            continue;
+        }
+        // "gitdir" holds the path of the worktree's `.git` file.
+        let Ok(gitdir) = std::fs::read_to_string(admin.join("gitdir")) else {
+            continue;
+        };
+        let gitfile = PathBuf::from(gitdir.trim_end_matches(['\n', '\r']));
+        let Some(folder) = gitfile.parent() else {
+            continue;
+        };
+        if !which(folder) || std::fs::symlink_metadata(&gitfile).is_ok() {
+            continue;
+        }
+        if std::fs::remove_dir_all(&admin).is_ok() {
+            gone += 1;
+        }
+    }
+    gone
+}
+
+/// Take a task's worktree out of the repository at once, leaving its files to be deleted later: the folder is
+/// renamed to `aside` (a name beside it, on the same file system), and git forgets the worktree, as `git worktree
+/// remove` would. Deleting a worktree of many files (a `target` or `node_modules` folder of gigabytes) takes long;
+/// this takes no longer than a rename. The branch stays.
+pub fn worktree_set_aside(repo: &Path, worktree: &Path, aside: &Path) -> Result<(), String> {
+    std::fs::rename(worktree, aside).map_err(|e| {
+        format!(
+            "{} could not be moved aside: {e}",
+            worktree.to_string_lossy()
+        )
+    })?;
+    forget_missing(repo, |folder| folder == worktree);
+    Ok(())
+}
+
+/// Whether `dir` is a working git worktree, at its top: not a folder whose `.git` is gone or points nowhere (one a
+/// removal left half done, say), nor a folder inside another repository.
+pub fn is_worktree(dir: &Path) -> bool {
+    if !dir.join(".git").exists() {
+        return false;
+    }
+    match (
+        one_line(dir, &["rev-parse", "--show-toplevel"]),
+        dir.canonicalize(),
+    ) {
+        (Ok(top), Ok(here)) => Path::new(&top).canonicalize().is_ok_and(|t| t == here),
+        _ => false,
+    }
 }
 
 /// Delete a task's branch, but only where nothing is lost by it: the base branch holds its last commit, and no
@@ -1058,8 +1155,11 @@ pub fn worktree_readd(
     branch: &str,
     base: &str,
 ) -> Result<String, String> {
-    // A worktree whose folder was removed by hand is still listed until it is pruned, and blocks its branch.
-    let _ = run(repo, &["worktree", "prune"]);
+    // A worktree whose folder was removed by hand is still listed until it is pruned, and blocks its branch. Only
+    // those beside this one are forgotten (`prune_under`): the others of the repository are the person's.
+    if let Some(beside) = worktree.parent() {
+        prune_under(repo, beside);
+    }
     if !branch_exists(repo, branch) {
         worktree_add(repo, worktree, branch, base)?;
         return head(worktree);
@@ -1545,6 +1645,123 @@ mod tests {
         worktree_remove(&dir, &wt).unwrap();
         assert!(!remove_branch_if_held(&dir, "task/t2", "main").unwrap());
         assert!(branch_exists(&dir, "task/t2"));
+    }
+
+    fn listed(dir: &Path) -> Vec<String> {
+        git(dir, &["worktree", "list", "--porcelain"])
+            .unwrap()
+            .lines()
+            .filter_map(|l| l.strip_prefix("worktree "))
+            .map(str::to_string)
+            .collect()
+    }
+
+    /// Only the worktrees in Workroom's own folder whose folder is gone are forgotten: a person's own worktree of the
+    /// project, on a disk that is not plugged in now, stays listed, as does a locked one of ours.
+    #[test]
+    fn only_workroom_s_own_missing_worktrees_are_pruned() {
+        let (temp, dir, _wt) = repo("pruneown");
+        let ours = temp.join("worktrees");
+        let theirs = temp.join("elsewhere");
+        std::fs::create_dir_all(&ours).unwrap();
+        std::fs::create_dir_all(&theirs).unwrap();
+        let (gone, kept, locked, persons) = (
+            ours.join("t1"),
+            ours.join("t2"),
+            ours.join("t3"),
+            theirs.join("mine"),
+        );
+        worktree_add(&dir, &gone, "task/t1", "main").unwrap();
+        worktree_add(&dir, &kept, "task/t2", "main").unwrap();
+        worktree_add(&dir, &locked, "task/t3", "main").unwrap();
+        worktree_add(&dir, &persons, "mine", "main").unwrap();
+        git(&dir, &["worktree", "lock", &locked.to_string_lossy()]).unwrap();
+        for d in [&gone, &locked, &persons] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
+        assert_eq!(prune_under(&dir, &ours), 1);
+        let now = listed(&dir);
+        let has = |p: &Path| now.iter().any(|l| Path::new(l) == p);
+        assert!(!has(&gone), "{now:?}");
+        assert!(has(&kept) && has(&locked) && has(&persons), "{now:?}");
+        // The branch of the one forgotten is free again: a worktree can have it.
+        worktree_readd(&dir, &gone, "task/t1", "main").unwrap();
+        assert!(is_worktree(&gone));
+        assert!(
+            listed(&dir).iter().any(|l| Path::new(l) == persons),
+            "readd prunes only beside it"
+        );
+    }
+
+    /// A worktree set aside is out of the repository at once (its branch free, git lists it no more), while its
+    /// files are still there under the other name, to be deleted after.
+    #[test]
+    fn a_worktree_set_aside_is_forgotten_and_its_files_kept_aside() {
+        let (temp, dir, wt) = repo("setaside");
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        std::fs::create_dir_all(wt.join("node_modules/x")).unwrap();
+        std::fs::write(wt.join("node_modules/x/i.js"), "1").unwrap();
+        let aside = temp.join(".t1.removing-1");
+        worktree_set_aside(&dir, &wt, &aside).unwrap();
+        assert!(!wt.exists());
+        assert!(aside.join("node_modules/x/i.js").is_file());
+        assert!(!listed(&dir).iter().any(|l| Path::new(l) == wt));
+        assert!(!is_worktree(&aside), "its .git points nowhere now");
+        worktree_readd(&dir, &wt, "task/t1", "main").unwrap();
+        assert!(is_worktree(&wt));
+    }
+
+    /// A folder that a removal left half done (its `.git` gone, or pointing nowhere) is no worktree; neither is a
+    /// folder inside the project.
+    #[test]
+    fn a_half_removed_folder_is_not_a_worktree() {
+        let (_temp, dir, wt) = repo("halfgone");
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        assert!(is_worktree(&wt) && is_worktree(&dir));
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        assert!(!is_worktree(&dir.join("sub")));
+        std::fs::write(wt.join(".git"), "gitdir: /nowhere/at/all\n").unwrap();
+        assert!(!is_worktree(&wt));
+        std::fs::remove_file(wt.join(".git")).unwrap();
+        assert!(!is_worktree(&wt));
+    }
+
+    /// Ignored files are in no commit: one a person copied in (`.env`) is named, build output and the folders the
+    /// check carries in are not.
+    #[test]
+    fn ignored_work_names_what_no_commit_holds_but_build_output_and_carried_folders() {
+        let (_temp, dir, wt) = repo("ignored");
+        std::fs::write(dir.join(".gitignore"), ".env\nvendor/\n*.log\n").unwrap();
+        commit_all(&dir, "ignore", "test").unwrap().unwrap();
+        worktree_add(&dir, &wt, "task/t1", "main").unwrap();
+        assert_eq!(ignored_work(&wt, &[]).unwrap(), Vec::<String>::new());
+        for f in [
+            "__pycache__/a.pyc",
+            "web/node_modules/p/i.js",
+            "vendor/lib/a.rb",
+            "logs/run.log",
+        ] {
+            let path = wt.join(f);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
+        assert_eq!(
+            ignored_work(&wt, &["vendor".to_string()]).unwrap(),
+            vec!["logs/run.log".to_string()]
+        );
+        std::fs::write(wt.join(".env"), "KEY=1").unwrap();
+        assert_eq!(
+            ignored_work(&wt, &["vendor".to_string()]).unwrap(),
+            vec![".env".to_string(), "logs/run.log".to_string()]
+        );
+        assert_eq!(
+            ignored_work(&wt, &[]).unwrap(),
+            vec![
+                ".env".to_string(),
+                "logs/run.log".to_string(),
+                "vendor/".to_string()
+            ]
+        );
     }
 
     #[test]
