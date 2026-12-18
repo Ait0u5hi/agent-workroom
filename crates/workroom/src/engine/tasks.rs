@@ -773,18 +773,21 @@ impl Engine {
             let _one_at_a_time = lock(&self.starting);
             let task = self.row("tasks", task_id)?;
             let state = task["state"].as_str().unwrap_or("");
+            // While a turn runs, the update waits for it to end and happens then, before a waiting message goes:
+            // the agent is not stopped, and the person need not come back to ask again (`update_waiting`).
+            if state == TaskState::Working
+                || (state == TaskState::Idle && self.running_session(task_id)?.is_some())
+            {
+                return self.update_when_turn_ends(task_id, &task, "person");
+            }
             if state != TaskState::Idle {
                 return Err(no(
                     409,
                     format!("a task is updated when its work is at rest; this task is {state}"),
                 ));
             }
-            if self.running_session(task_id)?.is_some() {
-                return Err(no(
-                    409,
-                    "a turn is running in this task; wait for it or stop it first",
-                ));
-            }
+            // Asked for now, it no longer waits.
+            self.update_waits_no_more(task_id);
             let project = self.row("projects", task["project_id"].as_i64().unwrap_or(0))?;
             let (branch, base) = (
                 task["branch"].as_str().unwrap_or(""),

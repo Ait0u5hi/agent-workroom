@@ -85,7 +85,7 @@ function Behind({ b }: { b: Block & { t: "behind" } }) {
   return <div className="event warn behind" data-kind="note">
     <span>{b.text}</span>
     {b.done ? null : <>{" "}<button type="button" className="link base-update" disabled={busy} onClick={() => void go()}
-      title={`Fetches again and moves the project's ${b.base} forward to it, only where nothing of yours is lost (as git pull --ff-only), then updates this task from it`}>
+      title={`Fetches again and moves the project's ${b.base} forward to it, only where nothing of yours is lost (as git pull --ff-only), then updates this task from it (when its turn ends, if one runs)`}>
       {busy ? `Updating ${b.base}…` : `Update ${b.base}`}</button></>}
   </div>;
 }

@@ -162,6 +162,7 @@ pub const ACTIONS: &[Action] = &[
     a("task.draft_pr", "opened a draft pull request of {branch} into {into}"),
     a("task.discard", "discarded"),
     a("task.update", "updated from the base"),
+    a("task.update_waits", "asked for an update from the base when the turn ends"),
     a(
         "task.base_behind",
         "saw the project's {base} behind {upstream} (commits behind: {behind})",

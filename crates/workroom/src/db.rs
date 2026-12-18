@@ -213,6 +213,9 @@ pub fn migrate(conn: &Connection) -> Result<(), String> {
         ("tasks", "source"),
         // the team chat an agent's quick chat speaks in, by its id; empty is none (`engine::rooms`)
         ("tasks", "room"),
+        // who asked for an update from the base while a turn ran (`person`), to be made when that turn ends
+        // (`engine::update_waits`); empty is none
+        ("tasks", "update_after"),
         // the commit the task's branch was at when the turn started, and when it had ended (after the turn's own
         // commit, when it made one): an outcome the turn reports is about the second, and is followed only while
         // the branch is still there

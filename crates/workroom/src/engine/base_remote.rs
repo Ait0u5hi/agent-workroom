@@ -266,6 +266,7 @@ impl Engine {
             let made = !task.worktree.is_empty() && Path::new(&task.worktree).is_dir();
             let at_rest =
                 task.state == TaskState::Idle && matches!(self.running_session(task_id), Ok(None));
+            let closed = TaskState::parse(&task.state).is_some_and(TaskState::closed);
             if made && at_rest {
                 match self.update(task_id) {
                     Ok(_) => said.push_str(&format!(" The task was updated from {base} too.")),
@@ -273,8 +274,12 @@ impl Engine {
                         said.push_str(&format!(" The task was not updated from it: {}.", e.text))
                     }
                 }
-            } else if made {
-                said.push_str(&format!(" The task still has the older copy: use Update from {base} once its turn has ended."));
+            } else if made && !closed {
+                // Its turn runs: the task is updated when it ends, before anything else goes to it.
+                match self.update_after_turn(task_id, "person") {
+                    Ok(_) => said.push_str(&format!(" The task is updated from {base} when its turn ends, before anything else goes to it.")),
+                    Err(e) => said.push_str(&format!(" The task still has the older copy ({}): use Update from {base} once its turn has ended.", e.text)),
+                }
             }
             self.emit(
                 task_id,

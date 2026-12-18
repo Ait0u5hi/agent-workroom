@@ -71,6 +71,7 @@ row_struct! {
         own_agent: String,
         source: String,
         room: String,
+        update_after: String,
         parent_id: i64,
     }
 }

@@ -163,7 +163,7 @@ try {
 
   // A note comes in at the foot of the window, under a pointer resting there (it pushes the page up, so it lands where
   // the button just pressed was), and still goes after its time: the person has not pointed at it.
-  await b.until("!document.querySelector('#act-update')?.hidden && !!document.querySelector('#act-update')", "the task's turn to end", 60000);
+  await b.until("!document.querySelector('#act-update')?.hidden && document.querySelector('#act-update')?.textContent === 'Update from main'", "the task's turn to end", 60000);
   await b.until("document.querySelector('#toast').hidden", "the start's note to go", 9000);
   const foot = await b.evaluate("({ x: Math.round(innerWidth / 2), y: innerHeight - 6 })");
   await b.point(foot.x, foot.y);

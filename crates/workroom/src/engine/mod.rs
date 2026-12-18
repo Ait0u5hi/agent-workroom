@@ -76,6 +76,7 @@ use task_agent::*;
 mod tasks;
 mod tidy;
 mod turn;
+mod update_waits;
 mod usage;
 mod workflows;
 use proxy::Proxy;

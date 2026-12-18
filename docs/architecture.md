@@ -18,8 +18,10 @@ copy of your files. What it wrote comes back through one checked path, and you r
    forward to the remote branch only as a fast-forward (`worktree::fast_forward`, as `git pull --ff-only`): refused
    when the base has commits of its own, while a rebase or bisect is on it, or where a change not committed would be
    overwritten; moved in the worktree that has it checked out with `git merge --ff-only` and no hook, else as the
-   branch only, from the commit just read (`project.base_update`). Then the task is updated from it when its work is
-   at rest. `base.check_remote = "update"` does that by itself before a task's worktree is made and before Update
+   branch only, from the commit just read (`project.base_update`). Then the task is updated from it: at once when its
+   work is at rest, else when its turn ends. Update from the base asked for while a turn runs waits the same way
+   (`tasks.update_after`, `task.update_waits`, `engine/update_waits.rs`): it is made where a waiting message would go,
+   before that message, and after a restart of Workroom. `base.check_remote = "update"` does that by itself before a task's worktree is made and before Update
    from the base merges, and says why where it cannot. A fetch that fails is a quiet record entry
    (`task.base_fetch_failed`) and holds up nothing. A repository whose base follows no remote does nothing;
    `base.check_remote = "off"` turns the look off.

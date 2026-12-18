@@ -2,7 +2,8 @@
 What the parts share is in flowlib.py."""
 import json
 import time
-from flowlib import check, git, idle, new_repo, until, Workroom
+from pathlib import Path
+from flowlib import check, git, idle, new_repo, says, until, Workroom
 
 
 def base_remote(base, others):
@@ -121,6 +122,68 @@ def base_remote(base, others):
         check(status == 409 and "has 1 commit of its own that origin/main does not have" in refused.get("error", "")
               and git(own, "rev-parse", "main").strip() == own_main,
               "a base with commits of its own is not moved, and the refusal says why", f"{status} {refused}")
+
+        # A task that started on the old copy is brought up to date where it is, also while its turn runs: Update waits
+        # for the turn to end and is made then, before a message the person wrote meanwhile goes, so that message goes
+        # to the updated files. No new task, no stop.
+        mid = clone("br-mid")
+        push(1)
+        pid_mid = h.ok("POST", "/api/projects", {"path": str(mid)})["id"]
+        t_mid = h.new_task(pid_mid, "sleep 5\nsay first done", title="Update mid-turn", start=True)
+        h.wait(t_mid, lambda v: v["task"]["state"] == "working", secs=30)
+        old_base = h.task(t_mid)["task"]["base_sha"]
+        (mid / "later.txt").write_text("came later\n"); git(mid, "add", "-A"); git(mid, "commit", "-q", "-m", "later")
+        mid_tip = git(mid, "rev-parse", "main").strip()
+        status, view = h.call("POST", f"/api/tasks/{t_mid}/update")
+        waits = [n for n in notes(t_mid) if n.get("update_waits")]
+        check(status == 200 and view["task"]["state"] == "working" and view["task"].get("update_after") == "person"
+              and len(waits) == 1 and "waits for this turn to end" in waits[0]["text"],
+              "Update from main while a turn runs is not refused: it waits for the turn to end, and the conversation says so",
+              f"{status} {json.dumps(view.get('task', view))[:300]} {json.dumps(waits)}")
+        status, _ = h.call("POST", f"/api/tasks/{t_mid}/update")
+        check(status == 200 and len([n for n in notes(t_mid) if n.get("update_waits")]) == 1
+              and len(h.entries("task.update_waits", task=t_mid)) == 1,
+              "asked twice, it waits once")
+        h.prompt(t_mid, "say after the update")
+        after = h.wait(t_mid, lambda v: idle(v) and "after the update" in " ".join(says(v)), secs=60)
+        kinds = [(e["kind"], e["data"].get("text", "")) for e in after["events"]]
+        merged_at = next((i for i, (k, t) in enumerate(kinds) if k == "note" and t.startswith("Merged main into the task's branch")), -1)
+        prompt_at = next((i for i, (k, t) in enumerate(kinds) if k == "prompt" and t == "say after the update"), -1)
+        check(after["task"]["base_sha"] == mid_tip != old_base and after["task"].get("update_after") == ""
+              and (Path(after["task"]["worktree"]) / "later.txt").exists(),
+              "when the turn ends, the task is updated from main in place: its work copy has the newer files",
+              json.dumps({k: after["task"].get(k) for k in ("base_sha", "update_after", "state")}))
+        check(0 <= merged_at < prompt_at, "the update is made before the message that waited goes, so it goes to the updated files",
+              json.dumps(kinds[-8:])[:800])
+        check(len(h.entries("task.update", task=t_mid)) == 1, "the record has the update")
+
+        # Update main on a note while the turn runs: main moves now, and the task follows when its turn ends.
+        mid2 = clone("br-mid2")
+        push(1)
+        pid_mid2 = h.ok("POST", "/api/projects", {"path": str(mid2)})["id"]
+        t_mid2 = h.new_task(pid_mid2, "sleep 5\nsay first done", title="Update main mid-turn", start=True)
+        h.wait(t_mid2, lambda v: v["task"]["state"] == "working", secs=30)
+        push(1)
+        tip = git(origin, "rev-parse", "main").strip()
+        upd = h.ok("POST", f"/api/projects/{pid_mid2}/update-base", {"task": t_mid2})
+        check(upd.get("moved") is True and "The task is updated from main when its turn ends" in upd.get("said", "")
+              and git(mid2, "rev-parse", "main").strip() == tip,
+              "Update main while the task's turn runs moves main now, and says the task follows when its turn ends", json.dumps(upd))
+        h.wait(t_mid2, lambda v: idle(v) and v["task"]["base_sha"] == tip, secs=60)
+        check(True, "and when the turn ends, the task is updated from the newer main")
+
+        # Workroom stopped while an update waited: its next start makes it.
+        mid3 = clone("br-mid3")
+        pid_mid3 = h.ok("POST", "/api/projects", {"path": str(mid3)})["id"]
+        t_mid3 = h.new_task(pid_mid3, "sleep 30", title="Update after a restart", start=True)
+        h.wait(t_mid3, lambda v: v["task"]["state"] == "working", secs=30)
+        (mid3 / "after-restart.txt").write_text("x\n"); git(mid3, "add", "-A"); git(mid3, "commit", "-q", "-m", "after restart")
+        mid3_tip = git(mid3, "rev-parse", "main").strip()
+        h.ok("POST", f"/api/tasks/{t_mid3}/update")
+        h.kill()
+        h.start()
+        h.wait(t_mid3, lambda v: idle(v) and v["task"]["base_sha"] == mid3_tip and v["task"].get("update_after") == "", secs=60)
+        check(True, "an update that waited when Workroom stopped is made when it starts again")
 
         # base.check_remote = update: a task's start brings the base up to date by itself first, and starts from it.
         auto = clone("br-auto")

@@ -101,7 +101,8 @@ impl Engine {
             .db(|c| {
                 db::rows(
                     c,
-                    "SELECT to_task AS id FROM messages WHERE state = 'waiting' UNION SELECT task_id AS id FROM queued ORDER BY id",
+                    "SELECT to_task AS id FROM messages WHERE state = 'waiting' UNION SELECT task_id AS id FROM queued \
+                     UNION SELECT id FROM tasks WHERE update_after != '' ORDER BY id",
                     [],
                 )
             })
