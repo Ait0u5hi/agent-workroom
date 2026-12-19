@@ -50,6 +50,9 @@ class RepoAddressTest(unittest.TestCase):
     def test_tracked_files_link_to_the_org_repository(self):
         problems = []
         for path in tracked_files():
+            # This file holds wrong addresses on purpose, as examples for the test above.
+            if path == pathlib.Path(__file__).resolve():
+                continue
             if not path.is_file() or path.suffix in {".png", ".jpg", ".woff2", ".ico"}:
                 continue
             try:
