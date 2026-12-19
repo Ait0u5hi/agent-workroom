@@ -3,7 +3,9 @@
 # draft, changes at most 60 files and 4000 lines, touches no protected path
 # (workflows, Makefile, dependency and lock files, auth, crypto, secrets,
 # licences), and every check on its head commit passed. Everything else waits
-# for a person. fleet/ branches are left to the fleet publish gate.
+# for a person. fleet/ branches are left to the fleet publish gate. main
+# requires a merge queue, so a pull request that passes is added to the queue
+# (which runs CI again on top of main) instead of merged directly.
 #
 # The caps were 5 files and 100 lines until Dec 17: then 8 of the last 30
 # merged pull requests fitted, and the rest waited for a person to press merge
@@ -36,10 +38,10 @@ jobs:
   auto-merge:
     permissions:
       contents: write
-      pull-requests: read
+      pull-requests: write  # to add it to the merge queue that main requires
       checks: read
       statuses: read
-    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-auto-merge.yml@a8d5e9fd71bda9f88cf8ee7e170e6a39fed70be1
+    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-auto-merge.yml@3723016c42ee38b9d994f15cbd636f9664521235
     with:
       max-files: 60
       max-lines: 4000
