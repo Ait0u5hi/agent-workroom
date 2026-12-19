@@ -22,7 +22,7 @@ On Linux (x86-64 or ARM64), as yourself, not root:
 
 ```
 sudo apt-get install bubblewrap socat git          # Fedora: sudo dnf install bubblewrap socat git
-curl -fsSL https://raw.githubusercontent.com/Ait0u5hi/agent-workroom/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/BitmancyLabs/agent-workroom/main/scripts/install.sh | sh
 workroom setup
 workroom start
 ```
@@ -34,7 +34,7 @@ There is no release yet, so for now the install script builds Workroom from its 
 and needs Rust and a C compiler. When they are not there it stops before doing anything and prints the two commands
 to run: `sudo apt-get install build-essential` (Fedora: `sudo dnf install gcc`) and the one from
 [rustup.rs](https://rustup.rs). To read the script before running it, download it first:
-`curl -fsSLO https://raw.githubusercontent.com/Ait0u5hi/agent-workroom/main/scripts/install.sh`, then `sh install.sh`.
+`curl -fsSLO https://raw.githubusercontent.com/BitmancyLabs/agent-workroom/main/scripts/install.sh`, then `sh install.sh`.
 
 To keep Workroom running in the background, and after a reboot, see [Run it as a service](#run-it-as-a-service).
 
@@ -78,14 +78,14 @@ With a release, the script downloads this machine's archive and the release's `S
 unless they match. It builds the source only when the releases page says there is no release, or with
 `--from-source`; when it cannot tell, it stops. It installs only into a folder that is yours and that nobody else can
 write in. The same by hand, for version `X.Y.Z` on x86-64 (`aarch64` for ARM64), with the
-[releases page](https://github.com/Ait0u5hi/agent-workroom/releases):
+[releases page](https://github.com/BitmancyLabs/agent-workroom/releases):
 
 ```
-curl -LO https://github.com/Ait0u5hi/agent-workroom/releases/download/vX.Y.Z/workroom-X.Y.Z-x86_64-linux.tar.gz
-curl -LO https://github.com/Ait0u5hi/agent-workroom/releases/download/vX.Y.Z/SHA256SUMS
+curl -LO https://github.com/BitmancyLabs/agent-workroom/releases/download/vX.Y.Z/workroom-X.Y.Z-x86_64-linux.tar.gz
+curl -LO https://github.com/BitmancyLabs/agent-workroom/releases/download/vX.Y.Z/SHA256SUMS
 sha256sum --check --ignore-missing SHA256SUMS
-gh attestation verify workroom-X.Y.Z-x86_64-linux.tar.gz --repo Ait0u5hi/agent-workroom   # optional, needs gh
-gh attestation verify workroom-X.Y.Z-x86_64-linux.tar.gz --repo Ait0u5hi/agent-workroom --predicate-type https://cyclonedx.org/bom   # optional: the signed list of crates
+gh attestation verify workroom-X.Y.Z-x86_64-linux.tar.gz --repo BitmancyLabs/agent-workroom   # optional, needs gh
+gh attestation verify workroom-X.Y.Z-x86_64-linux.tar.gz --repo BitmancyLabs/agent-workroom --predicate-type https://cyclonedx.org/bom   # optional: the signed list of crates
 tar -xzf workroom-X.Y.Z-x86_64-linux.tar.gz
 workroom-X.Y.Z-x86_64-linux/workroom setup
 ```
@@ -97,7 +97,7 @@ from the same place as the archive shows that the download is whole, not who mad
 ## Or build it from source
 
 ```
-git clone https://github.com/Ait0u5hi/agent-workroom
+git clone https://github.com/BitmancyLabs/agent-workroom
 cd agent-workroom
 make install
 ```
