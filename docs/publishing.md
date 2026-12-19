@@ -84,6 +84,9 @@ previous version. A change to stored data must say in the changelog whether the 
 
 These cannot be set from a file, so a maintainer sets them once:
 
-- Import `.github/rulesets/main.json` under Settings, Rules, Rulesets.
+- Import `.github/rulesets/main.json` under Settings, Rules, Rulesets. It asks for GitHub's merge queue, which is only
+  offered to a repository owned by an organization: each pull request is tested together with the ones queued ahead
+  of it (CI runs on `merge_group`), so branches need not be brought up to date by hand. A copy owned by a personal
+  account drops the `merge_queue` rule and sets `strict_required_status_checks_policy` back to true.
 - Turn on private vulnerability reporting, secret scanning and push protection under Settings, Advanced Security.
 - Optionally add the Actions secret `PRIVATE_NAMES`, one name per line.
