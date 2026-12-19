@@ -127,6 +127,8 @@ button.chip { cursor:pointer; }
 .run .act { font-family:var(--mono); font-size:12px; color:var(--wb-secondary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; display:flex; gap:7px; align-items:center; }
 .run .act::before { content:""; width:7px; height:7px; border-radius:50%; background:var(--wb-bright); flex:none; }
 .run .el { font-size:12px; color:var(--wb-muted); text-align:right; }
+/* Where the page is narrow, the title takes a line of its own, over what it does now and since when. */
+@container main (max-width: 560px) { .run { grid-template-columns:minmax(0, 1fr) 54px; row-gap:4px; } .run > :first-child { grid-column:1 / -1; } }
 
 /* What just happened */
 .happened { display:grid; grid-template-columns:auto auto minmax(0, 1fr); gap:6px 12px; font-size:12.5px; }
@@ -353,8 +355,10 @@ table.projects td { vertical-align:middle; }
   .wide-only { display:none; } .picker-tabs button { padding:8px 9px; } .picker-pane [data-role=filter] { flex-basis:100%; }
 }
 
-@media (max-width: 1100px) { .board { grid-template-columns:repeat(3, minmax(0, 1fr)); } .split { grid-template-columns:minmax(0, 1fr); } }
-@media (max-width: 860px) {
+/* By the width beside the side column (container "main", Shell.tsx), not the window's: the column takes 256 px of a
+   window, and none when it is closed (Ctrl+B) or on a phone. */
+@container main (max-width: 844px) { .board { grid-template-columns:repeat(3, minmax(0, 1fr)); } .split { grid-template-columns:minmax(0, 1fr); } }
+@container main (max-width: 604px) {
   .board { grid-template-columns:repeat(2, minmax(0, 1fr)); } .tiles { grid-template-columns:1fr; }
 }
 
@@ -474,6 +478,11 @@ table.projects td { vertical-align:middle; }
 .cm-chip img { width:22px; height:22px; object-fit:cover; border-radius:4px; }
 .cm-chip .ic { min-width:18px; padding:0 3px; height:18px; border-radius:4px; background:var(--wb-tint); color:var(--wb-bright); display:grid; place-items:center; font-size:10px; font-family:var(--mono); flex:none; }
 .cm-chip button { border:0; background:none; padding:0 4px; color:var(--wb-muted); font-size:14px; line-height:1; }
+/* A held picture shows as itself, large enough to tell which one it is; pressed, it opens larger. */
+.cm-chip.pic { padding:3px 4px 3px 3px; }
+.cm-chip .cm-thumb { border:0; background:none; padding:0; border-radius:6px; cursor:zoom-in; flex:none; display:block; line-height:0; }
+.cm-chip .cm-thumb:focus-visible { outline:2px solid var(--wb-accent); outline-offset:1px; }
+.cm-chip.pic img { width:44px; height:44px; object-fit:cover; border-radius:6px; }
 #task-attach { display:inline-flex; align-items:center; gap:6px; }
 #task-chips { margin:0; }
 .cm-bar { display:flex; align-items:center; gap:4px; flex-wrap:wrap; margin-top:2px; }
@@ -566,8 +575,9 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .details-actions button { flex:1 1 auto; }
 #pane-changes, #pane-review, #pane-record { padding-bottom:20px; }
 /* A narrower window keeps the details beside the conversation, only narrower; below that they go under it. */
-@media (max-width: 1100px) { #task { grid-template-columns:minmax(0, 1fr) 240px; } .task-main { padding:16px 18px 14px; } }
-@media (max-width: 860px) { #task { grid-template-columns:minmax(0, 1fr); } .details { border-left:0; border-top:1px solid var(--wb-hairline); } #main.full { overflow-y:auto; display:block; } }
+@container main (max-width: 844px) { #task { grid-template-columns:minmax(0, 1fr) 240px; } .task-main { padding:16px 18px 14px; } }
+/* The conversation wants about 480 px beside the details' 240, so below 760 the details go under it. */
+@container main (max-width: 760px) { #task { grid-template-columns:minmax(0, 1fr); } .details { border-left:0; border-top:1px solid var(--wb-hairline); } #main.full { overflow-y:auto; display:block; } }
 
 /* ------------------------------------------------------------ review and finish */
 #task.reviewing { grid-template-columns:minmax(0, 1fr); }
@@ -596,8 +606,8 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
 .rv-h { margin:0; font-size:14px; }
 .wide-btn { width:100%; margin-top:6px; }
 #rv-record { color:var(--wb-muted); line-height:1.6; overflow-wrap:anywhere; }
-@media (max-width: 1200px) { .rv-grid { grid-template-columns:200px minmax(0, 1fr); } .rv-review { grid-column:1 / -1; } }
-@media (max-width: 860px) { .rv-grid, .rv-top { grid-template-columns:minmax(0, 1fr); } }
+@container main (max-width: 944px) { .rv-grid { grid-template-columns:200px minmax(0, 1fr); } .rv-review { grid-column:1 / -1; } }
+@container main (max-width: 604px) { .rv-grid, .rv-top { grid-template-columns:minmax(0, 1fr); } }
 
 /* ------------------------------------------------------------ a phone: what needs you first, a tab bar at the bottom */
 #tabbar { display:none; }
@@ -690,7 +700,8 @@ kbd:not(:where(.kit, .kit :not(.legacy, .legacy *), [data-slot])) { font-family:
   table.tasks .t-project, table.tasks .t-since { color:var(--wb-muted); } table.tasks .t-model { display:none; }
   table.tasks .t-project { margin-left:36px; }
   table.tasks .t-review::before, table.tasks .t-model::before, table.projects .p-base::before, table.projects .p-check::before { content:attr(data-label) ": "; color:var(--wb-dim); }
-  table.record .r-seq, table.record .r-when, table.record .r-who { color:var(--wb-muted); font-size:12px; }
+  /* The wide table's 1% widths (a column as narrow as its words) would squeeze a card's cells onto each other. */
+  table.record td.r-seq, table.record td.r-when, table.record td.r-who { color:var(--wb-muted); font-size:12px; width:auto; }
   table.record .r-what { flex:1 1 100%; font-weight:600; }
   table.record td.detail { flex:1 1 100%; }
   table.projects .p-name { font-weight:600; } table.projects .p-path, table.projects .p-check { flex:1 1 100%; overflow-wrap:anywhere; }

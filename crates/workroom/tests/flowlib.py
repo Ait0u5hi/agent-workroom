@@ -234,10 +234,15 @@ def workflow_yaml(id, start, *steps):
 
 class ModelServer:
     """A stand-in for a model server of the person's own that speaks Anthropic's Messages API over plain HTTP, as
-    llama.cpp's server does: `GET /v1/models` and `POST /v1/messages`. It calls no model, and keeps what it was asked."""
+    llama.cpp's server does: `GET /v1/models` and `POST /v1/messages`. It calls no model, and keeps what it was asked.
+    `GET /props` says whether its model reads pictures, as llama.cpp's does, once `vision` is set (True or False);
+    those asks are kept apart, in `props_asked`."""
     def __init__(self):
         import http.server, threading
         asked = self.asked = []
+        props = self.props_asked = []
+        me = self
+        self.vision = None
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -245,6 +250,14 @@ class ModelServer:
             def answer(self):
                 body = self.rfile.read(int(self.headers.get("content-length") or 0))
                 sent = json.loads(body) if body else {}
+                if self.command == "GET" and self.path.split("?")[0] == "/props":
+                    props.append(self.path)
+                    out = None if me.vision is None else {"model_alias": "stand-in-qwen", "modalities": {"vision": me.vision, "audio": False}}
+                    data = json.dumps(out or {"error": {"code": 404, "message": "File Not Found"}}).encode()
+                    self.send_response(200 if out else 404)
+                    self.send_header("content-type", "application/json"); self.send_header("content-length", str(len(data)))
+                    self.end_headers(); self.wfile.write(data)
+                    return
                 asked.append({"method": self.command, "path": self.path, "headers": {k.lower(): v for k, v in self.headers.items()}, "model": sent.get("model")})
                 if self.command == "GET" and self.path == "/v1/models":
                     out = {"data": [{"id": "stand-in-qwen", "type": "model"}], "has_more": False}

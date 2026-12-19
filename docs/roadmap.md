@@ -21,6 +21,8 @@ There are no dates. The order is what the next piece needs.
   Organizations and Agents views
 - Links between tasks in any projects (blocks, relates, uses), with the `unblocked` workflow trigger and the
   Overview's list of work that waits on other tasks (docs/links.md).
+- Requests between goals: a task asks another goal for work, which runs as a task of that goal and answers back
+  (docs/requests.md).
 - Goals: what work across an organization's projects is for, one file each; a task is in one, its agent is told
   the goal's notes, and agents of one goal may message across projects with `messages.reach` `goal`
   ([goals.md](goals.md)). Over the API and in files

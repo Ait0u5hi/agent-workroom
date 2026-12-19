@@ -65,6 +65,12 @@ With `messages.reach` set to `goal` ([messages.md](messages.md#who-can-be-reache
 agents of its own project's items, as with `project`, and those of its goal's items in the organization's other
 projects. No other project's item is reached. "Before you start" names the setting, so turning it on asks again.
 
+## Asking another goal
+
+A task asks another goal for work with a request ([requests.md](requests.md)): a task made in that goal, whose
+answer comes back to the task that asked. You make one from a task's Details (Ask a goal); an agent proposes one and
+your Start makes it.
+
 ## The API
 
 | Call | What it does |

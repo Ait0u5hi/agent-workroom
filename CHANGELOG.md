@@ -4,6 +4,39 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 
 ## Unreleased
 
+- Requests between goals (docs/requests.md): a task's Details have Ask a goal, which makes a task in another goal of
+  the organization and links the asker as waiting on it; when that task ends, its summary comes back as the answer,
+  in the asker's conversation and to its agent, which starts on it when idle. An agent proposes one with
+  `propose_task`'s new `goal`, and the person's Start makes it. The Overview lists requests between goals. API:
+  `POST|GET /api/tasks/N/requests`, `GET /api/requests`, `requests` in `/api/state`; record `request.make`,
+  `request.answer`.
+- `GET /api/accounts` no longer gives a model-server account (a local model) its agent program's install page as
+  `install_docs`: it has nothing to install.
+- Update main (the button on the note that a project's base is behind its remote) no longer refuses a base with
+  commits of its own: where work was finished into main here and is not on the remote yet, and the remote moved on,
+  it merges the remote branch into main with a merge commit, keeping those commits, and the task is updated from it.
+  A conflict is taken back and named; a change not committed in the way is named. By itself (`base.check_remote =
+  update`) Workroom still only fast-forwards, and the note now says the button merges. Record: `project.base_merge`.
+  A base ahead of its remote with nothing to bring in counts as up to date instead of being refused.
+- Pictures for agents, everywhere a person writes to one: New task, a task's reply box (quick chats too), a team chat
+  and the board's card panel each take a pasted picture (a screenshot copied with the computer's own keys), a dropped
+  file, the file chooser, and a Screenshot button that uses the browser's screen capture where the browser allows it
+  (https or localhost; elsewhere it says which keys take one and paste it). A held picture shows as a picture that
+  opens larger when pressed, with an × to take it off. A team chat's message takes files and pictures, and each agent
+  it is for is given them with its turn. An agent whose model cannot read pictures gets each as a file in its work
+  copy (`.workroom/attachments`), with where it is: a local-model server is asked whether its model reads pictures
+  (llama.cpp's `GET /props` says `modalities.vision`; without its vision part it refuses a message with a picture, and
+  the turn failed), and an ACP agent that says it takes none is no longer sent the words alone. Pasted pictures get a
+  name from the time they were pasted instead of all being `image.png`.
+- Agents can be kept ready between turns: `agent.warm_minutes` (Settings, Agent, "Keep agents ready between turns
+  for"; off by default, an hour at most) keeps the program of a turn that went well for the task's next message, so a
+  follow-up no longer waits for the sandbox's program to start, Claude Code to resume or an ACP agent's `initialize`
+  and `session/load`. Between turns every process of its sandbox is held still with `SIGSTOP` (`fence::pause`), so
+  nothing runs, writes or reaches the network while the work is read back, checked and committed, or while it waits.
+  It is ended when the next turn would start it differently (model, thinking level, mode, rules, account, sandbox
+  settings, conversation), with its sandbox (`Update from main`, Finish, discard, a restart, the branch moved by hand),
+  when its turn failed after all, after the minutes set unused, and past four kept at once. The record has
+  `agent.kept_ready`, and `turn.end` says `kept_ready`.
 - Links between tasks in any projects: one blocks another, uses it, or relates to it (docs/links.md). A task's
   Details list its links and make new ones; the Overview lists what waits on other tasks and the board marks it. A
   blocked task is told as each blocker ends, and workflows get the trigger `unblocked`, which runs once every task
@@ -57,7 +90,47 @@ Notable changes, newest first. Versions follow [Semantic Versioning](https://sem
 - Accounts opens at once: what each program said (its version, its sign-in, `agy usage --json`, a model server's
   `/v1/models`) is kept a short while and asked again in the background, where every visit waited some 2 seconds for
   the programs. "Check again" on Accounts and Agents asks every program again now.
+- The page no longer draws things on top of each other at some window sizes. Its pages laid themselves out by the
+  window's width, which counts the left column too: a window 900 px wide (or a larger one zoomed in) showed Accounts'
+  five-column table in about 600 px, so its headings, badges and switches ran over the account names, and the top bar's
+  buttons ran off the right edge between 641 and 900 px. Now the pages lay out by the width beside the left column
+  (a CSS container, `main`; also right when the column is closed with Ctrl+B): Accounts, Tools, budgets and schedules
+  are tables only where the table fits and one row under another below that, cards fill a row by the room there is,
+  and the top bar's chips keep their icon and hide their words where it is narrow. On a phone the Record's rows no
+  longer print their number, time and who on top of each other. A page check (`pages-layout.mjs`) opens every place at
+  17 sizes, from 320 to 1920 px wide and with the column closed, and fails on words, controls or icons that overlap,
+  words cut off at the window's edge, and a box that hides part of what it holds.
 
+- Prevented `drop_task_copies` from deleting a task's check copy while a check is running for that task (fixes
+  `os error 2` during `fence.hand_in` when a reopened finished task ends a no-change turn or is discarded/tidied
+  mid-check).
+- Removed the unused `shell/ErrorBoundary.tsx` (superseded by `@/components/workbench/error-boundary`), applied
+  `composer::pin_models` in `probe.rs`'s legacy `agent_report` backfill, and split `engine/composer.rs` into
+  `engine/composer/{mod,attachments,offers,queue}.rs` with no behaviour changes.
+- Clarified the "Update from main" vs. "Update main" notes and tooltip: when a task already matches the project's local
+  base branch while that base is behind its remote, the note now says so instead of claiming the update brought in an
+  older copy or telling the person to update the task again after pressing `Update main`.
+- Pasting or attaching files in New task or the reply box no longer crashes the page on plain-HTTP non-localhost
+  addresses (fallback id generator when `crypto.randomUUID` is unavailable), a top-level error boundary prevents blank
+  screens on unexpected UI errors, and the signed-in HTTP body limit is raised from 2 MB to 12 MB so multiple allowed
+  attachments fit.
+- New task now blocks submitting attached images after switching to an agent that does not accept images, moves the
+  attachment-limit toast out of the state updater, closes decoded `ImageBitmap` instances, and matches image MIME types
+  case-insensitively on the server.
+- Agent replies and results are kept up to 100 KB (was 20 KB) so long replies with links are not cut mid-Markdown.
+- Rule settings now say "stricter now, looser next turn" instead of "used now", matching the gate's behaviour.
+- Faster database reads: added missing indexes (including `sessions`, `turns`, `permissions`, `rules`,
+  `project_rules`, `tasks`, `frames`, `notices`, and `events(kind, task_id, id)`), ran `GET /api/state` and
+  `task_view` each in a single DB snapshot (eliminating per-task event queries, linear scans, and redundant
+  `agent_report` blobs on `/api/state`), cached `PRAGMA table_info` lookups per table inside a migration transaction,
+  replaced a JSON `LIKE` check with `json_extract`, wrapped task+attachment inserts in one transaction, scoped
+  `read_settled_notices` to `task_id`, and avoided re-parsing every broadcast SSE event per subscriber.
+- Rich pastes in New task keep plain text when files are also on the clipboard, `Shell` shares one task-matching
+  helper between Jump and mobile search, and the agent note / edit-tool hint no longer claim every shell command waits
+  for approval when `rules.commands` is set to allow.
+- The live event stream reconnects with exponential backoff and jitter instead of retrying every 1.5 s and only
+  re-reads state once connected again.
+- Toast live-region setup moved out of render into an effect with cleanup.
 - The page works when it is opened at a plain-http address that is not this machine's own name (another computer on
   the network, a Tailscale name, a host name, after the page password). There the browser leaves out
   `crypto.randomUUID` and the Clipboard API, and attaching a file in New task or the reply box blanked the whole page;

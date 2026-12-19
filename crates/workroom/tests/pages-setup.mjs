@@ -170,8 +170,8 @@ try {
   await b.click("#act-update");
   await b.until("!document.querySelector('#toast').hidden", "the note to come in", 10000);
   await b.settle();
-  ok(await b.evaluate(`document.elementFromPoint(${foot.x}, ${foot.y})?.closest('#toast') !== null`) && /Update from main done/.test(await b.text("#toast")),
-    "the update's note says it is done, and came in under the resting pointer", await b.text("#toast"));
+  ok(await b.evaluate(`document.elementFromPoint(${foot.x}, ${foot.y})?.closest('#toast') !== null`) && /Checked main: see the conversation for what changed/.test(await b.text("#toast")),
+    "the update's note says main was checked, and came in under the resting pointer", await b.text("#toast"));
   await b.until("document.querySelector('#toast').hidden", "a note under a pointer at rest to go after its time", 9000);
   ok(true, "a note that came in under a pointer at rest went after its time");
 

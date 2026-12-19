@@ -32,18 +32,26 @@ try {
   ok(mode === "selectMultiple" && await b.evaluate(chip("#task-chips", "report.pdf")) && await b.evaluate(chip("#task-chips", "notes.txt")),
     "Attach files in New task opens the file chooser, and a PDF and a text file picked there are chips", `${mode} ${await b.text("#task-chips")}`);
 
-  // A picture pasted into the prompt is attached, and adds no words.
+  // A picture pasted into the prompt is attached, and adds no words — even when crypto.randomUUID is unavailable
+  // (plain-HTTP non-localhost origins).
   await b.evaluate(`(async () => {
-    const c = document.createElement('canvas'); c.width = 4; c.height = 4; c.getContext('2d').fillRect(0, 0, 4, 4);
-    const png = await new Promise((r) => c.toBlob(r, 'image/png'));
-    const dt = new DataTransfer(); dt.items.add(new File([png], 'pasted-picture.png', { type: 'image/png' }));
-    const t = document.querySelector('#task-prompt'); t.focus();
-    t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    const desc = Object.getOwnPropertyDescriptor(Crypto.prototype, 'randomUUID');
+    Object.defineProperty(Crypto.prototype, 'randomUUID', { value: undefined, configurable: true });
+    try {
+      const c = document.createElement('canvas'); c.width = 4; c.height = 4; c.getContext('2d').fillRect(0, 0, 4, 4);
+      const png = await new Promise((r) => c.toBlob(r, 'image/png'));
+      const dt = new DataTransfer(); dt.items.add(new File([png], 'pasted-picture.png', { type: 'image/png' }));
+      const t = document.querySelector('#task-prompt'); t.focus();
+      t.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+      await new Promise((r) => setTimeout(r, 150));
+    } finally {
+      if (desc) Object.defineProperty(Crypto.prototype, 'randomUUID', desc);
+    }
   })()`);
   await b.until(chip("#task-chips", "pasted-picture.png"), "the pasted picture's chip", 5000).catch(() => {});
   ok(await b.evaluate("[...document.querySelectorAll('#task-chips .cm-chip')].some((e) => e.innerText.includes('pasted-picture.png') && !!e.querySelector('img'))")
     && await b.evaluate("document.querySelector('#task-prompt').value") === "attached\nblocks",
-    "a picture pasted into the prompt is attached, shown as the picture, and adds no words", await b.text("#task-chips"));
+    "a picture pasted into the prompt is attached without crypto.randomUUID, shown as the picture, and adds no words", await b.text("#task-chips"));
 
   // A file dropped on the form is attached too; its × takes it off again.
   await b.evaluate(`(() => {

@@ -8,7 +8,7 @@ def local_models(base, others):
     """A local-model account: Claude Code pointed at a model server of the person's own. Its task reaches that server
     and no other place, is shown no sign-in, and is given a placeholder for a token and no key; an account with a
     sign-in is given none of that. And what each account says of its own use, in the list of accounts."""
-    server, other = ModelServer(), ModelServer()
+    server, other, blind = ModelServer(), ModelServer(), ModelServer()
     try:
         me = base / "local-home"
         default = me / ".claude" / ".credentials.json"
@@ -58,8 +58,9 @@ def local_models(base, others):
         rows = {a["id"]: a for a in listed["accounts"]}
         local, down = rows["local"], rows["down"]
         check(local["signed_in"] == "none" and local["sign_in_file"] is None and local["login_dir"] is None and local["sign_in_command"] is None
-              and local["base_url"] == url and local["model"] == "stand-in-qwen" and local["found"] is True,
-              "a local-model account is listed with its server and model, and with no sign-in", json.dumps(local)[:600])
+              and local["base_url"] == url and local["model"] == "stand-in-qwen" and local["found"] is True
+              and local["can_sign_in"] is False and local["can_update"] is False and local["install_line"] is None and local["install_docs"] is None,
+              "a local-model account is listed with its server and model, and with no sign-in, update or install page", json.dumps(local)[:600])
         check(local["usage"] == {"known": True, "source": f"GET {url}/v1/models", "server_answers": True, "status": 200, "ok": True,
                                  "models": ["stand-in-qwen"], "model_listed": True}
               and added["model_check"] is None and [(a["method"], a["path"]) for a in server.asked] == [("GET", "/v1/models")] * 2,
@@ -325,6 +326,26 @@ def local_models(base, others):
               f"{s_usd} {usd} {s_chg} {chg} {json.dumps(cannot)[:300]}")
         h.ok("POST", "/api/budgets/local-turns/remove", {})
 
+        # A server whose model reads no pictures (llama.cpp's, when the model was loaded without its vision part, answers
+        # a message with a picture with an error, and the turn fails): the picture goes as a file in the work copy, and
+        # the agent is told where; the task's report says it takes none, so the page says so too.
+        blind.vision = False
+        h.ok("POST", "/api/accounts", {"id": "blind", "kind": "claude", "label": "Blind Qwen", "base_url": f"http://127.0.0.1:{blind.port}",
+                                        "model": "stand-in-qwen", "offer": True})
+        h.ok("POST", "/api/consent", {"hash": h.ok("GET", "/api/consent")["hash"]})
+        png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        tb = h.new_task(project, "blocks\nattached", title="A picture for a blind model", kind="blind", start=True,
+                        attachments=[{"name": "screen.png", "type": "image/png", "data": png}])
+        vb = h.wait(tb, idle)
+        line = ([x for x in says(vb) if x.startswith("text parts")] or [""])[-1]
+        got = ([x for x in says(vb) if x.startswith("attached:")] or [""])[-1]
+        notes = [e["data"]["text"] for e in vb["events"] if e["kind"] == "note" and "cannot be given pictures" in e["data"].get("text", "")]
+        report = json.loads(vb["task"]["agent_report"])
+        check("images: none" in line and "screen.png at .workroom/attachments/screen.png: 70 bytes" in got and notes and "screen.png" in notes[-1]
+              and report.get("images") is False and "/props?model=stand-in-qwen" in blind.props_asked,
+              "a picture for a model its server says reads none goes as a file in the work copy, which the agent is told of, and the task says it takes none",
+              json.dumps([line, got, notes, report.get("images"), blind.props_asked])[:600])
+
         # A server that is gone: the turn says so, and the request is counted as one that did not pass.
         server.close()
         h.ok("POST", f"/api/tasks/{tl}/prompt", {"text": "model again"})
@@ -336,6 +357,6 @@ def local_models(base, others):
     except Exception as e:
         check(False, "the local-model checks could not run to their end", f"{type(e).__name__}: {str(e)[:300]}")
     finally:
-        for one in (server, other):
+        for one in (server, other, blind):
             try: one.close()
             except Exception: pass

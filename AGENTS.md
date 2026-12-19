@@ -14,8 +14,9 @@ This repository is public from the first push, and it is being filled piece by p
   of its own, `crates/workroom/tests/flow_PART.py` (the first walk is `flow_walk.py`), beside what they share in
   `flowlib.py`. To run one part: `python3 crates/workroom/tests/flow.py target/debug/workroom --only PART`.
 - `make pr TEXT=FILE` opens a draft pull request after checking its text (first line: title; rest: body).
-- `scripts/merge_main.sh` brings the newest `main` into your branch (the rules for `main` want branches up to date). The
-  changelog merges by union, and the page's built files are built again instead of merged by hand.
+- `scripts/merge_main.sh` brings the newest `main` into your branch (the rules for `main` want branches up to date).
+  The changelog merges by union (new notes go in `docs/changes/`, which never conflicts), and the page's built files
+  are built again instead of merged by hand.
 
 ## Rules
 
@@ -34,7 +35,9 @@ This repository is public from the first push, and it is being filled piece by p
 - A change to something a person does on the page comes with a page test that does it the way a person does, through
   the browser. A fix for a real agent's habit teaches the stand-in agent that habit too.
 - Say what was run and what it printed. A check that was not run is reported as not run.
-- Add a line to `CHANGELOG.md` for a change a user or contributor would notice.
+- For a change a user or contributor would notice, add a note as a new file `docs/changes/SHORT-NAME.md` (one Markdown
+  list item, as in `CHANGELOG.md`; docs/changes/README.md), not a line in `CHANGELOG.md`: two pull requests then never
+  conflict over it. `python3 scripts/changelog.py fold` moves the notes into the changelog before a release.
 - A change someone who used Workroom yesterday would notice on the page today (a new place, something that moved) also
   gets an entry, newest first, in `crates/workroom/src/news.json`: the What's new window and its one notification
   after an update read it (docs/notices.md).

@@ -381,7 +381,7 @@ impl Engine {
                             "can_sign_in": row.server.is_none() && row.program.is_some() && row.kind.sign_in_args().is_some(),
                             "can_update": row.server.is_none() && row.program.is_some() && row.kind.update_args().is_some(),
                             "install_line": if row.default && row.program.is_none() { row.kind.install_line() } else { None },
-                            "install_docs": row.kind.docs_url(),
+                            "install_docs": if row.server.is_none() { row.kind.docs_url() } else { None },
                             // Whether a task can run as it now: it is the agent of the settings, or agent.kinds names it.
                             "offered": row.offered,
                             // Whether agent.kinds names it, which the page's switch changes; and whether there is

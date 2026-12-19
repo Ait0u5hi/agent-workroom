@@ -395,6 +395,7 @@ impl Engine {
                 .and_then(|r| serde_json::from_str::<Value>(r["agent_report"].as_str()?).ok());
             if let Some(old) = old {
                 let mut next = merged_offer(None, &old);
+                composer::pin_models(&mut next, agent);
                 next["agent"] = json!(agent.id);
                 self.keep_offer(&mut offers, offer_key(agent), next);
             }
@@ -473,6 +474,10 @@ impl Engine {
     fn probe_one(&self, agent: &AgentEntry, scratch: &Path, first: &Value) {
         match probe(agent, scratch, first) {
             Ok(mut report) => {
+                // A model server is asked whether its model reads pictures, here, before any lock is held.
+                if let Some(server) = agent.server.as_ref() {
+                    composer::server_vision(server);
+                }
                 // Asked with no server, the program lists its own models: an account that fixes its model offers
                 // that one.
                 composer::pin_models(&mut report, agent);

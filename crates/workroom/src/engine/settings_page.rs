@@ -64,7 +64,7 @@ fn used_when(key: &str) -> (&'static str, &'static str) {
         _ if at_start(key) => ("It is used from the next start of Workroom.", ""),
         _ if key.starts_with("rules.") => (
             "Agents use it now: a stricter rule from their next request, even in a turn that runs; a looser one from their next turn.",
-            "used now",
+            "stricter now, looser next turn",
         ),
         settings::INTAKE_SCHEDULES => (
             "It is used from the next time a schedule is due.",
@@ -557,7 +557,7 @@ mod tests {
             used_short(settings::QUIET_MINUTES),
             "used from the next turn"
         );
-        assert_eq!(used_short("rules.edits"), "used now");
+        assert_eq!(used_short("rules.edits"), "stricter now, looser next turn");
         assert_eq!(used_short("port"), "");
         // The page's row carries the short words.
         let row = page_words(settings::setting(settings::INTAKE_SCHEDULES).unwrap());

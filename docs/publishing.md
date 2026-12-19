@@ -58,8 +58,9 @@ copyleft-licensed code comes in.
 `.github/workflows/release.yml` does steps 3 and 4's first half; `make dist` makes the same archive on any machine, for
 trying it.
 
-1. A pull request sets the version in `Cargo.toml` and moves the "Unreleased" notes in `CHANGELOG.md` under a heading
-   `## X.Y.Z`.
+1. A pull request runs `python3 scripts/changelog.py fold` (the notes in `docs/changes/`, one file per change, go into
+   the "Unreleased" section of `CHANGELOG.md`), sets the version in `Cargo.toml` and moves the "Unreleased" notes
+   under a heading `## X.Y.Z`.
 2. After the merge, a maintainer pushes the tag `vX.Y.Z` on `main`.
 3. CI builds that tag on GitHub's own machines, for Linux on x86-64 and ARM64 (on Ubuntu 22.04, so the programs also run
    on systems with an older C library). It refuses a tag that does not match the version, is not on `main`, or has no

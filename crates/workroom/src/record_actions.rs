@@ -93,6 +93,10 @@ pub const ACTIONS: &[Action] = &[
         "moved the project's {base} forward to {upstream} ({commits} commits)",
     ),
     a(
+        "project.base_merge",
+        "merged {upstream} into the project's {base} ({commits} commits in, {own} of its own kept)",
+    ),
+    a(
         "project.check_command",
         "set the check command to {command}",
     ),
@@ -172,6 +176,8 @@ pub const ACTIONS: &[Action] = &[
     a("task.create", "new task: {title}"),
     a("task.goal", "put the task in the goal {goal}"),
     a("link.add", "linked task {from} to task {to} ({kind})"),
+    a("request.make", "asked the goal {name}: {title}"),
+    a("request.answer", "the request {request} was answered ({outcome})"),
     a("link.remove", "took away the link of task {from} to task {to} ({kind})"),
     a("task.start", "started"),
     a("task.start_failed", "the start failed: {why}"),
@@ -250,6 +256,10 @@ pub const ACTIONS: &[Action] = &[
         "the agent's reply was an error: {text}",
     ),
     a("agent.no_reply", "the agent ended its turn without a reply"),
+    a(
+        "agent.kept_ready",
+        "went on in the agent program kept ready since the last turn",
+    ),
     a(
         "agent.sign_in_out",
         "took the agent's sign-in out of the sandbox before the prompt",

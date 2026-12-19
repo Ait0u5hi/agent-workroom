@@ -59,7 +59,7 @@ try {
   // Settings: seen and changed on the page, saved to the file, used without a restart.
   fs.mkdirSync(`${base}/tools/bin`, { recursive: true });
   await b.click("#settings-open"); await b.wait("#settings:not([hidden]) .setting", 5000);
-  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 27 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
+  ok(await b.evaluate("document.querySelectorAll('#settings .setting:not([data-key^=\"browser.\"])').length") === 28 && /given with --port/.test(await b.evaluate("document.querySelector('#settings-body').textContent")), "the Settings panel lists every setting and what decided it", await b.evaluate("document.querySelector('#settings-body').textContent"));
   ok(await b.evaluate("!document.querySelector('[data-key=home] input')"), "the data folder is not changed from the page");
   ok(await b.evaluate("[...document.querySelectorAll('#settings-nav [data-section]')].map((x) => x.textContent.replace(/\\d+$/, '')).join(',')") === "General,Agent,Network,Rules,Files and projects"
     && await b.evaluate("document.querySelectorAll('#settings .settings-sec:not([hidden])').length") === 1, "Settings is in sections, one shown at a time", await b.text("#settings-nav"));
@@ -83,10 +83,17 @@ try {
   }
   ok(/fallback = "claude,b"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && (await fallbackItems()) === "claude,b" && !(await b.evaluate(`!!document.querySelector('[data-key="agent.fallback"] .setting-error')`)),
     "two accounts added one at a time are saved as agent.fallback = claude,b, with nothing refused", `${await fallbackItems()} ${await b.text('[data-key="agent.fallback"]')}`);
+  // Keeping agents ready between turns: off by default, a number of minutes typed in, used from the next turn, with
+  // nothing asked again (a kept program is held still; it can do nothing it could not do in a turn).
+  await b.type('[data-key="agent.warm_minutes"] input', "5"); await b.evaluate(`document.querySelector('[data-key="agent.warm_minutes"] input').blur()`);
+  await b.until(`/Saved/.test(document.querySelector('[data-key="agent.warm_minutes"] .setting-label').textContent)`, "the minutes to be saved");
+  ok(/warm_minutes = "5"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && /used from the next turn/.test(await b.text('[data-key="agent.warm_minutes"] .setting-label'))
+    && /Keep agents ready between turns for/.test(await b.text('[data-key="agent.warm_minutes"] .setting-label')),
+    "agents are kept ready between turns for the minutes typed on the Agent settings, saved to the file and used from the next turn", await b.text('[data-key="agent.warm_minutes"]'));
   await b.click('#settings-nav [data-section="rules"]');
   await b.click('[data-key="rules.commands"] button[data-value="deny"]');
   await b.until(`document.querySelector('[data-key="rules.commands"] button[data-value="deny"]').getAttribute('aria-pressed') === 'true'`, "the rule to be saved");
-  await b.until(`/used now/.test(document.querySelector('[data-key="rules.commands"] .setting-label').textContent)`, "the rule's row to say when it is used");
+  await b.until(`/stricter now, looser next turn/.test(document.querySelector('[data-key="rules.commands"] .setting-label').textContent)`, "the rule's row to say when it is used");
   ok(/commands = "deny"/.test(fs.readFileSync(`${base}/settings.toml`, "utf8")) && await b.evaluate("document.querySelector('#settings-restart').hidden"),
     "a rule is one click of Allow, Ask or Deny, saved to the file and used at once", await b.text('[data-key="rules.commands"]'));
   await b.until("fetch('/api/state').then((r) => r.json()).then((s) => s.agent.rules.commands === 'deny')", "the running program to use the rule");
@@ -546,7 +553,7 @@ try {
     && await b.evaluate(`document.querySelector(${JSON.stringify(ED)}).textContent`) === wordsBefore,
     "a picture pasted into the box is attached to the message, shown as the picture, and adds no words", `${await b.text("#cm-chips")} | ${wordsBefore}`);
   // Taken off again with their ×: the messages below go without them.
-  for (let i = 0; i < 4 && await b.evaluate("!!document.querySelector('#cm-chips .cm-chip button')"); i++) { await b.evaluate("document.querySelector('#cm-chips .cm-chip button').click()"); await b.settle(); }
+  for (let i = 0; i < 4 && await b.evaluate("!!document.querySelector('#cm-chips .cm-chip button[aria-label^=Take]')"); i++) { await b.evaluate("document.querySelector('#cm-chips .cm-chip button[aria-label^=Take]').click()"); await b.settle(); }
   ok(await b.evaluate("!document.querySelector('#cm-chips .cm-chip') && document.querySelector('#cm-chips').hidden"), "an attachment is taken off the message with its ×", await b.text("#cm-chips"));
   await b.write(ED, "say from the queue"); await b.click("#followup-send");
   await b.wait("#queue .qi", 5000);

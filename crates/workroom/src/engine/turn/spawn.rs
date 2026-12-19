@@ -1,5 +1,6 @@
 //! Starting a turn's program: the waiting messages it is given, the notes it is told, its command line, and the process itself.
 
+use super::super::warm::{self, Program};
 use super::*;
 
 impl Engine {
@@ -104,7 +105,8 @@ impl Engine {
         } else {
             self.claude_argv(&agent, ctx)
         };
-        self.run_agent(live, ctx, argv, acp, end)
+        let key = self.warm_key(ctx, &argv);
+        self.run_agent(live, ctx, argv, acp, end, key)
     }
 
     /// Claude Code's words: its headless stream, Workroom's note and the project's instructions, and settings from
@@ -268,7 +270,9 @@ impl Engine {
         out
     }
 
-    /// Start the program behind the fence and read what it sends until it ends.
+    /// Start the program behind the fence and read what it sends until it ends. With `key` (`agent.warm_minutes`),
+    /// the program kept ready after the session's last turn takes this one when it was started with the same, and
+    /// this turn's program is kept after its answer when the turn went well (`warm.rs`).
     pub(super) fn run_agent(
         &self,
         live: &Arc<Live>,
@@ -276,7 +280,9 @@ impl Engine {
         argv: Vec<OsString>,
         acp: bool,
         mut end: TurnEnd,
+        key: Option<String>,
     ) -> TurnEnd {
+        live.may_park.store(0, Ordering::SeqCst);
         if end.error.is_some() {
             return end;
         }
@@ -284,54 +290,48 @@ impl Engine {
             end.error = Some("stopped before the agent's program was started".into());
             return end;
         }
+        // A program kept from the last turn, started with what this one would be. One that was not is ended.
+        let kept = match &key {
+            Some(key) => warm::take(live, key, &ctx.resume, acp),
+            None => {
+                warm::end_kept(live);
+                None
+            }
+        };
+        let again = kept.is_some();
+        let (program, acp_kept) = match kept {
+            Some(kept) => (kept.program, kept.acp),
+            None => match self.start_agent(live, ctx, &argv) {
+                Ok(program) => (program, None),
+                Err(why) => {
+                    end.error = Some(why);
+                    return end;
+                }
+            },
+        };
         // The sign-in is shown from here: an ACP agent's until its conversation is open, Claude Code's for the turn.
-        if let Some(shown) = live.sign_in.as_ref() {
-            if let Err(why) = shown.show() {
-                self.emit(
-                    ctx.task_id,
-                    ctx.sid,
-                    "note",
-                    json!({"text": format!("{why}. The agent starts without it."), "error": true}),
-                );
+        // An ACP agent kept ready has its conversation open: it is not shown its sign-in again.
+        if again && !acp {
+            if let Some(shown) = live.sign_in.as_ref() {
+                if let Err(why) = shown.show() {
+                    self.emit(
+                        ctx.task_id,
+                        ctx.sid,
+                        "note",
+                        json!({"text": format!("{why}. The agent goes on without it."), "error": true}),
+                    );
+                }
             }
         }
-        let mut run = match lock(&live.fence).command(&argv, now()) {
-            Ok(run) => run,
-            Err(e) => {
-                end.error = Some(format!("the sandbox refused to start the agent: {e}"));
-                self.take_sign_in_out(live, ctx);
-                return end;
-            }
-        };
-        run.command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        // SAFETY: the closure runs in the child between fork and exec and makes one system call (prctl), which is
-        // async-signal-safe; it touches no memory of the parent's.
-        #[allow(unsafe_code)]
-        unsafe {
-            run.command.pre_exec(|| {
-                rustix::process::set_parent_process_death_signal(Some(
-                    rustix::process::Signal::KILL,
-                ))?;
-                Ok(())
-            });
-        }
-        // Its own process group, so that a stop ends whatever it started even while the sandbox is being set up.
-        run.command.process_group(0);
-        let mut child = match run.command.spawn() {
-            Ok(child) => child,
-            Err(e) => {
-                end.error = Some(format!("the sandbox program could not be started: {e}"));
-                self.take_sign_in_out(live, ctx);
-                return end;
-            }
-        };
-        let (stdin, stdout, stderr) =
-            (child.stdin.take(), child.stdout.take(), child.stderr.take());
-        let child = Arc::new(Mutex::new(child));
-        let unit: Option<String> = run.unit().map(|u| u.to_string());
+        let Program {
+            stdin,
+            child,
+            unit,
+            lines,
+            tail,
+            errors,
+            run,
+        } = program;
         if let Some(unit) = &unit {
             let _ = self.db(|c| {
                 db::exec(
@@ -341,12 +341,16 @@ impl Engine {
                 )
             });
         }
+        lock(&tail).clear();
         *lock(&live.turn) = Some(TurnHandle {
-            stdin: Arc::new(Mutex::new(stdin)),
+            stdin: stdin.clone(),
             child: child.clone(),
             unit: unit.clone(),
             pending: HashMap::new(),
         });
+        if key.is_some() {
+            live.may_park.store(ctx.turn_id, Ordering::SeqCst);
+        }
         // A stop that came while the program was being started found nothing to end. It is ended now.
         if live.stop_asked.load(Ordering::SeqCst) {
             end_program(&child);
@@ -354,23 +358,20 @@ impl Engine {
                 kill_unit(unit);
             }
         }
-        let tail = Arc::new(Mutex::new(String::new()));
-        let tail2 = tail.clone();
-        let errors = std::thread::spawn(move || {
-            let Some(stderr) = stderr else { return };
-            for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-                let mut t = lock(&tail2);
-                t.push_str(&line);
-                t.push('\n');
-                if t.len() > 6000 {
-                    let mut cut = t.len() - 4000;
-                    while !t.is_char_boundary(cut) {
-                        cut += 1;
-                    }
-                    t.drain(..cut);
-                }
-            }
-        });
+        if again {
+            self.emit(
+                ctx.task_id,
+                ctx.sid,
+                "note",
+                json!({"text": "The agent was kept ready from the last turn: it goes on without starting again.", "kept_ready": true}),
+            );
+            self.note(
+                ctx.task_id,
+                "workroom",
+                "agent.kept_ready",
+                json!({"session": ctx.sid, "turn": ctx.turn_id, "resumes": ctx.resume}),
+            );
+        }
         // While Claude Code runs, a sign-in that another Claude session renews is shown in place of the old one, whose
         // token stops working then. Looked at twice a second.
         let watching = Arc::new(Watching::default());
@@ -432,19 +433,25 @@ impl Engine {
                 }
             })
         });
-        let first = if acp {
-            vec![self.acp_first()]
-        } else {
-            // What the program offers (its models and commands) comes back first; it costs no call to the model.
+        let user_message = || {
             let mut content =
                 vec![json!({"type": "text", "text": ctx.extra.text_after(&ctx.prompt)})];
             content.extend(ctx.extra.images.iter().map(|(kind, data, _)| {
                 json!({"type": "image", "source": {"type": "base64", "media_type": kind, "data": data}})
             }));
-            vec![
+            json!({"type": "user", "message": {"role": "user", "content": content}})
+        };
+        let first = match (acp, again) {
+            (true, false) => vec![self.acp_first()],
+            // A kept ACP agent's conversation is open: its prompt goes below.
+            (true, true) => Vec::new(),
+            // A kept Claude Code said what it offers when it started.
+            (false, true) => vec![user_message()],
+            // What the program offers (its models and commands) comes back first; it costs no call to the model.
+            (false, false) => vec![
                 json!({"type": "control_request", "request_id": OFFER_REQUEST, "request": {"subtype": "initialize"}}),
-                json!({"type": "user", "message": {"role": "user", "content": content}}),
-            ]
+                user_message(),
+            ],
         };
         for message in &first {
             if let Err(e) = self.send(live, ctx, message) {
@@ -452,43 +459,48 @@ impl Engine {
                 break;
             }
         }
+        if let Some(kept) = acp_kept {
+            self.acp_again(live, ctx, &mut end, kept);
+        }
         if !acp && end.error.is_none() {
             *lock(&live.steerable) = Some(ctx.clone());
         }
-        if let Some(stdout) = stdout {
-            let mut reader = BufReader::new(stdout);
-            let mut buf = Vec::new();
-            loop {
-                match read_line(&mut reader, &mut buf, MAX_LINE) {
-                    Line::End => break,
-                    Line::TooLong => {
-                        end.error = Some(
-                            "the agent sent a line longer than 16 MiB; the turn was ended".into(),
-                        );
-                        end_program(&child);
-                        break;
-                    }
-                    Line::Read => {
-                        heard.store(since.elapsed().as_millis() as u64, Ordering::SeqCst);
-                        let line = String::from_utf8_lossy(&buf);
-                        let line = line.trim_end_matches(['\n', '\r']);
-                        if acp {
-                            self.on_acp_line(live, ctx, line, &mut end);
-                        } else {
-                            self.on_line(live, ctx, line, &mut end);
-                        }
+        // Read until the output ends; or, for a program that may be kept, until its answer asks for that and the
+        // turn went well enough to keep it.
+        let mut asked_to_keep = false;
+        let mut parked = false;
+        loop {
+            match lines.recv_timeout(Duration::from_millis(100)) {
+                Ok(warm::Out::Line(buf)) => {
+                    heard.store(since.elapsed().as_millis() as u64, Ordering::SeqCst);
+                    let line = String::from_utf8_lossy(&buf);
+                    let line = line.trim_end_matches(['\n', '\r']);
+                    if acp {
+                        self.on_acp_line(live, ctx, line, &mut end);
+                    } else {
+                        self.on_line(live, ctx, line, &mut end);
                     }
                 }
+                Ok(warm::Out::TooLong) => {
+                    end.error =
+                        Some("the agent sent a line longer than 16 MiB; the turn was ended".into());
+                    end_program(&child);
+                    break;
+                }
+                Ok(warm::Out::End) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if !asked_to_keep && live.park.load(Ordering::SeqCst) >= ctx.turn_id {
+                asked_to_keep = true;
+                if self.keeps_after(live, &end) {
+                    lock(&live.turn).take();
+                    parked = true;
+                    break;
+                }
+                // Not kept: the turn ends as any other, its program with it.
+                close_input(live);
             }
         }
-        let status = loop {
-            match lock(&child).try_wait() {
-                Ok(Some(status)) => break Some(status),
-                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-                Err(_) => break None,
-            }
-        };
-        let _ = errors.join();
         watching.end();
         if let Some(watcher) = watcher {
             let _ = watcher.join();
@@ -496,36 +508,191 @@ impl Engine {
         if let Some(watch) = quiet_watch {
             let _ = watch.join();
         }
-        if quieted.load(Ordering::SeqCst) {
-            let minutes = quiet / 60;
-            let said = format!(
-                "the agent sent nothing for {} and waited for no answer of yours, so Workroom ended the turn \
-                 (agent.quiet_minutes). Its work so far is kept. Send a message to go on.",
-                if quiet.is_multiple_of(60) {
-                    format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
-                } else {
-                    format!("{quiet} seconds")
+        if parked {
+            self.take_sign_in_out(live, ctx);
+            end.stderr = redact(&lock(&tail)).into_owned();
+            let program = Program {
+                stdin,
+                child,
+                unit,
+                lines,
+                tail,
+                errors,
+                run,
+            };
+            let conversation = self
+                .row("sessions", ctx.sid)
+                .ok()
+                .and_then(|s| s["agent_session"].as_str().map(str::to_string))
+                .unwrap_or_default();
+            let acp_kept = acp.then(|| end.acp.kept());
+            let secs = self.agents().warm_secs;
+            match warm::keep(
+                live,
+                program,
+                key.unwrap_or_default(),
+                conversation,
+                acp_kept,
+                secs,
+            ) {
+                Ok(_) => {
+                    end.parked = true;
+                    self.warm_cap();
+                    return end;
                 }
-            );
-            end.error = Some(match end.error.take() {
-                Some(other) => format!("{said} ({other})"),
-                None => said,
+                Err(not_kept) => {
+                    let (program, why) = *not_kept;
+                    // It could not be held still: it is not kept, and ends as any other turn's program.
+                    eprintln!("workroom: the agent program was not kept ready: {why}");
+                    *lock(&live.turn) = Some(TurnHandle {
+                        stdin: program.stdin.clone(),
+                        child: program.child.clone(),
+                        unit: program.unit.clone(),
+                        pending: HashMap::new(),
+                    });
+                    close_input(live);
+                    return self.program_ended(live, ctx, program, end, None);
+                }
+            }
+        }
+        let program = Program {
+            stdin,
+            child,
+            unit,
+            lines,
+            tail,
+            errors,
+            run,
+        };
+        self.program_ended(live, ctx, program, end, Some((quieted, quiet, renewed)))
+    }
+
+    /// Start the turn's program behind the session's fence.
+    fn start_agent(
+        &self,
+        live: &Arc<Live>,
+        ctx: &TurnCtx,
+        argv: &[OsString],
+    ) -> Result<Program, String> {
+        // The sign-in is shown from here: an ACP agent's until its conversation is open, Claude Code's for the turn.
+        if let Some(shown) = live.sign_in.as_ref() {
+            if let Err(why) = shown.show() {
+                self.emit(
+                    ctx.task_id,
+                    ctx.sid,
+                    "note",
+                    json!({"text": format!("{why}. The agent starts without it."), "error": true}),
+                );
+            }
+        }
+        let mut run = match lock(&live.fence).command(argv, now()) {
+            Ok(run) => run,
+            Err(e) => {
+                self.take_sign_in_out(live, ctx);
+                return Err(format!("the sandbox refused to start the agent: {e}"));
+            }
+        };
+        run.command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // SAFETY: the closure runs in the child between fork and exec and makes one system call (prctl), which is
+        // async-signal-safe; it touches no memory of the parent's.
+        #[allow(unsafe_code)]
+        unsafe {
+            run.command.pre_exec(|| {
+                rustix::process::set_parent_process_death_signal(Some(
+                    rustix::process::Signal::KILL,
+                ))?;
+                Ok(())
             });
         }
-        let times = renewed.load(Ordering::SeqCst);
-        if times > 0 {
-            self.emit(ctx.task_id, ctx.sid, "note", json!({"text": "Another Claude session renewed the sign-in during this turn. The agent was shown the new one."}));
-            self.note(
-                ctx.task_id,
-                "workroom",
-                "agent.sign_in_renewed",
-                json!({"session": ctx.sid, "turn": ctx.turn_id, "times": times}),
-            );
+        // Its own process group, so that a stop ends whatever it started even while the sandbox is being set up.
+        run.command.process_group(0);
+        warm::start(run).map_err(|e| {
+            self.take_sign_in_out(live, ctx);
+            format!("the sandbox program could not be started: {e}")
+        })
+    }
+
+    /// Whether the turn's program is kept ready now that its answer asked for that: only after a turn that went as a
+    /// finished one does (an answer that is no error, nothing stopped, refused or cut by a limit, no request waiting
+    /// for the person, no person's message still to be answered in it).
+    fn keeps_after(&self, live: &Live, end: &TurnEnd) -> bool {
+        let answered = end
+            .result
+            .as_ref()
+            .is_some_and(|r| !r["is_error"].as_bool().unwrap_or(false));
+        let waits = lock(&live.turn)
+            .as_ref()
+            .is_some_and(|t| !t.pending.is_empty());
+        answered
+            && end.error.is_none()
+            && end.limit.is_none()
+            && !waits
+            && lock(&live.steerable).is_none()
+            && !live.stop_asked.load(Ordering::SeqCst)
+            && !live.lingered.load(Ordering::SeqCst)
+    }
+
+    /// The turn's program has been told to end (or ended): wait for it, and say how the turn went from the program's
+    /// side. `watched`: what the turn's watchers saw, when they ran.
+    fn program_ended(
+        &self,
+        live: &Arc<Live>,
+        ctx: &TurnCtx,
+        program: Program,
+        mut end: TurnEnd,
+        watched: Option<(Arc<AtomicBool>, u64, Arc<AtomicUsize>)>,
+    ) -> TurnEnd {
+        // The rest of its output, which no turn reads any more.
+        while let Ok(out) = program.lines.recv() {
+            if matches!(out, warm::Out::End) {
+                break;
+            }
+        }
+        let status = loop {
+            match lock(&program.child).try_wait() {
+                Ok(Some(status)) => break Some(status),
+                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Err(_) => break None,
+            }
+        };
+        if let Some(errors) = program.errors {
+            let _ = errors.join();
+        }
+        if let Some((quieted, quiet, renewed)) = watched {
+            if quieted.load(Ordering::SeqCst) {
+                let minutes = quiet / 60;
+                let said = format!(
+                    "the agent sent nothing for {} and waited for no answer of yours, so Workroom ended the turn \
+                     (agent.quiet_minutes). Its work so far is kept. Send a message to go on.",
+                    if quiet.is_multiple_of(60) {
+                        format!("{minutes} minute{}", if minutes == 1 { "" } else { "s" })
+                    } else {
+                        format!("{quiet} seconds")
+                    }
+                );
+                end.error = Some(match end.error.take() {
+                    Some(other) => format!("{said} ({other})"),
+                    None => said,
+                });
+            }
+            let times = renewed.load(Ordering::SeqCst);
+            if times > 0 {
+                self.emit(ctx.task_id, ctx.sid, "note", json!({"text": "Another Claude session renewed the sign-in during this turn. The agent was shown the new one."}));
+                self.note(
+                    ctx.task_id,
+                    "workroom",
+                    "agent.sign_in_renewed",
+                    json!({"session": ctx.sid, "turn": ctx.turn_id, "times": times}),
+                );
+            }
         }
         self.take_sign_in_out(live, ctx);
-        end.stderr = redact(&lock(&tail)).into_owned();
+        end.stderr = redact(&lock(&program.tail)).into_owned();
         if let Some(status) = status {
-            end.outcome = Some(lock(&live.fence).outcome(&run, status));
+            end.outcome = Some(lock(&live.fence).outcome(&program.run, status));
         }
         end
     }

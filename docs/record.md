@@ -33,6 +33,7 @@ prints it as it is. Another document that names an action names one of these.
 | `project.new_folder` | made a new folder {path} | Workroom |
 | `project.track` | started tracking a folder with git | Workroom |
 | `project.base_update` | moved the project's {base} forward to {upstream} ({commits} commits) | Workroom |
+| `project.base_merge` | merged {upstream} into the project's {base} ({commits} commits in, {own} of its own kept) | Workroom |
 | `project.check_command` | set the check command to {command} | Workroom |
 | `project.after_finish` | set the command for after Finish to {command} | Workroom |
 | `project.check_prepare` | set the check's prepare step to {prepare} | Workroom |
@@ -72,6 +73,8 @@ prints it as it is. Another document that names an action names one of these.
 | `task.create` | new task: {title} | Workroom |
 | `task.goal` | put the task in the goal {goal} | Workroom |
 | `link.add` | linked task {from} to task {to} ({kind}) | Workroom |
+| `request.make` | asked the goal {name}: {title} | Workroom |
+| `request.answer` | the request {request} was answered ({outcome}) | Workroom |
 | `link.remove` | took away the link of task {from} to task {to} ({kind}) | Workroom |
 | `task.start` | started | Workroom |
 | `task.start_failed` | the start failed: {why} | Workroom |
@@ -110,6 +113,7 @@ prints it as it is. Another document that names an action names one of these.
 | `agent.mode_refused` | stopped the turn: the agent changed its own mode to {mode} | Workroom |
 | `agent.reply_error` | the agent's reply was an error: {text} | Workroom |
 | `agent.no_reply` | the agent ended its turn without a reply | Workroom |
+| `agent.kept_ready` | went on in the agent program kept ready since the last turn | Workroom |
 | `agent.sign_in_out` | took the agent's sign-in out of the sandbox before the prompt | Workroom |
 | `agent.sign_in_left` | could not take the agent's sign-in out of the sandbox | Workroom |
 | `agent.sign_in_renewed` | showed the agent a sign-in renewed during its turn | Workroom |
