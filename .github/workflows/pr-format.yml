@@ -24,7 +24,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-agent-footer.yml@3a1b42e2c3318c7f8cf6f0438ee0368079e6bf26
+    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-agent-footer.yml@d6d2b8d0b7acb9b20f541f1f3578155981dfff3f
   pr-body:
     needs: agent-footer
     # !cancelled(): still runs when agent-footer skips (pull requests from forks).
