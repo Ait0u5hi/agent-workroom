@@ -39,7 +39,7 @@ jobs:
       pull-requests: read
       checks: read
       statuses: read
-    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-auto-merge.yml@a8d5e9fd71bda9f88cf8ee7e170e6a39fed70be1
+    uses: Ait0u5hi/gh-workflows/.github/workflows/reusable-auto-merge.yml@d6d2b8d0b7acb9b20f541f1f3578155981dfff3f
     with:
       max-files: 60
       max-lines: 4000
