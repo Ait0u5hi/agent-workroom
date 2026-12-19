@@ -268,7 +268,7 @@ Rules of the format:
 mark mistakes as you type. With the YAML language server, the first line of a workflow file can name it:
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/Ait0u5hi/agent-workroom/main/docs/workflow.schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/BitmancyLabs/agent-workroom/main/docs/workflow.schema.json
 ```
 
 ## How a workflow runs

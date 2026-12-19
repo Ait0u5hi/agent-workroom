@@ -1,8 +1,8 @@
 #!/bin/sh
 # Install Workroom for this user: the programs `workroom` and `workroom-fence`, side by side, in ~/.local/bin.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Ait0u5hi/agent-workroom/main/scripts/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/Ait0u5hi/agent-workroom/main/scripts/install.sh | sh -s -- --help
+#   curl -fsSL https://raw.githubusercontent.com/BitmancyLabs/agent-workroom/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/BitmancyLabs/agent-workroom/main/scripts/install.sh | sh -s -- --help
 #
 # It takes the newest release's archive for this machine, checks it against the release's SHA256SUMS, and puts the
 # two programs in place. When there is no release yet, or with --from-source, it builds them from the source instead,
@@ -11,7 +11,7 @@
 # on PATH it prints the line to add. Run it again to update; your data and settings are not touched.
 set -eu
 
-REPO_URL=${WORKROOM_REPO_URL:-https://github.com/Ait0u5hi/agent-workroom}
+REPO_URL=${WORKROOM_REPO_URL:-https://github.com/BitmancyLabs/agent-workroom}
 RELEASES=${WORKROOM_RELEASES_URL:-$REPO_URL/releases}
 DIR=${WORKROOM_INSTALL_DIR:-${XDG_BIN_HOME:-${HOME:-}/.local/bin}}
 VERSION=${WORKROOM_VERSION:-}

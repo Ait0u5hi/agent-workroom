@@ -28,7 +28,7 @@ const JOURNALCTL: &str = "/usr/bin/journalctl";
 const LOGINCTL: &str = "/usr/bin/loginctl";
 /// How long `install` waits for the page to answer before it shows the log.
 const READY_WAIT: Duration = Duration::from_secs(30);
-const DOCS: &str = "https://github.com/Ait0u5hi/agent-workroom#run-it-as-a-service";
+const DOCS: &str = "https://github.com/BitmancyLabs/agent-workroom#run-it-as-a-service";
 
 /// Variables a person may set for Workroom besides the settings: where the settings file is, and more certificate
 /// authorities for key accounts.
